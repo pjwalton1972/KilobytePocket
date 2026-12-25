@@ -21,7 +21,10 @@ void keys(uint8_t columns[8]);
 void off();                                      // sleeps until a key is pressed
 void beep(uint32_t hertz);                       // 0 is quiet
 bool charging();
+bool penDown();
+bool pen(int& x, int& y);                        // what the panel says, 0 to 4095, if it's still down
 
+bool cardThere();                                // is there one in the slot?
 bool cardStart();                                // finds the card and makes it ready
 uint32_t cardSectors();
 bool cardSector(uint32_t n, uint8_t* p, bool write);

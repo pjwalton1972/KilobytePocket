@@ -211,7 +211,7 @@ void I8088::divideError() {
 // ------------------------------------------------------------------ main loop
 
 #ifdef I8088_FLAT
-// The common instructions are done by the ARM code that dos5mx/makecore.py makes; the rest are done here.
+// The common instructions are done by the ARM code that pocket5mx/makecore.py makes; the rest are done here.
 extern "C" int core86_run(I8088* cpu, int jumps);      // 1: the next one is for us, 2: look for interrupts
 extern "C" int core86_one(I8088* cpu, int jumps);
 

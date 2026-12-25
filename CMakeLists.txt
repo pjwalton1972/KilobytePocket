@@ -35,12 +35,24 @@ add_test(NAME psion COMMAND psion psionrom.bin run 30 colour 300 100 353C30 tap 
 set_tests_properties(makerom makepsionrom PROPERTIES FIXTURES_SETUP rom)
 set_tests_properties(jornada psion PROPERTIES FIXTURES_REQUIRED rom)
 
-# The Series 5mx's own DOS (dos5mx) has a PC processor in ARM code: checked against ours, if there's an assembler.
+# The Series 5mx's own DOS (pocket5mx) has a PC processor in ARM code: checked against ours, if there's an assembler.
 find_program(ARM_GCC arm-none-eabi-gcc)
 if(ARM_GCC AND UNIX)
     add_executable(core86 tests/core86.cpp core/arm.cpp)
-    add_test(NAME makecore86 COMMAND sh ${CMAKE_SOURCE_DIR}/dos5mx/core.sh ${CMAKE_BINARY_DIR}/core86.bin)
+    add_test(NAME makecore86 COMMAND sh ${CMAKE_SOURCE_DIR}/pocket5mx/core.sh ${CMAKE_BINARY_DIR}/core86.bin)
     add_test(NAME core86 COMMAND core86 core86.bin 3000000)
     set_tests_properties(makecore86 PROPERTIES FIXTURES_SETUP core86)
     set_tests_properties(core86 PROPERTIES FIXTURES_REQUIRED core86)
 endif()
+
+# What's on the bare 5mx besides DOS: its files and its notes.
+add_executable(makecard pocket5mx/makecard.cpp)
+target_link_libraries(makecard core)
+add_executable(fat tests/fat.cpp pocket5mx/fat.cpp)
+add_executable(notes tests/notes.cpp pocket5mx/ui.cpp pocket5mx/fat.cpp)
+add_test(NAME makecard COMMAND makecard ${CMAKE_SOURCE_DIR}/assets/freedos.img ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE 16 card16.img)
+add_test(NAME fat COMMAND fat card16.img card16.out)
+add_test(NAME notes COMMAND notes)
+add_test(NAME pocket COMMAND psion - image card16.img run 100 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 colour 300 30 101410 colour 230 150 99AA88 key 0x30 run 30 type "Hello" run 300 colour 2 30 101410 eject)
+set_tests_properties(makecard PROPERTIES FIXTURES_SETUP card16)
+set_tests_properties(fat pocket PROPERTIES FIXTURES_REQUIRED card16)

@@ -96,6 +96,14 @@ press BACK; shot 22-psion-menu; press BACK
 adb shell settings put system user_rotation 0
 adb shell cmd window user-rotation lock 0 || adb shell wm set-user-rotation lock 0 || true
 sleep 3
-press BACK; press DPAD_DOWN ENTER; press DPAD_UP DPAD_UP ENTER; sleep 6; shot 17-back-to-200lx
+# our own system for the 5mx, which needs no ROM: a note, which has to reach the card
+press BACK; press DPAD_DOWN ENTER; press DPAD_DOWN ENTER; sleep 8; shot 23-pocket
+adb shell input keyevent KEYCODE_ENTER; sleep 2
+adb shell input text "Hello"; adb shell input keyevent KEYCODE_ENTER; adb shell input text "from%sAndroid"; sleep 6; shot 24-notes
+press HOME; sleep 3
+adb pull "/sdcard/KilobytePocket/Pocket for the 5mx/cards/Pocket card.img" pocket.img
+grep -aq "HELLO   TXT" pocket.img
+adb shell am start -W -n $P/.MainActivity; sleep 3
+press BACK; press DPAD_DOWN ENTER; press DPAD_UP DPAD_UP DPAD_UP ENTER; sleep 6; shot 17-back-to-200lx
 adb shell pidof $P
 if adb logcat -d | grep -E "FATAL EXCEPTION|Fatal signal"; then exit 1; fi

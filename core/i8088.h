@@ -50,7 +50,7 @@ public:
     uint16_t sr[4] = {};
     uint16_t ip = 0, flags = 0xF002;
 #ifdef I8088_FLAT
-    // What dos5mx/makecore.py's processor works with. It expects this here, straight after the registers.
+    // What pocket5mx/makecore.py's processor works with. It expects this here, straight after the registers.
     struct Fast { uint8_t *flat, *es, *cs, *ss, *ds; const void* table; uint8_t* start; uint32_t nzcv, last; const bool* irq; int32_t left; } fast = {};
 #endif
     bool halted = false;

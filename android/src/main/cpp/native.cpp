@@ -36,7 +36,7 @@ static_assert(Jornada::WIDTH == 640 && Jornada::HEIGHT == 240 && Psion5mx::WIDTH
 
 // The machines that need their own ROM and keep everything in their memory.
 struct Whole {
-    enum Kind { JORNADA = 1, PSION5MX = 2 };
+    enum Kind { JORNADA = 1, PSION5MX = 2, POCKET = 3 };
     virtual ~Whole() = default;
     virtual void frame(std::vector<int16_t>& audio) = 0;
     virtual const uint32_t* picture() const = 0;
@@ -120,6 +120,19 @@ struct PsionWhole : WholeOf<Psion5mx> {
         if (code == 0x53) {                          // forward delete is Shift and Del
             if (down) { m.key(0x76, true); m.key(0x11, true); } else { m.key(0x11, false); m.key(0x76, false); }
         } else mapped(KEYS, 255, 0x56, code, down);
+    }
+};
+
+// A 5mx with our own system in its memory instead of EPOC. What's saved is on its card.
+struct PocketWhole : PsionWhole {
+    static constexpr uint32_t AT = 0x20000;
+    Bytes image;
+    bool start() { return image.size() > 16 && !std::memcmp(&image[4], "KBPOCKET", 8) && m.startImage(image, AT); }
+    void restart(bool) override { m.setClock(localTime()); start(); }
+    // A state from before the app was updated has the old one in it.
+    bool load(const Bytes& state, uint32_t seconds) override {
+        if (!PsionWhole::load(state, seconds) || std::memcmp(&m.ram[AT], image.data(), 16)) restart(true);
+        return true;
     }
 };
 
@@ -453,6 +466,13 @@ JNI(jboolean, openWhole)(JNIEnv* env, jobject, jint kind, jstring rom, jstring s
         auto m = std::make_unique<JornadaWhole>();
         if (!m->m.setRom(slurp(r), slurp(text(env, settings)))) return false;
         j = std::move(m);
+    } else if (kind == Whole::POCKET) {
+        auto m = std::make_unique<PocketWhole>();
+        m->image = slurp(r);
+        m->m.setClock(localTime());
+        if (!m->start()) return false;
+        m->m.setShades(e.light, e.dark);
+        j = std::move(m);
     } else {
         auto m = std::make_unique<PsionWhole>();
         if (!m->m.setRom(slurp(r))) return false;
@@ -477,6 +497,15 @@ JNI(jboolean, openWhole)(JNIEnv* env, jobject, jint kind, jstring rom, jstring s
     e.tall = true;
     e.rescale();
     return true;
+}
+
+// A card for the 5mx with our own system. False if there's no room.
+JNI(jboolean, makePocketCard)(JNIEnv* env, jobject, jbyteArray freedos, jstring out) {
+    Bytes f(size_t(env->GetArrayLength(freedos)));
+    env->GetByteArrayRegion(freedos, 0, jsize(f.size()), reinterpret_cast<jbyte*>(f.data()));
+    std::string err;
+    const Bytes d = drives::pocket(f, {}, 16, err);
+    return !d.empty() && spit(text(env, out), d);
 }
 
 // The reset button, or its memory cleared as well.

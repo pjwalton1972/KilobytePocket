@@ -72,21 +72,29 @@ about half a minute.
 
 Not done yet: the microphone, and the serial and infrared ports.
 
-## DOS on a real Series 5mx: an experiment
+## Pocket for the 5mx: our own system for a real one
 
-`dos5mx` is the other way round: a DOS PC that runs on a bare 5mx, with no EPOC under it. It's the 200LX's hardware and
-BIOS from here, a PC processor written in ARM code, and FreeDOS on a CompactFlash card. In the emulator it starts to a
-`C:\>` prompt, runs a small test program about one and a half times as fast as a 200LX, stops the 5mx's processor for
-about 90% of the time at the prompt, and switches itself off after three minutes alone. **It hasn't been tried on a real 5mx yet.**
+`pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves) and **DOS**, which is the 200LX's hardware and BIOS
+from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
+*Pocket for the 5mx* in the app's computers. It needs no ROM.
 
-It starts from EPOC: write `DOS5MX card.img` to a CompactFlash card (this wipes the card), open the card on the Psion's
-System screen and tap `DOS5MX.EXE`. **It takes over the whole machine, so everything on the Psion's C: is lost**; copy what you
-want to keep to another card first. The reset button brings EPOC back. In the emulator this works with every Series 5mx, 5mx PRO
-and MC218 ROM tried that starts here at all (14 versions). `DOS5MX.LDD` is a device driver as far as EPOC knows, and takes over
-when EPOC sets it up.
+It's made for the batteries. In the emulator the 5mx's processor is stopped for 99.9% of the time while you read, about 99% while you type and about 90%
+at DOS's prompt, and it switches itself off after three minutes alone. DOS runs a small test program about one and a half times as fast as a 200LX.
 
-`dos5mx/build.sh OUT` makes it all (with `arm-none-eabi-g++`), in `OUT.files`, and `build/psion - image CARD.img run 100 start OUT 0x20000 run 600 ppm OUT.ppm`
-runs it. `build/core86` compares its processor with the one the 200LX uses, a random instruction at a time.
+To put it on a real 5mx, write `Pocket card.img` to a CompactFlash card (this wipes the card), open the card on the Psion's
+System screen and tap `POCKET.EXE`. **It takes over the whole machine, so everything on the Psion's C: is lost**; copy what you
+want to keep to another card first. The reset button brings EPOC back. `POCKET.LDD` is a device driver as far as EPOC knows, and takes over
+when EPOC sets it up. In the emulator that works with every Series 5mx, 5mx PRO and MC218 ROM tried that starts here at all (14 versions).
+
+| | |
+|---|---|
+| Anywhere | Fn and Esc: off. *System*, printed under the screen: home. *Jotter* or *Word*: notes |
+| Notes | Ctrl+N new, Ctrl+D delete, Ctrl+A, C, X and V as usual, Shift and the arrows to select |
+| DOS | Menu and a number: F1 to F10. Menu and Esc: home |
+
+`pocket5mx/build.sh OUT` makes it all (with `arm-none-eabi-g++`), in `OUT.files`; add `app` to put it in the app as well. `build/psion - image CARD.img run 100
+start OUT 0x20000 run 60 ppm OUT.ppm` runs it with no window. `build/core86` compares its processor with the one the 200LX uses, a random instruction at a time.
 
 ## Computers to come
 

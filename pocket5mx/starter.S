@@ -1,6 +1,6 @@
 @ SPDX-License-Identifier: GPL-3.0-or-later
 @ Copyright (C) 2026 Pete Walton
-@ DOS5MX.EXE: the part you tap on the Psion's screen. It asks EPOC to load DOS5MX.LDD, which never comes
+@ POCKET.EXE: the part you tap on the Psion's screen. It asks EPOC to load POCKET.LDD, which never comes
 @ back if all's well. makeepoc.py makes the file; the table at the end is the calls it uses, by number.
         .text
         .arm
@@ -39,11 +39,11 @@ refused:
 8:      .ascii  "\text"
 9:      .balign 4
         .endm
-card:   string  "D:\\DOS5MX.LDD"
-inside: string  "C:\\DOS5MX.LDD"
-anywhere: string "DOS5MX.LDD"
-missing: string "Can't load DOS5MX.LDD: put it on the card with DOS5MX.EXE"
-wrong:  string  "This isn't a Series 5mx, so DOS can't start"
+card:   string  "D:\\POCKET.LDD"
+inside: string  "C:\\POCKET.LDD"
+anywhere: string "POCKET.LDD"
+missing: string "Can't load POCKET.LDD: put it on the card with POCKET.EXE"
+wrong:  string  "This isn't a Series 5mx, so this can't start"
         .global imports
 imports:
 print:  .word   494                             @ User::InfoPrint

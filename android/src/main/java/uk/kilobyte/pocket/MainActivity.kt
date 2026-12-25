@@ -72,7 +72,7 @@ class MainActivity : Activity() {
     private var ticks = 0
     private lateinit var machine: Machine
     private val whole get() = machine.whole
-    private val psion get() = machine == Machine.PSION5MX
+    private val psion get() = machine.psion
 
     // ------------------------------------------------------------ life cycle
 
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
         keyboard = when (machine) {
             Machine.LX200 -> Lx200Keyboard(this, ::special)
             Machine.JORNADA -> JornadaKeyboard(this, ::special)
-            Machine.PSION5MX -> PsionKeyboard(this, ::special)
+            Machine.PSION5MX, Machine.POCKET5MX -> PsionKeyboard(this, ::special)
         }.apply { haptics = prefs.getBoolean("haptics", true) }
         panel = ListPanel(this) { panelBack() }.apply { visibility = View.GONE }
         root = object : FrameLayout(this) {
@@ -211,7 +211,8 @@ class MainActivity : Activity() {
     }
 
     private fun startWhole() {
-        if (!folders.rom.exists()) { askForRom(); return }
+        if (machine == Machine.POCKET5MX) { if (!pocketFiles()) return }
+        else if (!folders.rom.exists()) { askForRom(); return }
         work({ Native.openWhole(machine.kind, folders.rom.path, folders.settings.path, folders.memory.path) }) { ok ->
             if (!ok) { folders.rom.delete(); askForRom("That ROM won't start: it may be damaged. Choose it again, or another."); return@work }
             started = true
@@ -220,6 +221,24 @@ class MainActivity : Activity() {
             closePanel()
             openPending()
         }
+    }
+
+    /** Our own system comes with the app, and starts with a card of its own. */
+    private fun pocketFiles(): Boolean {
+        val ok = runCatching {
+            val image = assets.open("pocket5mx.img").use { it.readBytes() }
+            if (!folders.rom.exists() || !folders.rom.readBytes().contentEquals(image)) folders.rom.writeBytes(image)
+            val first = folders.pocketCard
+            if (!first.exists()) {
+                check(Native.makePocketCard(assets.open("freedos.img").use { it.readBytes() }, first.path))
+                if (prefs.getString(cardKey, null) == null) prefs.edit().putString(cardKey, first.path).apply()
+            }
+        }.isSuccess
+        if (!ok) {
+            panelBack = { setMachine(Machine.LX200) }
+            showPanel("There's no room for its card", "It needs 20 MB in ${folders.root}", listOf(Row("Go back to the HP 200LX") { setMachine(Machine.LX200) }))
+        }
+        return ok
     }
 
     /** These are nothing without their ROMs, which only their owners can supply. */
@@ -377,7 +396,7 @@ class MainActivity : Activity() {
             rows += Row("Paste", "Types what you've copied in Android") { closePanel(); paste() }
             rows += Row("Reset button", "If it gets stuck. What you've saved on it is kept") { Native.restartWhole(false); closePanel() }
             val at = rows.size
-            rows += Row("Clear its memory", "Back to how it left the shop") { askToClear(at) }
+            if (machine != Machine.POCKET5MX) rows += Row("Clear its memory", "Back to how it left the shop") { askToClear(at) }
             val pace = prefs.getInt("pace", 100)
             rows += Row("Speed: " + if (pace == 100) "${machine.short} (${machine.clock})" else "${pace / 100} times a ${machine.short}", "Or as near as this device can manage") {
                 val n = when (pace) { 100 -> 200; 200 -> if (psion) 400 else 100; else -> 100 }

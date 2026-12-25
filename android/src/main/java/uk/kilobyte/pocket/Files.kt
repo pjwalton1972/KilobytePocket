@@ -22,6 +22,7 @@ class Folders(private val context: Context) {
     /** Most take any file on a card, and bigger cards; the 200LX's are for running DOS programs. */
     private val flash get() = machine.whole
     fun card(source: File) = File(slot, source.name + if (kind(source) == Kind.IMAGE) "" else ".img")
+    val pocketCard get() = File(slot, "Pocket card.img")
     private val limit get() = if (flash) 200L shl 20 else 64L shl 20
 
     val rom get() = romOf(machine)

@@ -3,29 +3,12 @@
 // A DOS PC on a bare Psion Series 5mx: Kilobyte Pocket's 200LX, with real hardware under it. Everything
 // is arranged round the batteries: the processor is stopped whenever DOS is waiting, the screen is only
 // drawn where it has changed, and it switches itself off when it's left alone.
+#include "dos.h"
 #include "../core/lx200.h"
 #include "../core/font8x8.inc"
 #include "hardware.h"
 #include <cstring>
-#include <sys/time.h>
-
-extern "C" {
-extern char end, __heap_end;
-void* __dso_handle = nullptr;
-void _init() {}
-void _fini() {}
-void* _sbrk(int n) { static char* at = &end; char* r = at; if (at + n > &__heap_end) return reinterpret_cast<void*>(-1); at += n; return r; }
-int _gettimeofday(timeval* t, void*) { t->tv_sec = time_t(hw::clock()) + 946684800; t->tv_usec = 0; return 0; }
-void _exit(int) { for (;;) hw::rest(); }
-int _kill(int, int) { return -1; }
-int _getpid() { return 1; }
-int _write(int, const char*, int n) { return n; }
-int _read(int, char*, int) { return 0; }
-int _close(int) { return -1; }
-int _lseek(int, int, int) { return 0; }
-int _fstat(int, void*) { return -1; }
-int _isatty(int) { return 1; }
-}
+#include <new>
 
 // For the tests: how many batches of instructions there have been, and how often it has rested.
 extern "C" { volatile uint32_t batches, rests; }
@@ -36,7 +19,7 @@ constexpr int OFF_AFTER = 3 * 60 * 64;           // ticks: three minutes
 class Dos : public Lx200 {
 public:
     void begin() {
-        if (hw::cardStart()) {
+        if (hw::cardSectors()) {
             uint8_t mbr[512];
             const uint32_t n = hw::cardSectors();
             if (hw::cardSector(0, mbr, false) && geometry(INTERNAL, mbr, size_t(n) * 512)) disks[INTERNAL].outside = n;
@@ -48,11 +31,12 @@ public:
             fine[i] = uint16_t(two); wide[i] = uint16_t(one);
         }
         memset(was, 0xFF, sizeof was);
+        hw::keys(held);                          // what's down now isn't for DOS
         last = hw::ticks();
     }
 
-    [[noreturn]] void go() {
-        for (;;) {
+    void go() {
+        while (!home) {
             cpu.run(150);
             batches = batches + 1;
             passed();
@@ -78,6 +62,7 @@ private:
     uint16_t fine[256], wide[256];
     uint8_t was[0x4000];
     uint32_t last = 0, fraction = 0, tone = 0;
+    bool home = false;                           // Menu and Esc: back to where it was started
     uint32_t moves = 0;                          // of the keys
     int beam = 0, ticksOn = 0, quiet = 0, askedFor = 0, notAsked = 0;
     uint8_t held[8] = {};
@@ -95,7 +80,7 @@ private:
     // it's left as it was found.
     void doze() {
         const uint32_t held0 = moves;
-        for (int n = 0; n < 16 && moves == held0;) {
+        for (int n = 0; n < 16 && moves == held0 && !home;) {
             if (attention) {
                 if (!(cpu.flags & I8088::IF)) return;
                 const uint16_t cs = cpu.sr[I8088::CS], ip = cpu.ip, sp = cpu.r[I8088::SP];
@@ -166,6 +151,7 @@ private:
         const bool shift = held[7] & 0x40 || held[6] & 0x40, fnDown = held[5] & 0x40, menu = held[3] & 0x40;
         const int c = code >> 4, b = code & 7, at = c * 8 + b;
         if (code == 0x56) return;                // Fn itself
+        if (menu && down && code == 0x26) { home = true; return; }
         if (!down) { if (sent[at]) key(sent[at], false); sent[at] = 0; return; }
         if (fnDown) {
             if (code == 0x26) { sleep(); return; }
@@ -269,10 +255,12 @@ private:
 };
 }
 
-static Dos dos;
-
-int main() {
-    hw::start();
-    dos.begin();
-    dos.go();
+void dos() {
+    alignas(Dos) static uint8_t room[sizeof(Dos)];
+    memset(hw::screen, 0, size_t(hw::LINE * hw::HEIGHT));
+    Dos* d = new (room) Dos;
+    d->begin();
+    d->go();
+    d->~Dos();
+    hw::beep(0);
 }

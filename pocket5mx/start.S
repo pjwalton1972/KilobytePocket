@@ -4,7 +4,10 @@
         .section .start, "ax"
         .arm
         .global _start
-_start: msr     cpsr_c, #0xD3                   @ supervisor, with interrupts masked: we look for them ourselves
+_start: b       begin
+        .ascii  "KBPOCKET"
+        .word   0                               @ build.sh puts the rest's checksum here, to tell one from another
+begin:  msr     cpsr_c, #0xD3                   @ supervisor, with interrupts masked: we look for them ourselves
         ldr     sp, =__stack
         ldr     r0, =__bss_start
         ldr     r1, =__bss_end

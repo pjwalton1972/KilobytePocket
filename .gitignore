@@ -10,3 +10,4 @@ shots/
 *.img
 *.zip
 !assets/freedos.img
+!assets/pocket5mx.img

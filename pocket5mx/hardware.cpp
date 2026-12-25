@@ -9,7 +9,7 @@ namespace {
 alignas(16) uint8_t shown[32 + LINE * HEIGHT];
 uint32_t total = 0, last = 0;
 
-enum { INTRSR = 0x504, INTENS = 0x508, INTENC = 0x50C, TINT = 1 << 11 };
+enum { INTRSR = 0x504, INTENS = 0x508, INTENC = 0x50C, TINT = 1 << 11, PENINT = 1 << 7 };
 
 volatile uint8_t& etna(int r) { return *reinterpret_cast<volatile uint8_t*>(0x20000000u + uint32_t(r)); }
 volatile uint8_t& port(int p) { return *reinterpret_cast<volatile uint8_t*>(0x48000000u + uint32_t(p)); }
@@ -62,6 +62,31 @@ uint32_t clock() {
 }
 bool charging() { return reg(0x400) & 0x80; }
 
+bool penDown() { return reg(INTRSR) & PENINT; }
+
+// The touch panel's converter, asked as EPOC asks it: once with the panel's supply on and once leaving it off.
+static int panel(uint32_t ask, uint32_t then) {
+    reg(0xB00) = 0x5B87;
+    const uint32_t say[6] = {ask, 0, 0, then, 0, 0};
+    for (uint32_t w : say) reg(0xB0C) = w;
+    pause(1);
+    uint32_t v[6];
+    for (uint32_t& r : v) r = reg(0xB0C);
+    return int((v[4] & 0x7F) << 5 | (v[5] >> 3 & 0x1F));
+}
+
+bool pen(int& x, int& y) {
+    // The first of each is still settling. Of the next three, the middle one.
+    auto middle = [](uint32_t ask, uint32_t then) {
+        panel(ask, then);
+        const int a = panel(ask, then), b = panel(ask, then), c = panel(ask, then);
+        return a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+    };
+    x = middle(0xD300, 0xD000);
+    y = middle(0x9300, 0x9000);
+    return penDown();
+}
+
 void keys(uint8_t columns[8]) {
     // All of them at once first: usually nothing's down.
     reg8(0xE28) = 0;
@@ -103,6 +128,8 @@ void beep(uint32_t hertz) {
 }
 
 // ------------------------------------------------------------ the CompactFlash card, as EPOC starts it
+
+bool cardThere() { return !(etna(9) & 3); }
 
 bool cardStart() {
     sectors = 0;

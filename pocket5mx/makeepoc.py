@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pete Walton
 """Makes EPOC's own kind of program files, for which there's no longer a linker: makeepoc.py DOS.bin FOLDER
-puts DOS5MX.EXE and DOS5MX.LDD in FOLDER."""
+puts POCKET.EXE and POCKET.LDD in FOLDER."""
 import os, struct, subprocess, sys, tempfile
 here = os.path.dirname(os.path.abspath(__file__))
 
@@ -51,5 +51,5 @@ exe, n = assemble('starter.S')
 ldd, m = assemble('driver.S')
 ldd = ldd[:m['length']] + struct.pack('<I', len(dos)) + ldd[m['length'] + 4:m['image']] + dos
 os.makedirs(sys.argv[2], exist_ok=True)
-open(os.path.join(sys.argv[2], 'DOS5MX.EXE'), 'wb').write(e32((0x1000007A, 0, 0), exe, n['imports'], 2, 0, imports=[('EUSER.DLL', 2)]))
-open(os.path.join(sys.argv[2], 'DOS5MX.LDD'), 'wb').write(e32((0x10000079, 0x100000AE, 0), ldd, len(ldd), 3, 0, exports=[m['create']]))
+open(os.path.join(sys.argv[2], 'POCKET.EXE'), 'wb').write(e32((0x1000007A, 0, 0), exe, n['imports'], 2, 0, imports=[('EUSER.DLL', 2)]))
+open(os.path.join(sys.argv[2], 'POCKET.LDD'), 'wb').write(e32((0x10000079, 0x100000AE, 0), ldd, len(ldd), 3, 0, exports=[m['create']]))

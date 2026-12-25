@@ -85,9 +85,11 @@ void Psion5mx::restart() {
 bool Psion5mx::startImage(const std::vector<uint8_t>& image, uint32_t offset) {
     if (image.empty() || offset > RAM_SIZE || image.size() > RAM_SIZE - offset) return false;
     if (rom.empty()) rom.assign(16u << 20, 0xFF);
+    const uint32_t right = today + uint32_t((now - todayAt) / CLOCK);
     reset();
     memcpy(&ram[offset], image.data(), image.size());
     cpu.setReg(15, 0xC0000000u + offset);
+    if (today) { todayAt = now; rtc = today = right; }     // no one else will set its clock
     return true;
 }
 

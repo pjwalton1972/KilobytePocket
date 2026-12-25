@@ -19,6 +19,7 @@ object Native {
     external fun reset()
     /** False if that isn't its ROM. It carries on from what's in [state], and saves to it. */
     external fun openWhole(kind: Int, rom: String, settings: String, state: String): Boolean
+    external fun makePocketCard(freedos: ByteArray, out: String): Boolean
     /** Its reset button, or its memory cleared as well. */
     external fun restartWhole(clear: Boolean)
     /** One of the computer's own key codes. [key] takes a PC's, whichever computer it is. */

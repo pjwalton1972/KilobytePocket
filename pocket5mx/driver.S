@@ -1,6 +1,6 @@
 @ SPDX-License-Identifier: GPL-3.0-or-later
 @ Copyright (C) 2026 Pete Walton
-@ DOS5MX.LDD: EPOC takes this for a device driver, and calls it in supervisor mode to make the device.
+@ POCKET.LDD: EPOC takes this for a device driver, and calls it in supervisor mode to make the device.
 @ Instead it takes the machine over, puts what follows it (made by build.sh) at the address it's linked
 @ for and starts it. Nothing here knows where it is, or which version of EPOC this is.
 @ How: real memory is added to EPOC's own page tables, uncached and at their real
