@@ -81,7 +81,8 @@ from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been
 
 The diary is one iCalendar file, `DIARY\DIARY.ICS`, so other calendars can import it, and an `.ics` exported from one can be put there instead. Whatever
 it doesn't understand in one is kept. Entries with a time zone or more complicated repeats are shown but can't be changed, only deleted, and times in UTC are
-shown as the time in Britain. It has no alarms yet.
+shown as the time in Britain. An entry can have an alarm, which rings in Notes, in DOS and when the 5mx is switched off: for a minute, and again
+every five minutes for half an hour if nobody answers. (In the app, it only rings while the app is open.)
 
 It's made for the batteries. In the emulator the 5mx's processor is stopped for 99.9% of the time while you read, about 99% while you type and about 90%
 at DOS's prompt, and it switches itself off after three minutes alone. DOS runs a small test program about one and a half times as fast as a 200LX.

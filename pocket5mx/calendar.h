@@ -29,6 +29,9 @@ struct Entry {
     std::vector<int> except;                         // days that it isn't on after all
     bool fixed = false;                              // from elsewhere, with more to it than can be changed here
     bool vague = false;                              // and it repeats in a way that isn't understood
+    static constexpr int NONE = -1000000;
+    int alarm = NONE;                                // minutes before it starts (or before midnight, if it's all day)
+    std::string alarmMore;                           // the rest of what the file says about it
     std::string uid, more;                           // more: the lines that aren't ours, or all of them if it's fixed
     bool startsOn(int d) const;
     bool isOn(int d) const;                          // or still going on
@@ -41,6 +44,9 @@ public:
     std::string format(uint32_t now) const;          // now: seconds since 2000
     std::vector<int> on(int day) const;              // which entries, in order
     std::string freshId(uint32_t now) const;
+    // The first alarm after a moment, in minutes since 2000; -1 if there's none for years. which: whose they are, and
+    // on: the days those start.
+    int64_t nextAlarm(int64_t after, std::vector<int>& which, std::vector<int>& on) const;
 private:
     std::string outside;                             // the lines that aren't in any entry
 };

@@ -41,6 +41,39 @@ begin:  msr     cpsr_c, #0xD3                   @ supervisor, with interrupts ma
         bl      main
 3:      b       3b
         .ltorg
+
+@ void standby(): stops everything until a key or an interrupt that's allowed. As EPOC does it, the memory
+@ is told to look after itself first (DRAMCFG's low bits), after which it mustn't be used; so this has to be in
+@ the cache before it starts, and it uses no stack.
+        .global standby
+        .balign 16
+standby:
+        adr     r0, standby
+        adr     r1, awake
+1:      ldr     r2, [r0], #16
+        cmp     r0, r1
+        bls     1b
+        mov     r0, #0x80000000
+        ldr     r3, [r0, #0x100]
+        bic     r1, r3, #0x7F
+        str     r1, [r0, #0x100]
+        mov     r1, #8                          @ 50 microseconds, by timer 1
+        str     r1, [r0, #0xC08]
+        mov     r1, #25
+        str     r1, [r0, #0xC00]
+        mov     r1, #0x88
+        str     r1, [r0, #0xC08]
+2:      ldr     r1, [r0, #0xC04]
+        movs    r1, r1, lsl #16
+        bgt     2b
+        mov     r1, #0
+        str     r1, [r0, #0xC08]
+        str     r1, [r0, #0x40C]
+        mov     r1, r1
+        mov     r1, r1
+        mov     r1, r1
+        str     r3, [r0, #0x100]
+awake:  bx      lr
         .bss
         .balign 16384
 pages:  .space  16384

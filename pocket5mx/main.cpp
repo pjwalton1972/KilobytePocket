@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
 // The home screen on a bare Psion Series 5mx: the time, and what there is to use.
+#include "alarms.h"
 #include "diary.h"
 #include "dos.h"
 #include "fat.h"
@@ -53,8 +54,6 @@ int32_t get32(const std::string& s, size_t at) { uint32_t v = 0; for (size_t i =
 bool wasThere = false;
 void findCard() {
     wasThere = hw::cardThere();
-    dates.diary = calendar::Diary();
-    dates.locked = false;
     freeText[0] = 0;
     if (!hw::cardStart()) { card.mount(sector); snprintf(freeText, sizeof freeText, "No card"); return; }
     if (!card.mount(sector)) { snprintf(freeText, sizeof freeText, "This card can't be read"); return; }
@@ -62,6 +61,7 @@ void findCard() {
     if (k >= 10240) snprintf(freeText, sizeof freeText, "%lu MB free on the card", k / 1024);
     else snprintf(freeText, sizeof freeText, "%lu KB free on the card", k);
     dates.load();
+    alarms::plan(dates.diary);
     std::string s;
     if (card.read("", "POCKET.PEN", s, 16) && s.size() == 16) pen = {get32(s, 0), get32(s, 4), get32(s, 8), get32(s, 12)};
 }
@@ -212,7 +212,9 @@ void setTheClock() {
         uint32_t days = 0;
         for (int y = 2000; y < v[4]; y++) days += y % 4 ? 365 : 366;
         for (int m = 0; m < v[3]; m++) days += uint32_t(calendar::daysIn(v[4], m));
+        alarms::forget();
         hw::setClock((days + uint32_t(v[2]) - 1) * 86400 + uint32_t(v[0]) * 3600 + uint32_t(v[1]) * 60);
+        alarms::plan(dates.diary);
         return;
     }
 }

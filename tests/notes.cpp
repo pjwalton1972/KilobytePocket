@@ -19,7 +19,8 @@ bool tick() { return true; }
 uint32_t clock() { return 851537200; }
 void setClock(uint32_t) {}
 void keys(uint8_t c[8]) { memset(c, 0, 8); }
-void off() {}
+bool off(uint32_t) { return false; }
+void beep(uint32_t) {}
 bool charging() { return true; }
 bool penDown() { return false; }
 bool pen(int&, int&) { return false; }

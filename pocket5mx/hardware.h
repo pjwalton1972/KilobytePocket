@@ -19,7 +19,7 @@ bool tick();                                     // has another 64th of a second
 uint32_t clock();                                // local time, in seconds since 2000
 void setClock(uint32_t t);
 void keys(uint8_t columns[8]);
-void off();                                      // sleeps until a key is pressed
+bool off(uint32_t until = 0);                    // sleeps until a key is pressed, or till then (as clock() counts): true if it was that
 void beep(uint32_t hertz);                       // 0 is quiet
 bool charging();
 bool penDown();

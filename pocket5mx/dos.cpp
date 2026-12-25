@@ -3,6 +3,7 @@
 // A DOS PC on a bare Psion Series 5mx: Kilobyte Pocket's 200LX, with real hardware under it. Everything
 // is arranged round the batteries: the processor is stopped whenever DOS is waiting, the screen is only
 // drawn where it has changed, and it switches itself off when it's left alone.
+#include "alarms.h"
 #include "dos.h"
 #include "../core/lx200.h"
 #include "../core/font8x8.inc"
@@ -121,6 +122,7 @@ private:
         ticksOn++;
         frames++;
         booting = false;
+        if (!(ticksOn & 63) && alarms::due()) { alarms::attend(); caughtUp(); }
         if (asked) notAsked = 0;
         if (!dozing) { askedFor = ++notAsked < 6 ? askedFor + 1 : 0; asked = false; }
         if (!(ticksOn & 1)) keyboard();
@@ -129,7 +131,16 @@ private:
     }
 
     void sleep() {
-        hw::off();
+        alarms::off();
+        caughtUp();
+    }
+
+    // After time has gone by without us.
+    void caughtUp() {
+        for (uint8_t& k : sent) { if (k) key(k, false); k = 0; }
+        hw::keys(held);
+        again = 0;
+        tone = 0xFFFFFFFF; sound();
         quiet = 0;
         last = hw::ticks();
         // The time of day has gone on without us.

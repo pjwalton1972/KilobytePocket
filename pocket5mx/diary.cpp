@@ -3,6 +3,7 @@
 // The diary: a week at a time, or a day with its month beside it. It's kept on the card as DIARY\DIARY.ICS,
 // which other calendars can open, and one of theirs can be put there instead.
 #include "diary.h"
+#include "alarms.h"
 #include "fat.h"
 #include "ui.h"
 #include <algorithm>
@@ -20,6 +21,27 @@ const char* const REPEATS[5] = {"Just once", "Every day", "Every week", "Every m
 const char* longDay(int d) { return DAYS[(weekday(d) + 2) % 7]; }
 int today() { const Now n = now(); return dayOf(n.year, n.month, n.day); }
 std::string sayDate(int d, bool year = true) { const Date t = dateOf(d); return std::string(longDay(d)) + " " + std::to_string(t.day) + " " + MONTHS[t.month] + (year ? " " + std::to_string(t.year) : ""); }
+std::string sayAlarm(int m, bool allDay) {
+    if (m == Entry::NONE) return "None";
+    if (allDay) {                                    // a time, on the day or before
+        const int at = ((-m % 1440) + 1440) % 1440, days = (m + at) / 1440;
+        return showTime(at) + (days == 0 ? " that day" : days == 1 ? " day before" : ", " + std::to_string(days) + " days");
+    }
+    if (!m) return "When it starts";
+    const int a = m < 0 ? -m : m;
+    const std::string s = a % 1440 == 0 ? std::to_string(a / 1440) + (a == 1440 ? " day" : " days") : a % 60 == 0 ? std::to_string(a / 60) + (a == 60 ? " hour" : " hours") : std::to_string(a) + " minutes";
+    return s + (m < 0 ? " after" : " before");
+}
+// "10:30 Dentist", or "10:30-11:15 Dentist": takes the times off the front.
+bool takeTime(std::string& what, std::string& from, std::string& to) {
+    size_t used;
+    if (readTime(what, &used) < 0 || what.substr(0, used).find_first_not_of("0123456789") == std::string::npos || used >= what.size() || (what[used] != ' ' && what[used] != '-')) return false;
+    from = what.substr(0, used);
+    what.erase(0, used);
+    if (what[0] == '-' && readTime(std::string_view(what).substr(1), &used) >= 0) { to = what.substr(1, used); what.erase(0, used + 1); }
+    while (!what.empty() && what[0] == ' ') what.erase(0, 1);
+    return true;
+}
 std::string when(const Entry& e) { return e.from < 0 ? "" : e.to < 0 ? showTime(e.from) : showTime(e.from) + "\u2013" + showTime(e.to); }
 
 class Screen {
@@ -182,32 +204,35 @@ private:
         for (size_t k = 0; k < all.size(); k++) if (d.entries[size_t(all[k])].uid == e.uid) chosen = int(k);
         draw();
     }
-    void store() { if (!file.save()) ask("The diary couldn't be saved", "The card may be full, locked or out of its slot. It'll try again next time.", "OK"); }
+    void store() { alarms::plan(d); if (!file.save()) ask("The diary couldn't be saved", "The card may be full, locked or out of its slot. It'll try again next time.", "OK"); }
     void sorry() { ask("This diary can't be changed", "DIARY.ICS on the card is too big, or isn't a calendar. Rename it to start again.", "OK"); draw(); }
 
     // Asks for everything about an entry. 0: never mind, 1: done, 2: delete it.
     int form(Entry& e, bool isNew) {
-        enum { WHAT, DAY, FROM, TO, LASTS, AGAIN, FIELDS };
+        enum { WHAT, DAY, FROM, TO, LASTS, AGAIN, ALARM, FIELDS };
         constexpr int w = 520, h = 190, x = (W - w) / 2, y = (H - h) / 2;
         struct Box { int x, y, w; const char* label; };
-        static constexpr Box BOX[FIELDS] = {{x + 74, y + 34, w - 92, "What"}, {x + 74, y + 64, w - 92, "Day"}, {x + 74, y + 94, 90, "From"}, {x + 214, y + 94, 90, "To"},
-                                            {x + 74, y + 124, 90, "Days"}, {x + 260, y + 124, w - 278, "Repeats"}};
+        static constexpr Box BOX[FIELDS] = {{x + 86, y + 34, w - 104, "What"}, {x + 86, y + 64, w - 104, "Day"}, {x + 86, y + 94, 78, "From"}, {x + 208, y + 94, 78, "To"},
+                                            {x + 442, y + 94, 60, "Days"}, {x + 86, y + 124, 158, "Repeats"}, {x + 308, y + 124, 194, "Alarm"}};
         std::string s[FIELDS];
         s[WHAT] = e.text;
         if (e.from >= 0) s[FROM] = showTime(e.from);
         if (e.to >= 0) s[TO] = showTime(e.to);
         s[LASTS] = std::to_string(e.days);
-        int start = e.day, again = e.repeat, on = WHAT;
+        int start = e.day, again = e.repeat, on = WHAT, alarm = e.alarm;
         size_t at = s[WHAT].size();
         std::string wrong;
-        auto typed = [](int f) { return f != DAY && f != AGAIN; };
+        auto typed = [](int f) { return f != DAY && f != AGAIN && f != ALARM; };
+        auto alarms = [&] { return s[FROM].empty() ? std::vector<int>{Entry::NONE, -540, 360, 900} : std::vector<int>{Entry::NONE, 0, 5, 10, 15, 30, 60, 120, 1440}; };
+        // It may be one that isn't in the list, from somewhere else.
+        auto alarmFits = [&] { const auto l = alarms(); return std::find(l.begin(), l.end(), alarm) != l.end() || (alarm == e.alarm && s[FROM].empty() == (e.from < 0)); };
         auto field = [&](int f) {
             const Box& b = BOX[f];
             fill(b.x, b.y, b.w, 26, 0);
             frame(b.x, b.y, b.w, 26, f == on ? 3 : 2);
             if (f == on) frame(b.x + 1, b.y + 1, b.w - 2, 24, 3);
             if (!typed(f)) {
-                const std::string t = f == DAY ? sayDate(start) : REPEATS[again];
+                const std::string t = f == DAY ? sayDate(start) : f == AGAIN ? REPEATS[again] : sayAlarm(alarm, s[FROM].empty());
                 ui::text(b.x + (b.w - width(t)) / 2, b.y + 1, t);
                 for (int k = 0; k < 6; k++) { fill(b.x + 8 + k, b.y + 13 - k, 1, k * 2 + 1, f == on ? 3 : 2); fill(b.x + b.w - 9 - k, b.y + 13 - k, 1, k * 2 + 1, f == on ? 3 : 2); }
                 return;
@@ -230,8 +255,14 @@ private:
         ui::text(x + 18, y + 6, isNew ? "New entry" : "Change this entry", BOLD);
         for (int f = 0; f < FIELDS; f++) { ui::text(BOX[f].x - 8 - width(BOX[f].label), BOX[f].y + 1, BOX[f].label); field(f); }
         bottom();
-        auto move = [&](int to) { const int was = on; on = (to + FIELDS) % FIELDS; if (typed(on)) at = s[on].size(); field(was); field(on); };
-        auto turn = [&](int by) { if (on == DAY) start = std::clamp(start + by, dayOf(1900, 0, 1), dayOf(2199, 11, 31)); else again = (again + (by > 0 ? 1 : 4)) % 5; field(on); };
+        auto move = [&](int to) {
+            // A time at the front of what it is goes where it belongs.
+            if (on == WHAT && s[FROM].empty()) if (takeTime(s[WHAT], s[FROM], s[TO])) { field(WHAT); field(FROM); field(TO); }
+            if (!alarmFits()) { alarm = Entry::NONE; field(ALARM); }
+            const int was = on; on = (to + FIELDS) % FIELDS; if (typed(on)) at = s[on].size(); field(was); field(on); };
+        auto turn = [&](int by) { if (on == DAY) start = std::clamp(start + by, dayOf(1900, 0, 1), dayOf(2199, 11, 31)); else if (on == AGAIN) again = (again + (by > 0 ? 1 : 4)) % 5;
+            else { const auto l = alarms(); const int n = int(l.size()); int k = int(std::find(l.begin(), l.end(), alarm) - l.begin()); k = k == n ? 0 : (k + (by > 0 ? 1 : n - 1)) % n; alarm = l[size_t(k)]; }
+            field(on); };
         for (;;) {
             const Event v = wait();
             bool save = false;
@@ -252,12 +283,12 @@ private:
                 switch (v.key) {
                     case ENTER: save = true; break;
                     case TAB: move(on + (v.shift ? -1 : 1)); continue;
-                    case DOWN: move(on == WHAT ? DAY : on == DAY ? FROM : on == FROM ? LASTS : on == TO ? AGAIN : WHAT); continue;
-                    case UP: move(on == WHAT ? LASTS : on == DAY ? WHAT : on == FROM || on == TO ? DAY : on == LASTS ? FROM : TO); continue;
+                    case DOWN: move(on == WHAT ? DAY : on == DAY ? FROM : on == FROM ? AGAIN : on == TO || on == LASTS ? ALARM : WHAT); continue;
+                    case UP: move(on == WHAT ? AGAIN : on == DAY ? WHAT : on == FROM || on == TO || on == LASTS ? DAY : on == AGAIN ? FROM : TO); continue;
                     case PAGEUP: if (on == DAY) turn(-7); continue;
                     case PAGEDOWN: if (on == DAY) turn(7); continue;
-                    case LEFT: if (!typed(on)) turn(-1); else if (!at && on == TO) move(FROM); else if (at) { at = before(t, at); field(on); } continue;
-                    case RIGHT: if (!typed(on)) turn(1); else if (at == t.size() && on == FROM) move(TO); else if (at == t.size() && on == LASTS) move(AGAIN); else if (at < t.size()) { next(t, at); field(on); } continue;
+                    case LEFT: if (!typed(on)) turn(-1); else if (!at && (on == TO || on == LASTS)) move(on - 1); else if (at) { at = before(t, at); field(on); } continue;
+                    case RIGHT: if (!typed(on)) turn(1); else if (at == t.size() && (on == FROM || on == TO)) move(on + 1); else if (at < t.size()) { next(t, at); field(on); } continue;
                     case HOME: at = 0; if (typed(on)) field(on); continue;
                     case END: at = t.size(); if (typed(on)) field(on); continue;
                     case BACK: if (typed(on) && at) { const size_t b = before(t, at); t.erase(b, at - b); at = b; field(on); } continue;
@@ -275,12 +306,7 @@ private:
             if (!save) continue;
             // "10:30 Dentist" will do, too; or "10:30-11:15 Dentist".
             std::string what = s[WHAT], from = s[FROM], to = s[TO];
-            size_t used;
-            if (from.empty() && readTime(what, &used) >= 0 && what.substr(0, used).find_first_not_of("0123456789") != std::string::npos && used < what.size() && (what[used] == ' ' || what[used] == '-')) {
-                from = what.substr(0, used);
-                what.erase(0, used);
-                if (what[0] == '-' && readTime(std::string_view(what).substr(1), &used) >= 0) { to = what.substr(1, used); what.erase(0, used + 1); }
-            }
+            if (from.empty()) takeTime(what, from, to);
             while (!what.empty() && what[0] == ' ') what.erase(0, 1);
             while (!what.empty() && what.back() == ' ') what.pop_back();
             const int a = from.empty() ? -1 : readTime(from), b = to.empty() ? -1 : readTime(to), n = atoi(s[LASTS].c_str());
@@ -295,6 +321,7 @@ private:
             if (bad >= 0) { move(bad); bottom(); continue; }
             if (e.repeat != again || e.day != start) { e.every = 1; e.count = 0; e.until = 0x7FFFFFFF; e.on = 0; e.nth = 0; e.except.clear(); }
             e.text = what; e.day = start; e.from = a; e.to = b; e.days = n; e.repeat = Repeat(again);
+            e.alarm = alarm;
             return 1;
         }
     }
@@ -400,8 +427,13 @@ private:
             const int y = TOP + 4 + i * 24, x = SIDE + 14;
             ui::text(x, y, e.from < 0 ? "All day" : when(e), TEXT, 2);
             std::string note = e.vague ? "repeats" : e.repeat == DAILY ? "daily" : e.repeat == WEEKLY ? "weekly" : e.repeat == MONTHLY ? "monthly" : e.repeat == YEARLY ? "yearly" : e.days > 1 ? "to " + std::to_string(dateOf(e.day + e.days - 1).day) + " " + std::string(MONTHS[dateOf(e.day + e.days - 1).month], 3) : "";
-            const int right = W - 14 - width(note, SMALL);
+            int right = W - 14 - width(note, SMALL);
             ui::text(right, y + 2, note, SMALL, 2);
+            if (e.alarm != Entry::NONE) {
+                static const char* const BELL[] = {"....#....", "..#####..", ".#######.", ".#######.", ".#######.", ".#######.", "#########", ".........", "...###..."};
+                right -= note.empty() ? 10 : 15;
+                icon(right, y + 7, BELL, 9);
+            }
             ui::text(x + 104, y, fitted(e.text, right - x - 114));
             if (first + i == chosen) invert(SIDE + 6, y, W - SIDE - 12, 24);
         }

@@ -3,13 +3,15 @@
 #include "hardware.h"
 #include <cstring>
 
+extern "C" void standby();                           // in start.S
+
 namespace hw {
 namespace {
 // The palette and then the dots, as Windermere's screen wants them.
 alignas(16) uint8_t shown[32 + LINE * HEIGHT];
 uint32_t total = 0, last = 0;
 
-enum { INTRSR = 0x504, INTENS = 0x508, INTENC = 0x50C, TINT = 1 << 11, PENINT = 1 << 7 };
+enum { INTRSR = 0x504, INTENS = 0x508, INTENC = 0x50C, RTCINT = 1 << 10, TINT = 1 << 11, PENINT = 1 << 7 };
 
 volatile uint8_t& etna(int r) { return *reinterpret_cast<volatile uint8_t*>(0x20000000u + uint32_t(r)); }
 volatile uint8_t& port(int p) { return *reinterpret_cast<volatile uint8_t*>(0x48000000u + uint32_t(p)); }
@@ -60,7 +62,7 @@ bool tick() { if (!(reg(INTRSR) & TINT)) return false; reg(0x418) = 0; return tr
 uint32_t clock() {
     for (;;) { const uint32_t h = reg(0xD04) & 0xFFFF, l = reg(0xD00) & 0xFFFF; if ((reg(0xD04) & 0xFFFF) == h) return h << 16 | l; }
 }
-void setClock(uint32_t t) { reg(0xD00) = t & 0xFFFF; reg(0xD04) = t >> 16; }
+void setClock(uint32_t t) { reg(0xD04) = t >> 16; reg(0xD00) = t & 0xFFFF; }
 bool charging() { return reg(0x400) & 0x80; }
 
 bool penDown() { return reg(INTRSR) & PENINT; }
@@ -100,7 +102,7 @@ void keys(uint8_t columns[8]) {
     reg8(0xE28) = 0;
 }
 
-void off() {
+bool off(uint32_t until) {
     beep(0);
     cardRest();
     uint8_t k[8];
@@ -109,9 +111,19 @@ void off() {
     const uint8_t power = reg8(0xE0C);
     reg8(0xE0C) = power & ~4;                    // the screen first
     reg(0x200) = reg(0x200) & ~1u;
+    pause(20);                                   // for it to finish with the memory
     reg(INTENC) = 0xFFFF;
-    reg(0x40C) = 0;
-    asm volatile("nop\nnop\nnop\nnop");
+    reg(0xD10) = 0;
+    if (until) {
+        // It goes off as the clock moves on from this.
+        const uint32_t t = (until > clock() + 2 ? until : clock() + 2) - 1;
+        reg(0xD0C) = t >> 16; reg(0xD08) = t & 0xFFFF;
+        reg(INTENS) = RTCINT;
+    }
+    standby();
+    const bool byClock = until && reg(INTRSR) & RTCINT;
+    reg(INTENC) = 0xFFFF;
+    reg(0xD10) = 0;
     reg(0x41C) = 0;
     reg(INTENS) = TINT;
     reg(0x200) = reg(0x200) | 1;
@@ -119,6 +131,7 @@ void off() {
     last = reg(0xC24) & 0xFFFF;
     while (any()) rest(), tick();                // the key that woke it isn't for DOS
     if (sectors) cardStart();
+    return byClock;
 }
 
 void beep(uint32_t hertz) {

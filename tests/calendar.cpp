@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Pete Walton
 // The bare 5mx's calendar files. The right answers are python-dateutil's.
 #include "../pocket5mx/calendar.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -33,6 +34,29 @@ int main() {
         }
         const std::string out = d.format(0);
         check(out.find("X-KEEP:this\r\n") != std::string::npos && out.find("LOCATION:Here\r\n") != std::string::npos, "what it doesn't understand is kept");
+    }
+    // Alarms, against looking at every minute of a month or two.
+    {
+        Diary a;
+        auto add = [&](int day, int from, Repeat r, int alarm) { Entry e; e.text = "x"; e.uid = std::to_string(a.entries.size()); e.day = day; e.from = from; e.repeat = r; e.alarm = alarm; a.entries.push_back(e); };
+        const int one = dayOf(2026, 11, 20);
+        add(one, 600, WEEKLY, 15); add(one + 2, 0, DAILY, 1440); add(one + 10, -1, MONTHLY, -540); add(one + 5, -1, ONCE, 360); add(one + 5, 1430, ONCE, 0); add(one - 700, 60, YEARLY, 120);
+        a.entries[1].until = one + 20;
+        Diary b;
+        check(b.parse(a.format(0)) && b.entries.size() == a.entries.size(), "alarms kept");
+        std::vector<int> which, on;
+        int64_t at = int64_t(one - 2) * 1440;
+        const int64_t end = int64_t(one + 45) * 1440;
+        for (int64_t t = at + 1; t < end; t++) {
+            bool rings = false;
+            for (const Entry& e : b.entries) { const int64_t start = t + e.alarm - std::max(e.from, 0); if (start % 1440 == 0 && e.startsOn(int(start / 1440))) rings = true; }
+            if (rings) { check(b.nextAlarm(at, which, on) == t, "when the next alarm is"); at = t; }
+        }
+        check(b.nextAlarm(at, which, on) >= end, "no more alarms");
+        const std::string apple = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART;VALUE=DATE:20260101\r\nSUMMARY:x\r\nBEGIN:VALARM\r\nX-WR-ALARMUID:9\r\nTRIGGER;RELATED=START:-PT1H30M\r\nACTION:AUDIO\r\nATTACH;VALUE=URI:Chord\r\nEND:VALARM\r\nBEGIN:VALARM\r\nTRIGGER:-P1D\r\nACTION:DISPLAY\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        b.parse(apple);
+        const std::string out = b.format(0);
+        check(b.entries[0].alarm == 90 && out.find("TRIGGER:-PT1H30M") != std::string::npos && out.find("URI:Chord") != std::string::npos && out.find("TRIGGER:-P1D") != std::string::npos, "alarms from elsewhere");
     }
     Diary d;
     d.parse("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20260701T093000Z\nDTEND:20260701T100000Z\nSUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n");

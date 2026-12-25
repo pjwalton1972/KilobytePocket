@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Pete Walton
 // Presses keys and taps at random in the bare 5mx's notes and diary, and then looks at the card: apps CARD.img TICKS [SEED].
 // Best with -fsanitize=address,undefined.
+#include "../pocket5mx/alarms.h"
 #include "../pocket5mx/diary.h"
 #include "../pocket5mx/fat.h"
 #include "../pocket5mx/hardware.h"
@@ -30,7 +31,7 @@ static uint8_t dots[LINE * HEIGHT + 64];
 uint8_t* screen = dots;
 void rest() {}
 bool tick() { if (++gone > most) throw Over(); return true; }
-uint32_t clock() { return 851537200 + uint32_t(gone / 64); }
+uint32_t clock() { return 851537200 + uint32_t(gone * 3); }
 void setClock(uint32_t) {}
 void keys(uint8_t c[8]) {
     memset(c, 0, 8);
@@ -45,7 +46,8 @@ void keys(uint8_t c[8]) {
     if (rnd() % 16 == 0) press(0x46);
     if (rnd() % 16 == 0 && !(c[2] & 0x40)) press(0x56);
 }
-void off() {}
+bool off(uint32_t) { return false; }
+void beep(uint32_t) {}
 bool charging() { return true; }
 bool penDown() { if (rnd() % 12 == 0) penIs = !penIs && rnd() % 3 == 0; return penIs; }
 bool pen(int& x, int& y) { x = int(rnd() % 4096); y = int(rnd() % 4096); return true; }
@@ -64,6 +66,7 @@ int main(int argc, char** argv) {
         for (;; visits++) {
             dates.load();
             if (dates.locked) { puts("the diary can't be read back"); return 1; }
+            alarms::plan(dates.diary);
             (void)dates.coming();
             if (visits & 1) notes(card); else diary(dates);
         }

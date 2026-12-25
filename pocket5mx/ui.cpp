@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
 #include "ui.h"
+#include "alarms.h"
 #include "calendar.h"
 #include "hardware.h"
 #include "font.inc"
@@ -142,6 +143,7 @@ Now now() {
 // ------------------------------------------------------------ keys and the pen
 
 void (*leaving)() = nullptr;
+bool sounding = false;
 Pen pen = {50, 3834, 11498, -4956};                  // a guess, until it's set up
 namespace {
 constexpr int OFF_AFTER = 3 * 60 * 64;
@@ -230,12 +232,17 @@ void settle() {
 Event wait() {
     for (;;) {
         if (queued) { const Event e = waiting[0]; memmove(waiting, waiting + 1, sizeof(Event) * size_t(--queued)); return e; }
-        if (const uint32_t s = hw::clock(); s != second) { second = s; return {Event::TICK}; }
+        if (const uint32_t s = hw::clock(); s != second) { second = s; if (alarms::due()) alarms::attend(); return {Event::TICK}; }
         if (hw::tick()) {
+            static int beat = 0;
+            static bool on = false;
+            beat = sounding ? (beat + 1) & 63 : 0;
+            if (const bool now = sounding && beat < 32 && beat % 11 < 6; now != on) { on = now; hw::beep(on ? 2000 : 0); }
             look();
+            if (alarms::attending) { if (queued) continue; hw::rest(); continue; }        // it sees to that itself
             if (++quiet > OFF_AFTER && (quiet > OFF_AFTER * 2 || !hw::charging())) {
                 if (leaving) leaving();
-                hw::off();
+                alarms::off();
                 settle();
             }
             if (queued) continue;

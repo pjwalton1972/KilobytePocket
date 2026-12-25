@@ -83,6 +83,30 @@ std::vector<int> Diary::on(int day) const {
     return r;
 }
 
+int64_t Diary::nextAlarm(int64_t after, std::vector<int>& which, std::vector<int>& on) const {
+    int64_t best = -1;
+    which.clear(); on.clear();
+    for (size_t i = 0; i < entries.size(); i++) {
+        const Entry& e = entries[i];
+        if (e.alarm == Entry::NONE) continue;
+        const int64_t in = std::max(e.from, 0) - e.alarm;      // into its day
+        const int64_t past = after - in;
+        int64_t d = (past >= 0 ? past / 1440 : -((-past + 1439) / 1440)) + 1;
+        d = std::max<int64_t>(d, e.day);
+        int64_t last = std::min<int64_t>(d + 1500, e.repeat == ONCE ? e.day : e.until);
+        if (best >= 0) last = std::min(last, (best - in) / 1440 + 1);
+        for (; d <= last; d++) if (e.startsOn(int(d))) {
+            const int64_t t = d * 1440 + in;
+            if (t < 0 || (best >= 0 && t > best)) break;
+            if (t != best) { which.clear(); on.clear(); }
+            best = t;
+            which.push_back(int(i)); on.push_back(int(d));
+            break;
+        }
+    }
+    return best;
+}
+
 // ------------------------------------------------------------ times as they're typed
 
 int readTime(std::string_view s, size_t* used) {
@@ -211,6 +235,29 @@ bool readRule(std::string_view v, Entry& e) {
     return simple && !e.vague;
 }
 
+// -PT15M, -P1D, PT9H: how many minutes before
+bool readTrigger(std::string_view v, int& before) {
+    bool minus = false;
+    if (!v.empty() && (v[0] == '-' || v[0] == '+')) { minus = v[0] == '-'; v.remove_prefix(1); }
+    if (v.empty() || v[0] != 'P') return false;
+    int n = 0, total = 0;
+    for (char c : v.substr(1)) {
+        if (c >= '0' && c <= '9') n = std::min(n * 10 + c - '0', 9999);
+        else { total += c == 'W' ? n * 10080 : c == 'D' ? n * 1440 : c == 'H' ? n * 60 : c == 'M' ? n : 0; n = 0; if (total > 600000) return false; }
+    }
+    before = minus ? total : -total;
+    return true;
+}
+std::string trigger(int before) {
+    const int m = std::abs(before);
+    std::string s = before > 0 ? "-P" : "P";
+    if (m && m % 1440 == 0) return s + std::to_string(m / 1440) + "D";
+    s += 'T';
+    if (m >= 60) s += std::to_string(m / 60) + "H";
+    if (m % 60 || !m) s += std::to_string(m % 60) + "M";
+    return s;
+}
+
 void fold(std::string& out, std::string_view line) {
     size_t room = 74;
     while (line.size() > room) {
@@ -239,7 +286,8 @@ bool Diary::parse(std::string_view f) {
     bool calendarFound = false, inside = false, bad = false;
     int nested = 0, length = -1;                     // length: from DURATION, in minutes
     int endDay = 0, endAt = -1; bool ended = false;
-    std::string whole, more;
+    std::string whole, more, alarm;                  // alarm: what's in the one being read
+    int inAlarm = 0, before = 0; bool timed = false;
     Entry e;
     struct Moved { std::string uid; int day; };
     std::vector<Moved> moved;
@@ -259,7 +307,7 @@ bool Diary::parse(std::string_view f) {
         if (!inside) {
             if (same(l.name, "BEGIN") && same(l.value, "VCALENDAR")) { if (!calendarFound) outside.insert(0, line + '\n'); calendarFound = true; continue; }
             if (same(l.name, "END") && same(l.value, "VCALENDAR")) continue;
-            if (same(l.name, "BEGIN") && same(l.value, "VEVENT")) { inside = true; nested = 0; e = Entry(); whole.clear(); more.clear(); bad = true; ended = false; length = -1; continue; }
+            if (same(l.name, "BEGIN") && same(l.value, "VEVENT")) { inside = true; nested = inAlarm = 0; e = Entry(); whole.clear(); more.clear(); bad = true; ended = false; length = -1; continue; }
             if (same(l.name, "BEGIN")) nested++;
             if (same(l.name, "END") && nested) nested--;
             outside += line + '\n';
@@ -267,7 +315,7 @@ bool Diary::parse(std::string_view f) {
         }
         if (same(l.name, "END") && same(l.value, "VEVENT")) {
             inside = false;
-            if (nested) { nested = 0; e.fixed = true; }         // something in it never ended
+            if (nested) { nested = inAlarm = 0; e.fixed = true; }         // something in it never ended
             if (bad) { outside += "BEGIN:VEVENT\n" + whole + "END:VEVENT\n"; continue; }
             if (length >= 0 && !ended) { const int64_t t = int64_t(e.day) * 1440 + std::max(e.from, 0) + length; endDay = int(t / 1440); endAt = e.from < 0 ? -1 : int(t % 1440); ended = true; }
             if (ended) {
@@ -281,6 +329,19 @@ bool Diary::parse(std::string_view f) {
         }
         whole += line + '\n';
         if (same(l.name, "BEGIN")) nested++;
+        if (inAlarm || (nested == 1 && same(l.name, "BEGIN") && same(l.value, "VALARM") && e.alarm == Entry::NONE)) {
+            if (!inAlarm) { inAlarm = 1; alarm.clear(); timed = false; continue; }
+            if (same(l.name, "END") && nested == 1) {          // the first one that's so long before is ours to change; others are left alone
+                nested = inAlarm = 0;
+                if (timed) { e.alarm = before; e.alarmMore = alarm; }
+                else more += "BEGIN:VALARM\n" + alarm + "END:VALARM\n";
+                continue;
+            }
+            if (same(l.name, "END")) nested--;
+            if (nested == 1 && !timed && same(l.name, "TRIGGER") && !has(l.extra, "END") && readTrigger(l.value, before)) { timed = true; continue; }
+            alarm += line + '\n';
+            continue;
+        }
         if (nested) { if (same(l.name, "END")) nested--; more += line + '\n'; continue; }
         bool utc;
         if (same(l.name, "SUMMARY")) e.text = unescape(l.value);
@@ -335,6 +396,7 @@ std::string Diary::format(uint32_t now) const {
         std::string s = "SUMMARY:";
         for (char c : e.text) { if (c == '\\' || c == ',' || c == ';') s += '\\'; s += c; }
         fold(out, s);
+        if (e.alarm != Entry::NONE) { lines("BEGIN:VALARM\nTRIGGER:" + trigger(e.alarm)); lines(e.alarmMore.empty() ? "ACTION:DISPLAY\nDESCRIPTION:Reminder\n" : e.alarmMore); lines("END:VALARM"); }
         lines(e.more);
         lines("END:VEVENT");
     }

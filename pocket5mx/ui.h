@@ -36,6 +36,7 @@ struct Event {
 };
 // Waits for something, with the processor stopped. Switches off by itself; first it calls leaving.
 extern void (*leaving)();
+extern bool sounding;                                // the alarm's sound, while waiting
 Event wait();
 void settle();                                       // forgets keys that are down
 
