@@ -143,6 +143,7 @@ Now now() {
 // ------------------------------------------------------------ keys and the pen
 
 void (*leaving)() = nullptr;
+bool (*watch)() = nullptr;
 bool sounding = false;
 Pen pen = {306, 3768, 11498, -4956};                  // a guess, until it's set up
 namespace {
@@ -240,6 +241,7 @@ void settle() {
 Event wait() {
     for (;;) {
         if (queued) { const Event e = waiting[0]; memmove(waiting, waiting + 1, sizeof(Event) * size_t(--queued)); return e; }
+        if (watch && !alarms::attending && watch()) return {Event::DATA};
         if (const uint32_t s = hw::clock(); s != second) { second = s; if (alarms::due()) alarms::attend(); return {Event::TICK}; }
         if (hw::tick()) {
             static int beat = 0;
@@ -274,7 +276,7 @@ bool rawTap(int& x, int& y) {
 Settings settings = {};
 bool settingsChanged = false;
 #define USE(k) uint8_t((k) - GO_HOME)
-const uint8_t USUAL[ICONS] = {USE(DO_MENU), USE(DO_CLIP), 255, USE(DO_BIGGER), USE(DO_SMALLER),
+const uint8_t USUAL[ICONS] = {USE(DO_MENU), USE(DO_CLIP), USE(GO_WEB), USE(DO_BIGGER), USE(DO_SMALLER),
                               USE(GO_HOME), USE(GO_NOTES), 255, USE(GO_CONTACTS), USE(GO_DIARY), 255, USE(GO_SUMS), USE(GO_NOTES), USE(GO_BUTTONS)};
 #undef USE
 std::string clip;

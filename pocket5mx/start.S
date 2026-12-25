@@ -15,6 +15,14 @@ begin:  msr     cpsr_c, #0xD3                   @ supervisor, with interrupts ma
 1:      cmp     r0, r1
         strlo   r2, [r0], #4
         blo     1b
+        @ Interrupts are looked for at 0, where the ROM is: some memory of ours goes there instead.
+        mov     r0, #0xC0000000
+        adr     r1, vectors
+        mov     r2, #16
+4:      ldr     r3, [r1], #4
+        str     r3, [r0], #4
+        subs    r2, r2, #1
+        bne     4b
         @ Everything is where it really is, a megabyte at a time; only memory is cached.
         ldr     r0, =pages
         mov     r1, #0
@@ -28,6 +36,11 @@ begin:  msr     cpsr_c, #0xD3                   @ supervisor, with interrupts ma
         add     r1, r1, #1
         cmp     r1, #4096
         bne     2b
+        ldr     r2, =0xC0000C12
+        str     r2, [r0]
+        msr     cpsr_c, #0xD2                   @ the stack for interrupts, which are only let in while the serial port's on
+        ldr     sp, =irqstack
+        msr     cpsr_c, #0xD3
         mcr     p15, 0, r0, c2, c0, 0
         mov     r1, #1
         mcr     p15, 0, r1, c3, c0, 0
@@ -74,6 +87,40 @@ standby:
         mov     r1, r1
         str     r3, [r0, #0x100]
 awake:  bx      lr
+
+vectors:
+        .rept   8
+        ldr     pc, [pc, #24]
+        .endr
+        .word   3b, 3b, 3b, 3b, 3b, 3b, serial, 3b
+
+@ What the serial port has received goes into a ring of 64 KB, before the port's own 16 bytes fill up.
+serial: sub     lr, lr, #4
+        stmfd   sp!, {r0-r3, ip, lr}
+        mov     r0, #0x80000000
+        ldr     r1, [r0, #0x500]
+        tst     r1, #0x800                      @ the tick that hw::tick() is for
+        movne   r2, #0
+        strne   r2, [r0, #0x418]
+        ldrne   r3, =serialTick
+        movne   r2, #1
+        strne   r2, [r3]
+        ldr     r3, =serialIn
+        ldr     r2, [r3]
+        ldr     r1, =serialRing
+1:      ldr     ip, [r0, #0x710]
+        tst     ip, #0x10
+        bne     2f
+        ldr     ip, [r0, #0x700]
+        strb    ip, [r1, r2]
+        add     r2, r2, #1
+        bic     r2, r2, #0x10000
+        b       1b
+2:      str     r2, [r3]
+        ldmfd   sp!, {r0-r3, ip, pc}^
+        .ltorg
         .bss
         .balign 16384
 pages:  .space  16384
+        .space  256
+irqstack:

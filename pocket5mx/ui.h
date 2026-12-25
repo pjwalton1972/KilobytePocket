@@ -28,17 +28,18 @@ void icon(int x, int y, const char* const* rows, int n, int shade = 3);        /
 enum Key : int { NONE = 0, ENTER = 10, TAB = 9, ESC = 27, BACK = 8,
                  UP = 0x110000, DOWN, LEFT, RIGHT, HOME, END, PAGEUP, PAGEDOWN, FORWARD,
                  // What the icons printed round the screen can do: places to go, and then things to do.
-                 GO_HOME, GO_NOTES, GO_DIARY, GO_CONTACTS, GO_SUMS, GO_DOS, GO_CLOCK, GO_BUTTONS,
+                 GO_HOME, GO_NOTES, GO_DIARY, GO_CONTACTS, GO_SUMS, GO_DOS, GO_CLOCK, GO_BUTTONS, GO_WEB,
                  DO_MENU, DO_CLIP, DO_BIGGER, DO_SMALLER, DO_OFF, DO_END };
 inline bool isGo(int key) { return key >= GO_HOME && key < DO_MENU; }
 struct Event {
-    enum Kind { TICK, KEY, PEN, MOVE, UP } kind;     // TICK: a second has gone by
+    enum Kind { TICK, KEY, PEN, MOVE, UP, DATA } kind;       // TICK: a second has gone by. DATA: watch says so
     int key = 0;                                     // a character, or one of those
     bool shift = false, ctrl = false;
     int x = 0, y = 0;
 };
 // Waits for something, with the processor stopped. Switches off by itself; first it calls leaving.
 extern void (*leaving)();
+extern bool (*watch)();                              // called whenever anything happens at all, while waiting
 extern bool sounding;                                // the alarm's sound, while waiting
 Event wait();
 void settle();                                       // forgets keys that are down

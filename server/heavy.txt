@@ -1,0 +1,37 @@
+# Websites that there's no point sending to a Psion: it gets a page saying so instead, with a link to try anyway.
+# A line has a website (all of it, or one part, such as bbc.co.uk/iplayer) and then what it's for.
+#
+# This file is replaced when the server's brought up to date. Put your own in /etc/pocketweb-heavy.txt, in the same way;
+# a line there that starts with a minus, such as -vimeo.com, takes one of these off. Neither needs a restart.
+
+youtube.com             Video
+youtu.be                Video
+music.youtube.com       Music
+vimeo.com               Video
+dailymotion.com         Video
+tiktok.com              Video
+twitch.tv               Watching games
+netflix.com             Films
+primevideo.com          Films
+disneyplus.com          Films
+tv.apple.com            Films
+nowtv.com               Television
+bbc.co.uk/iplayer       Television
+bbc.co.uk/sounds        Radio
+itv.com                 Television
+channel4.com            Television
+spotify.com             Music
+music.apple.com         Music
+soundcloud.com          Music
+instagram.com           Endless photos
+snapchat.com            Photos that vanish
+pinterest.com           A wall of photos
+pinterest.co.uk         A wall of photos
+roblox.com              3D games
+xbox.com                3D games
+geforcenow.com          3D games
+earth.google.com        The whole Earth, in 3D
+google.com/maps         Maps that slide about
+maps.google.com         Maps that slide about
+figma.com               A drawing board
+canva.com               A drawing board

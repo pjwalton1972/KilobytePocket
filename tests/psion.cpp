@@ -18,10 +18,11 @@
 // A WiFi modem, and what's said to it if that's wanted.
 struct Modem : WifiModem {
     bool tell = false;
+    int noise = 0;                                   // one byte in this many is spoilt or lost
     char last = 0;
     void say(char who, uint8_t b) { if (!tell) return; if (who != last) printf("\n%c ", last = who); if (b >= 32 && b < 127) putchar(b); else printf("[%02X]", b); }
     void take(uint8_t b) override { say('>', b); WifiModem::take(b); }
-    uint8_t give() override { const uint8_t b = WifiModem::give(); say('<', b); return b; }
+    uint8_t give() override { uint8_t b = WifiModem::give(); if (noise && rand() % noise == 0) { if (rand() & 1 && WifiModem::ready()) b = WifiModem::give(); else b ^= uint8_t(1 << rand() % 8); } say('<', b); return b; }
 };
 
 static std::vector<uint8_t> slurp(const char* p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
@@ -41,6 +42,8 @@ int main(int argc, char** argv) {
         auto next = [&] { return i + 1 < argc ? argv[++i] : "0"; };
         if (c == "modem") { j->plug(&modem); real = true; }
         else if (c == "hear") modem.tell = true;
+        else if (c == "noise") modem.noise = atoi(next());
+        else if (c == "wires") printf("[%d] the serial port is %s\n", frames, j->serialOn() ? "on" : "off");
         else if (c == "log") j->log = [&](const std::string& s) { printf("[%d] %s\n", frames, s.c_str()); };
         else if (c == "run") run(atoi(next()));
         else if (c == "tap") { const int x = atoi(next()), y = atoi(next()); j->pen(x, y, true); run(8); j->pen(x, y, false); run(8); }

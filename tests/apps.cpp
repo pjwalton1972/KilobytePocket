@@ -11,6 +11,8 @@
 #include "../pocket5mx/notes.h"
 #include "../pocket5mx/sums.h"
 #include "../pocket5mx/ui.h"
+#include "../pocket5mx/web.h"
+#include "webserver.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -51,6 +53,7 @@ void keys(uint8_t c[8]) {
 }
 bool off(uint32_t) { return false; }
 void beep(uint32_t) {}
+uint32_t ticks() { return uint32_t(gone) * 8000; }
 bool charging() { return true; }
 bool penDown() { if (rnd() % 12 == 0) penIs = !penIs && rnd() % 3 == 0; return penIs; }
 bool pen(int& x, int& y) { x = int(rnd() % 4096); y = int(rnd() % 4096); return true; }
@@ -60,9 +63,12 @@ int main(int argc, char** argv) {
     std::ifstream f(argv[1], std::ios::binary);
     disk.assign(std::istreambuf_iterator<char>(f), {});
     most = atol(argv[2]);
+    if (const char* p = getenv("PAGES")) pretend::load(p);
     if (argc > 3) seed = uint32_t(atoi(argv[3]));
     Fat card;
     if (!card.mount(sector)) { puts("can't read the card"); return 1; }
+    card.makeFolder("WEB", 0);
+    card.write("WEB", "WEB.TXT", "server\t10.0.0.1\nmark\tSomewhere\thttp://a.example/\n", 0);
     DiaryFile dates(card);
     memcpy(ui::settings.icon, ui::USUAL, ui::ICONS);
     ui::settings.size = 1;
@@ -74,7 +80,7 @@ int main(int argc, char** argv) {
             alarms::plan(dates.diary);
             (void)dates.coming();
             int go = 0;
-            switch (visits % 5) { case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; default: go = buttons(); }
+            switch (visits % 6) { case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; default: go = buttons(); }
             if (!ui::isGo(go)) { puts("it doesn't say where to go"); return 1; }
         }
     } catch (Over) {}

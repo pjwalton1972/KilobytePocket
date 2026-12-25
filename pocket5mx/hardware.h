@@ -25,6 +25,13 @@ bool charging();
 bool penDown();
 bool pen(int& x, int& y);                        // what the panel says, 0 to 4095, if it's still down
 
+// The serial port. It uses power, and lets interrupts in, so it's off unless there's something to do with it.
+void serialOn(uint32_t baud);
+void serialOff();
+bool serialLive();                               // off() turns it off as well
+int serialRead();                                // a byte, or -1
+void serialWrite(const uint8_t* p, uint32_t n);
+
 bool cardThere();                                // is there one in the slot?
 bool cardStart();                                // finds the card and makes it ready
 uint32_t cardSectors();

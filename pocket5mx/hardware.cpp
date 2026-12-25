@@ -3,7 +3,11 @@
 #include "hardware.h"
 #include <cstring>
 
-extern "C" void standby();                           // in start.S
+extern "C" {
+void standby();                                      // in start.S, as is what fills these
+volatile uint8_t serialRing[0x10000];
+volatile uint32_t serialIn = 0, serialTick = 0;
+}
 
 namespace hw {
 namespace {
@@ -20,6 +24,9 @@ volatile uint8_t& attribute(uint32_t a) { return *reinterpret_cast<volatile uint
 
 void pause(uint32_t ms) { const uint32_t t = ticks(); while (ticks() - t < ms * (TIMER / 1000)) {} }
 uint32_t sectors = 0;
+bool serial = false;
+uint32_t serialOut = 0;
+enum { SERIALINT = 1 << 13 };
 
 bool ready(uint8_t want, uint32_t ms) {
     const uint32_t t = ticks();
@@ -43,6 +50,9 @@ void start() {
     reg(0x210) = reinterpret_cast<uint32_t>(shown);
     reg(0x200) = reg(0x200) | 1;
     reg8(0xE0C) = reg8(0xE0C) | 0x64;            // power for the screen and the card
+    reg(0x60C) = 0; reg(0x70C) = 0;              // EPOC may have left the serial ports on
+    reg8(0xE18) = reg8(0xE18) & ~11;
+    reg8(0xE08) = (reg8(0xE08) & ~8) | 3;
     reg(0xC20) = 0xFFFF;                         // timer 2 runs freely
     reg(0xC28) = 0xC8;
     last = reg(0xC24) & 0xFFFF;
@@ -58,7 +68,12 @@ uint32_t ticks() {
 }
 
 void rest() { reg(0x408) = 0; asm volatile("nop\nnop\nnop"); }
-bool tick() { if (!(reg(INTRSR) & TINT)) return false; reg(0x418) = 0; return true; }
+bool tick() {
+    if (serial) { if (!serialTick) return false; serialTick = 0; return true; }
+    if (!(reg(INTRSR) & TINT)) return false;
+    reg(0x418) = 0;
+    return true;
+}
 uint32_t clock() {
     for (;;) { const uint32_t h = reg(0xD04) & 0xFFFF, l = reg(0xD00) & 0xFFFF; if ((reg(0xD04) & 0xFFFF) == h) return h << 16 | l; }
 }
@@ -104,6 +119,7 @@ void keys(uint8_t columns[8]) {
 
 bool off(uint32_t until) {
     beep(0);
+    serialOff();
     cardRest();
     uint8_t k[8];
     auto any = [&] { keys(k); for (uint8_t c : k) if (c) return true; return false; };
@@ -139,6 +155,62 @@ void beep(uint32_t hertz) {
     reg(0xC00) = TIMER / 2 / hertz;
     reg(0xC08) = 0xC8;
     reg(0xC40) = 2;
+}
+
+// ------------------------------------------------------------ the serial port with the cable, as EPOC uses it
+
+static void letIn(bool yes) {
+    uint32_t v;
+    asm volatile("mrs %0, cpsr" : "=r"(v));
+    v = yes ? v & ~0x80u : v | 0x80;
+    asm volatile("msr cpsr_c, %0" : : "r"(v) : "memory");
+}
+
+void serialOn(uint32_t baud) {
+    serialOff();
+    // Port C: 8 is power for the cable's chip, and 1 and 2 are RTS and DTR, which are low for yes. They're outputs
+    // when the direction's bit is 0.
+    reg8(0xE18) = reg8(0xE18) & ~11;
+    reg8(0xE08) = (reg8(0xE08) & ~3) | 8;
+    reg(0x70C) = 0;
+    reg(0x708) = 7372800 / 16 / baud - 1;
+    reg(0x704) = 0x70;                           // eight bits, and its queue of sixteen
+    reg(0x714) = 0;
+    reg(0x70C) = 1;
+    serialIn = serialOut = 0;
+    serialTick = 0;
+    serial = true;
+    reg(0x718) = 1;
+    reg(INTENS) = SERIALINT;
+    letIn(true);
+}
+
+void serialOff() {
+    if (!serial) return;
+    letIn(false);
+    reg(INTENC) = SERIALINT;
+    reg(0x718) = 0;
+    reg(0x70C) = 0;
+    reg8(0xE08) = (reg8(0xE08) & ~8) | 3;
+    serial = false;
+}
+
+bool serialLive() { return serial; }
+
+int serialRead() {
+    if (serialOut == serialIn) return -1;
+    const uint8_t b = serialRing[serialOut];
+    serialOut = (serialOut + 1) & 0xFFFF;
+    return b;
+}
+
+void serialWrite(const uint8_t* p, uint32_t n) {
+    if (!serial) return;
+    while (n--) {
+        for (const uint32_t t = ticks(); reg(0x710) & 0x20;) if (ticks() - t > TIMER / 4) return;
+        reg(0x700) = *p++;
+    }
+    for (const uint32_t t = ticks(); reg(0x710) & 8;) if (ticks() - t > TIMER / 4) return;
 }
 
 // ------------------------------------------------------------ the CompactFlash card, as EPOC starts it

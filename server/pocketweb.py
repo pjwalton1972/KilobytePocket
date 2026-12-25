@@ -1,0 +1,693 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pete Walton
+"""Kilobyte Pocket's web server: opens pages in Chromium, and boils them down for a Psion Series 5mx.
+
+It listens for the Psion, which calls through a WiFi modem or the emulator's. For Debian, with only Debian's own
+packages: chromium and python3-pil. What passes between them isn't encrypted, so it only talks to private addresses."""
+import argparse, asyncio, base64, io, ipaddress, json, os, re, shutil, signal, struct, sys, time, unicodedata, urllib.parse, zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PART = 36000            # letters in one part of a long page
+CHUNK, WINDOW = 512, 24
+QUIET = 600             # seconds before a Psion's page is closed
+PIC_W, PIC_H, PIC_MOST, PIC_BYTES = 420, 260, 12, 120000
+
+
+def heavy():
+    """The websites in heavy.txt, and in the person's own list."""
+    sites = {}
+    for name in (os.path.join(HERE, 'heavy.txt'), '/etc/pocketweb-heavy.txt'):
+        try:
+            with open(name, encoding='utf-8', errors='replace') as f:
+                for l in f:
+                    site, _, what = l.partition('#')[0].strip().partition(' ')
+                    site = re.sub(r'^(https?://)?(www\.)?', '', site.lower().replace('\t', ' ').strip()).rstrip('/')
+                    if site.startswith('-'):
+                        sites.pop(site[1:], None)
+                    elif site:
+                        sites[site] = what.strip() or 'That'
+        except OSError:
+            pass
+    return sites
+
+
+def wish(url, what, why):
+    """The page that says no."""
+    return {'title': 'LOL, you wish', 'url': url, 'links': [url.split('#')[0] + '#pocketanyway'], 'fields': [], 'pics': [],
+            'body': f'\x011LOL, you wish!\n\x01p{what}? On a Psion? {why}\n\x01pIt does run on two AA batteries, though.\n\x01p\x02000Try it anyway\x03'}
+
+
+def hopeless(url):
+    u = urllib.parse.urlsplit(url)
+    if u.fragment == 'pocketanyway':
+        return None
+    host, path = (u.hostname or '').lower(), (u.path or '/').lower() + '/'
+    for site, what in heavy().items():
+        h, _, p = site.partition('/')
+        if (host == h or host.endswith('.' + h)) and (not p or path.startswith('/' + p + '/')):
+            return wish(url, what, 'It has four greys, a speaker that beeps, and a line that carries 11 KB a second. That\u2019s about one second of YouTube every minute.')
+    return None
+
+
+class Trouble(Exception):
+    """Something to tell the person, in words."""
+
+
+# ------------------------------------------------------------ Chromium, by its own debugging messages down a pipe
+
+class Chromium:
+    def __init__(self, program, folder, extra):
+        self.program, self.folder, self.extra = program, folder, extra
+        self.process = None
+        self.starting = asyncio.Lock()
+
+    async def ready(self):
+        async with self.starting:
+            if self.process and self.process.returncode is None and not self.reader.done():
+                return
+            await self.stop()
+            to_read, to_write = os.pipe()
+            from_read, from_write = os.pipe()
+
+            def wires():        # it expects them to be 3 and 4
+                a, b = os.dup(to_read), os.dup(from_write)
+                os.dup2(a, 3); os.dup2(b, 4)
+            self.process = await asyncio.create_subprocess_exec(
+                self.program, '--headless=new', '--remote-debugging-pipe', f'--user-data-dir={self.folder}', '--no-first-run', '--no-default-browser-check',
+                '--mute-audio', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--hide-scrollbars',
+                '--window-size=800,1200', '--host-resolver-rules=MAP localhost ~NOTFOUND, MAP *.localhost ~NOTFOUND, MAP 127.0.0.1 ~NOTFOUND, MAP [::1] ~NOTFOUND',
+                *self.extra, 'about:blank', preexec_fn=wires, close_fds=False, stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            os.close(to_read); os.close(from_write)
+            self.out = os.fdopen(to_write, 'wb', buffering=0)
+            stream = asyncio.StreamReader(limit=64 << 20)
+            await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stream), os.fdopen(from_read, 'rb'))
+            self.asked, self.next, self.listeners = {}, 1, {}
+            self.reader = asyncio.create_task(self.read(stream))
+            await self.say('Browser.setDownloadBehavior', behavior='deny')
+
+    async def stop(self):
+        if self.process:
+            if self.process.returncode is None:
+                self.process.terminate()
+                try:
+                    await asyncio.wait_for(self.process.wait(), 5)
+                except asyncio.TimeoutError:
+                    self.process.kill()
+            self.out.close()
+        self.process = None
+
+    async def read(self, stream):
+        try:
+            while True:
+                m = json.loads((await stream.readuntil(b'\0'))[:-1])
+                if 'id' in m:
+                    f = self.asked.pop(m['id'], None)
+                    if f and not f.done():
+                        f.set_result(m)
+                else:
+                    listen = self.listeners.get(m.get('sessionId'))
+                    if listen:
+                        listen(m['method'], m.get('params', {}))
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        for f in self.asked.values():
+            if not f.done():
+                f.set_result({'error': {'message': 'the browser stopped'}})
+
+    async def say(self, method, session=None, wait=20, **params):
+        n = self.next
+        self.next += 1
+        f = self.asked[n] = asyncio.get_running_loop().create_future()
+        m = {'id': n, 'method': method, 'params': params}
+        if session:
+            m['sessionId'] = session
+        try:
+            self.out.write(json.dumps(m).encode() + b'\0')
+            r = await asyncio.wait_for(f, wait)
+        except (asyncio.TimeoutError, OSError):
+            self.asked.pop(n, None)
+            raise Trouble("The web server's browser isn't answering")
+        if 'error' in r:
+            raise RuntimeError(r['error'].get('message', ''))
+        return r.get('result', {})
+
+
+class Tab:
+    """One Psion's page, left open so that its boxes can be filled in."""
+    def __init__(self, chromium):
+        self.c, self.session, self.page, self.used = chromium, None, 0, time.time()
+        self.got = None
+        self.seen = {}                  # the last few pages' numbers, to open them again for someone who's gone back
+        self.loads = self.moves = 0
+        self.lock = asyncio.Lock()
+
+    async def open(self):
+        if self.session and self.process is self.c.process and self.c.process.returncode is None:
+            return
+        await self.c.ready()
+        self.process = self.c.process
+        self.target = (await self.c.say('Target.createTarget', url='about:blank'))['targetId']
+        self.session = (await self.c.say('Target.attachToTarget', targetId=self.target, flatten=True))['sessionId']
+        self.c.listeners[self.session] = self.event
+        await self.do('Page.enable')
+        await self.do('Network.enable')
+        await self.do('Network.setBlockedURLs', urls=['*.mp4*', '*.webm*', '*.m3u8*', '*.woff', '*.woff2', '*.ttf'])
+        await self.do('Emulation.setDeviceMetricsOverride', width=800, height=1200, deviceScaleFactor=1, mobile=False)
+        # Everything stays in the one page.
+        await self.do('Page.addScriptToEvaluateOnNewDocument', source="window.open = u => { if (u) location.href = u; return window; }; addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[target],form[target]'); if (a) a.target = '_self'; }, true); addEventListener('submit', e => { e.target.target = '_self'; }, true);")
+
+    def event(self, method, p):
+        if method == 'Page.loadEventFired':
+            self.loads += 1
+        elif method == 'Page.frameNavigated' and not p['frame'].get('parentId'):
+            self.moves += 1
+        elif method == 'Page.javascriptDialogOpening':
+            asyncio.ensure_future(self.quietly('Page.handleJavaScriptDialog', accept=p.get('type') in ('beforeunload', 'alert')))
+
+    async def do(self, method, **params):
+        return await self.c.say(method, self.session, **params)
+
+    async def quietly(self, method, **params):
+        try:
+            return await self.do(method, **params)
+        except (RuntimeError, Trouble):
+            return {}
+
+    async def run(self, script, wait=False):
+        r = await self.do('Runtime.evaluate', expression=script, returnByValue=True, awaitPromise=wait)
+        if 'exceptionDetails' in r:
+            raise RuntimeError(r['exceptionDetails'].get('text', ''))
+        return r['result'].get('value')
+
+    async def close(self):
+        if self.session:
+            self.c.listeners.pop(self.session, None)
+            try:
+                await self.c.say('Target.closeTarget', targetId=self.target, wait=5)
+            except (RuntimeError, Trouble):
+                pass
+        self.session = None
+
+    async def go(self, url, guessed=False):
+        loads = self.loads
+        try:
+            r = await self.do('Page.navigate', url=url, wait=45)
+        except RuntimeError:
+            raise Trouble("That isn't a web address")
+        e = r.get('errorText')
+        if guessed and e in ('net::ERR_SSL_PROTOCOL_ERROR', 'net::ERR_CONNECTION_REFUSED', 'net::ERR_CONNECTION_TIMED_OUT') and url.startswith('https://'):
+            return await self.go('http://' + url[8:])        # it only has the older kind
+        if e:
+            raise Trouble({'net::ERR_NAME_NOT_RESOLVED': "There's no website by that name", 'net::ERR_ABORTED': "That's a file, not a page", 'net::ERR_CONNECTION_REFUSED': "That website isn't answering",
+                           'net::ERR_INTERNET_DISCONNECTED': "The web server isn't online", 'net::ERR_BLOCKED_BY_CLIENT': "That page can't be opened"}.get(e, "That page wouldn't open (" + e.replace('net::ERR_', '').replace('_', ' ').lower() + ')'))
+        await self.settle(loads)
+
+    async def settle(self, loads):
+        """Until it has loaded, and its words have stopped changing; but not for ever."""
+        end, was, same = time.time() + 12, None, 0
+        while time.time() < end:
+            await asyncio.sleep(0.25)
+            try:
+                now = await self.run("document.readyState + (document.body ? document.body.innerText.length : 0)")
+            except RuntimeError:        # between pages
+                was = None
+                continue
+            same = same + 1 if now == was else 0
+            was = now
+            if now.startswith('loading'):
+                continue
+            if same >= (8 if now in ('complete0', 'interactive0') else 2 if self.loads > loads or now.startswith('complete') else 6):
+                return
+
+    async def read(self, whole):
+        with open(os.path.join(HERE, 'page.js')) as f:
+            script = f.read()
+        for _ in range(3):
+            try:
+                self.got = json.loads(await self.run('(' + script[script.index('(whole)'):] + ')(' + ('true' if whole else 'false') + ')'))
+                break
+            except RuntimeError as e:
+                err = e
+                await asyncio.sleep(0.5)
+        else:
+            raise Trouble("That page can't be read")
+        if self.got['url'].startswith('chrome'):
+            raise Trouble("That page wouldn't open")
+        self.page = int.from_bytes(os.urandom(4), 'little') | 1
+        self.seen[self.page] = (self.got['url'], whole, [(f['kind'], f['hint']) for f in self.got['fields']])
+        while len(self.seen) > 30:
+            del self.seen[next(iter(self.seen))]
+
+    async def fill(self, values, press):
+        """Puts what was typed into the page's own boxes, and presses one of its buttons, or Enter."""
+        loads, moves = self.loads, self.moves
+        ok = await self.run('''((values, press) => {
+            const f = (window.__pocket || {}).fields;
+            if (!f) return false;
+            for (const [n, v] of values) {
+                const el = f[n]; if (!el) continue;
+                if (el.tagName === 'SELECT') el.selectedIndex = +v;
+                else if (el.type === 'checkbox' || el.type === 'radio') { if (el.checked !== (v === '1')) el.click(); continue; }
+                else { const p = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(p.prototype, 'value').set.call(el, v); }
+                el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));
+            }
+            const el = f[press]; if (!el) return false;
+            if (el.tagName === 'BUTTON' || /^(submit|button|reset|image)$/.test(el.type) || el.getAttribute('role') === 'button') { setTimeout(() => el.click(), 0); return true; }
+            el.focus();
+            return 'enter';
+        })(%s, %d)''' % (json.dumps(values), press))
+        if not ok:
+            raise Trouble('That page has changed. Open it again')
+        if ok == 'enter':
+            for t in ('keyDown', 'keyUp'):
+                await self.do('Input.dispatchKeyEvent', type=t, key='Enter', code='Enter', windowsVirtualKeyCode=13, **({'text': '\r'} if t == 'keyDown' else {}))
+        for _ in range(12):             # it may go somewhere
+            await asyncio.sleep(0.1)
+            if self.moves > moves:
+                break
+        await self.settle(loads if self.moves > moves else loads - 1)
+
+    async def picture(self, n):
+        """As the browser draws it, whatever kind it is, in the screen's four greys."""
+        r = await self.run('''(async n => {
+            const el = ((window.__pocket || {}).pics || [])[n]; if (!el || !el.isConnected) return null;
+            el.scrollIntoView({block: 'center', behavior: 'instant'});
+            for (let i = 0; i < 20 && !(el.complete && el.naturalWidth); i++) await new Promise(f => setTimeout(f, 100));
+            if (!el.naturalWidth) return null;
+            const over = [...document.querySelectorAll('body *')].filter(x => { const p = getComputedStyle(x).position; return (p === 'fixed' || p === 'sticky') && !x.contains(el) && x.style.visibility !== 'hidden'; });
+            for (const x of over) x.style.setProperty('visibility', 'hidden', 'important');
+            await new Promise(f => requestAnimationFrame(() => setTimeout(f, 0)));
+            const b = el.getBoundingClientRect();
+            return [b.left + scrollX, b.top + scrollY, b.width, b.height];
+        })(%d)''' % n, wait=True)
+        if not r or r[2] < 30 or r[3] < 20:
+            return None
+        x, y, w, h = r
+        scale = min(1, PIC_W / w, PIC_H / h)
+        shot = await self.do('Page.captureScreenshot', format='png', captureBeyondViewport=True, clip={'x': x, 'y': y, 'width': w, 'height': h, 'scale': scale})
+        return grey(base64.b64decode(shot['data']))
+
+
+def grey(png):
+    from PIL import Image, ImageOps
+    im = Image.open(io.BytesIO(png)).convert('RGB').convert('L')
+    im.thumbnail((PIC_W, PIC_H))
+    if im.width * im.height < 600:
+        return None
+    im = ImageOps.autocontrast(im, cutoff=1)
+    # Spreading what's left over from each dot to those round it, but not all of it: it's crisper, and packs smaller.
+    w, h = im.size
+    left = [0] * (w + 2)
+    out = bytearray()
+    dots = im.tobytes()
+    for y in range(h):
+        nxt, carry, row = [0] * (w + 2), 0, bytearray((w + 3) // 4)
+        for x in range(w):
+            v = 255 - dots[y * w + x] + (left[x + 1] + carry) // 16
+            q = 0 if v < 43 else 1 if v < 128 else 2 if v < 213 else 3
+            e = (v - q * 85) * 7 // 8
+            carry = e * 7
+            nxt[x] += e * 3; nxt[x + 1] += e * 5; nxt[x + 2] += e
+            row[x >> 2] |= q << (x & 3) * 2
+        left = nxt
+        out += row
+    return w, h, bytes(out)
+
+
+# ------------------------------------------------------------ what's sent
+
+HAS = set(range(32, 127)) | set(range(160, 256)) | {0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x20AC}
+INSTEAD = {'\u2010': '-', '\u2011': '-', '\u2012': '\u2013', '\u2015': '\u2014', '\u2212': '-', '\u2032': "'", '\u2033': '"', '\u2190': '<-', '\u2192': '->', '\u2191': '^', '\u2193': 'v', '\u21d2': '=>',
+           '\u25ba': '>', '\u25b6': '>', '\u25b8': '>', '\u203a': '>', '\u2039': '<', '\u00a0': '\u00a0', '\u2009': ' ', '\u200a': ' ', '\u202f': '\u00a0', '\u2002': ' ', '\u2003': ' ', '\u2713': '*', '\u2714': '*', '\u2605': '*', '\u2606': '*',
+           '\u00d7': '\u00d7', '\u2264': '<=', '\u2265': '>=', '\u2260': '!=', '\u2248': '~', '\u25cf': '\u2022', '\u25aa': '\u2022', '\u00b7': '\u00b7', '\u201a': ',', '\u201e': '"', '\u2044': '/', '\u0131': 'i', '\u0141': 'L', '\u0142': 'l',
+           '\u0152': 'OE', '\u0153': 'oe', '\u0110': 'D', '\u0111': 'd', '\u20bf': 'BTC', '\u2030': '0/00'}
+MARKS = set('\n\x01\x02\x03\x04\x05\x06\x07')
+
+
+def letters(s):
+    """In letters that the Psion has, or as near as can be."""
+    out = []
+    for c in s:
+        if ord(c) in HAS or c in MARKS:
+            out.append(c)
+        elif c in INSTEAD:
+            out.append(INSTEAD[c])
+        else:
+            near = ''.join(x for x in unicodedata.normalize('NFKD', c) if ord(x) in HAS)
+            if near:
+                out.append(near)
+            elif unicodedata.category(c)[0] in 'LN':
+                out.append('\u25a1')
+    return ''.join(out)
+
+
+def split(body):
+    """A long page's parts, each ending where a paragraph does."""
+    parts, at = [], 0
+    while len(body) - at > PART * 1.25:
+        cut = body.rfind('\n', at + PART // 2, at + PART)
+        cut = cut if cut > 0 else at + PART
+        parts.append(body[at:cut])
+        at = cut + 1 if body[cut] == '\n' else cut
+    return parts + [body[at:]]
+
+
+CODE = re.compile('([\x02\x06\x07])(...)', re.S)
+
+
+def pack(got, page, part):
+    """The message for one part of a page, and which of its pictures are in it."""
+    parts = split(letters(got['body']))
+    part = max(1, min(part, len(parts)))
+    used = {'\x02': [], '\x06': [], '\x07': []}
+
+    def renumber(m):
+        a, n = m.group(2), 0
+        for c in a:
+            n = n << 6 | (ord(c) - 48 & 63)
+        l = used[m.group(1)]
+        if m.group(1) == '\x02' and n in l:
+            i = l.index(n)
+        else:
+            i = len(l)
+            l.append(n)
+        return m.group(1) + ''.join(chr(48 + (i >> s & 63)) for s in (12, 6, 0))
+    body = CODE.sub(renumber, parts[part - 1])
+    links = [got['links'][n] for n in used['\x02']]
+    base = got['url'].split('#pocketpart=')[0]
+    for n, words in ((part - 1, 'The part before this'), (part + 1, f'More of this page ({part} of {len(parts)})')):
+        if 1 <= n <= len(parts):
+            i = len(links)
+            links.append(f'{base}#pocketpart={n}')
+            say = '\x01p\x02' + ''.join(chr(48 + (i >> s & 63)) for s in (12, 6, 0)) + words + '\x03'
+            body = say + '\n' + body if n < part else body + '\n' + say
+    s = lambda t: letters(t.replace('\0', ' ')).encode()[:2000] + b'\0'
+    u = lambda t: re.sub(r'[^\x21-\x7e]', lambda m: urllib.parse.quote(m.group(0)), t).encode()[:1500] + b'\0'
+    out = bytearray(struct.pack('<I', page)) + s(got['title'][:200] or base) + u(got['url'])
+    out += struct.pack('<H', len(links)) + b''.join(u(l) for l in links)
+    out += struct.pack('<H', len(used['\x06']))
+    for n in used['\x06']:
+        f = got['fields'][n]
+        options = '\n'.join(letters(o.replace('\0', ' ').replace('\n', ' ')) for o in f.get('options', []))
+        out += struct.pack('<H', n) + f['kind'].encode() + s(f['value']) + s(f.get('group') or f['hint']) + options.encode() + b'\0'
+    out += struct.pack('<H', len(used['\x07']))
+    for n in used['\x07']:
+        p = got['pics'][n]
+        k = min(1, PIC_W / max(1, p['w']), PIC_H / max(1, p['h']))
+        out += struct.pack('<HH', round(p['w'] * k), round(p['h'] * k)) + s(p['alt'])
+    return bytes(out) + body.encode(), used['\x07']
+
+
+def deflate(b):
+    z = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return struct.pack('<II', len(b), zlib.crc32(b)) + z.compress(b) + z.flush()
+
+
+# ------------------------------------------------------------ talking to a Psion
+
+TABLE = []
+for i in range(256):
+    c = i
+    for _ in range(8):
+        c = c >> 1 ^ 0x8408 if c & 1 else c >> 1
+    TABLE.append(c)
+HIDE = {0x7E, 0x7D, 0x11, 0x13, 0xFF}      # the last three mean things to some modems
+
+
+def check(b):
+    c = 0xFFFF
+    for x in b:
+        c = c >> 8 ^ TABLE[(c ^ x) & 255]
+    return c ^ 0xFFFF
+
+
+def frame(kind, request, index, data=b''):
+    b = struct.pack('<BBH', kind, request, index) + data
+    b += struct.pack('<H', check(b))
+    out = bytearray(b'\x7e')
+    for x in b:
+        if x in HIDE:
+            out += bytes((0x7D, x ^ 0x20))
+        else:
+            out.append(x)
+    return bytes(out + b'\x7e')
+
+
+class Psion:
+    """One call. Everything is in small pieces, each with a check, and any that are damaged are sent again."""
+    def __init__(self, server, reader, writer):
+        self.server, self.reader, self.writer = server, reader, writer
+        self.request, self.pieces, self.sent, self.had = -1, [], 0, 0
+        self.more = asyncio.Event()
+        self.job = None
+
+    def add(self, kind, data):
+        n = max(1, (len(data) + CHUNK - 1) // CHUNK)
+        for i in range(n):
+            self.pieces.append((kind | (0x80 if i < n - 1 else 0), data[i * CHUNK:(i + 1) * CHUNK]))
+        self.more.set()
+
+    async def send(self):
+        while True:
+            while self.sent >= len(self.pieces) or self.sent >= self.had + WINDOW:
+                self.more.clear()
+                await self.more.wait()
+            kind, data = self.pieces[self.sent]
+            self.writer.write(frame(kind, self.request, self.sent, data))
+            self.sent += 1
+            await self.writer.drain()
+
+    async def talk(self):
+        sender = asyncio.create_task(self.send())
+        buffer = bytearray()
+        try:
+            while True:
+                b = await asyncio.wait_for(self.reader.read(4096), QUIET)
+                if not b:
+                    return
+                buffer += b
+                if len(buffer) > 20000:
+                    del buffer[:-10000]
+                while (end := buffer.find(b'\x7e')) >= 0:
+                    raw = bytes(buffer[:end])
+                    del buffer[:end + 1]
+                    if len(raw) < 6:
+                        continue
+                    out, hidden = bytearray(), False
+                    for x in raw:
+                        if x == 0x7D:
+                            hidden = True
+                        else:
+                            out.append(x ^ 0x20 if hidden else x)
+                            hidden = False
+                    if len(out) < 6 or check(out[:-2]) != struct.unpack('<H', out[-2:])[0]:
+                        continue
+                    kind, request, index = struct.unpack('<BBH', out[:4])
+                    if kind == ord('X'):
+                        return
+                    if kind == ord('Q'):
+                        if request == self.request:     # it wasn't sure that we'd heard
+                            self.sent = self.had
+                            self.writer.write(frame(ord('H'), request, 0))
+                            self.more.set()
+                            continue
+                        if self.job:
+                            self.job.cancel()
+                        self.request, self.pieces, self.sent, self.had = request, [], 0, 0
+                        self.job = asyncio.create_task(self.answer(out[4:-2].decode('utf-8', 'replace')))
+                    elif request == self.request and index <= len(self.pieces):
+                        self.had = max(self.had, index)
+                        if kind == ord('R'):
+                            self.sent = min(self.sent, index)
+                            self.writer.write(frame(ord('H'), self.request, 0))        # still here
+                        self.more.set()
+        except (asyncio.TimeoutError, ConnectionError):
+            pass
+        finally:
+            sender.cancel()
+            if self.job:
+                self.job.cancel()
+            self.writer.close()
+
+    async def answer(self, text):
+        say = lambda s: self.add(ord('S'), letters(s).encode()[:200])
+        say('')
+        try:
+            lines = text.split('\n')
+            if len(lines) < 4 or lines[0] != 'POCKET1':
+                raise Trouble('The Psion and the web server are different versions')
+            who, wants, what = lines[1][:40], lines[2], lines[3]
+            tab = self.server.tab(who)
+            async with tab.lock:
+                tab.used = time.time()
+                await tab.open()
+                part = 1
+                if what.startswith('O '):
+                    url, part = self.server.address(what[2:])
+                    if joke := hopeless(url):
+                        self.add(ord('P'), deflate(pack(joke, 0, 1)[0]))
+                        self.add(ord('D'), b'')
+                        return
+                    if not (part and tab.got and tab.got['url'].split('#')[0] == url.split('#')[0]):
+                        say('Opening ' + urllib.parse.urlsplit(url).netloc)
+                        await tab.go(url, not what[2:].strip().lower().startswith('http'))
+                        say('Reading it')
+                        await tab.read('w' in wants)
+                elif what.startswith('F '):
+                    page, press = map(int, what[2:].split())
+                    if page != tab.page:
+                        if page not in tab.seen:
+                            raise Trouble('That page has gone. Open it again')
+                        url, whole, boxes = tab.seen[page]
+                        say('Opening it again')
+                        await tab.go(url)
+                        await tab.read(whole)
+                        if tab.seen[tab.page][2] != boxes:
+                            raise Trouble('That page has changed. Open it again')
+                    say('Sending it')
+                    values = [(int(a), b) for a, _, b in (l.partition('=') for l in lines[4:] if l)]
+                    await tab.fill(values, press)
+                    say('Reading it')
+                    await tab.read('w' in wants)
+                else:
+                    raise Trouble("The web server doesn't understand that")
+                # Nothing but a program that draws for itself, with not a word to send.
+                g = tab.got
+                if not g['pics'] and not g['fields'] and len(g['links']) < 2 and len(re.sub(r'[\x00-\x20]', '', g['body'])) < 25 and not g['url'].endswith('#pocketanyway'):
+                    g = wish(g['url'], g['title'] or 'That', 'There\u2019s nothing on that page but moving parts: no words that I could find to send you.')
+                data, pics = pack(g, tab.page, part or 1)
+                self.add(ord('P'), deflate(data))
+                total = 0
+                if 'p' in wants:
+                    for i, n in enumerate(pics[:PIC_MOST]):
+                        try:
+                            p = await tab.picture(n)
+                        except (RuntimeError, OSError):
+                            continue
+                        if p:
+                            z = struct.pack('<HHH', i, p[0], p[1]) + deflate(p[2])
+                            total += len(z)
+                            if total > PIC_BYTES:
+                                break
+                            self.add(ord('I'), z)
+                self.add(ord('D'), b'')
+        except Trouble as e:
+            self.add(ord('E'), letters(str(e)).encode()[:200])
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            print('Trouble:', type(e).__name__, e, file=sys.stderr, flush=True)
+            self.add(ord('E'), b"Something went wrong on the web server")
+
+
+class Server:
+    def __init__(self, options):
+        self.options = options
+        self.chromium = Chromium(options.browser, os.path.join(options.data, 'chromium'), options.browser_option)
+        self.tabs = {}
+
+    def tab(self, who):
+        if who not in self.tabs:
+            self.tabs[who] = Tab(self.chromium)
+        return self.tabs[who]
+
+    def address(self, s):
+        """A page's address, or a search if it isn't one; and which part of it, or None for one that's to be opened afresh."""
+        s = s.strip()
+        s, _, part = s.partition('#pocketpart=')
+        part = int(part) if part.isdigit() else None
+        if not s:
+            raise Trouble("There's nothing to open")
+        if not re.match(r'https?://', s, re.I):
+            if re.match(r'[a-z][a-z0-9+.-]*:(?!\d)', s, re.I):
+                raise Trouble('Only web pages can be opened')
+            host = re.split(r'[/?#]', s)[0]
+            if ' ' in s or not re.fullmatch(r'([^\s.]+\.)+[^\s.:]{2,}(:\d+)?|\d+\.\d+\.\d+\.\d+(:\d+)?', host):
+                return self.options.search.replace('%s', urllib.parse.quote_plus(s)), part
+            # Things at home seldom have the secure kind.
+            s = ('http://' if re.match(r'(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.', host) or host.split(':')[0].endswith(('.local', '.lan', '.home.arpa')) else 'https://') + s
+        return s, part
+
+    async def call(self, reader, writer):
+        who = writer.get_extra_info('peername')[0]
+        a = ipaddress.ip_address(who.split('%')[0])
+        a = getattr(a, 'ipv4_mapped', None) or a
+        if not (a.is_private or a.is_loopback or a.is_link_local):
+            writer.close()
+            return
+        await Psion(self, reader, writer).talk()
+
+    async def tidy(self):
+        while True:
+            await asyncio.sleep(30)
+            for who, t in list(self.tabs.items()):
+                if time.time() - t.used > QUIET and not t.lock.locked():
+                    del self.tabs[who]
+                    await t.close()
+            if not self.tabs and self.chromium.process and not self.chromium.starting.locked():
+                await self.chromium.stop()          # it needn't sit there
+
+    async def run(self):
+        s = await asyncio.start_server(self.call, self.options.listen or None, self.options.port)
+        print(f'Ready for a Psion on port {self.options.port}', flush=True)
+        stop = asyncio.Event()
+        for n in (signal.SIGTERM, signal.SIGINT):
+            asyncio.get_running_loop().add_signal_handler(n, stop.set)
+        tidy = asyncio.create_task(self.tidy())
+        await stop.wait()
+        tidy.cancel()
+        s.close()
+        await self.chromium.stop()
+
+
+async def attempt(port, url):
+    try:
+        reader, writer = await asyncio.open_connection('127.0.0.1', port)
+    except OSError:
+        print("The web server isn't running")
+        return 1
+    writer.write(frame(ord('Q'), 1, 0, f'POCKET1\ntry\n\nO {url}'.encode()))
+    whole = b''
+    try:
+        while True:
+            raw = (await asyncio.wait_for(reader.readuntil(b'\x7e'), 90))[:-1]
+            b = re.sub(b'\x7d(.)', lambda m: bytes([m.group(1)[0] ^ 0x20]), raw, flags=re.S)
+            if len(b) < 6:
+                continue
+            kind, whole = b[0], whole + b[4:-2]
+            if kind & 0x80:
+                continue
+            if kind == ord('E'):
+                print(whole.decode())
+                return 1
+            if kind == ord('P'):
+                page = zlib.decompress(whole[8:], -15)
+                print(f"It works: it opened \u201c{page[4:].split(bytes(1))[0].decode()}\u201d, which is {len(whole)} bytes for the Psion")
+                writer.write(frame(ord('X'), 1, 0))
+                return 0
+            whole = b''
+    except (asyncio.TimeoutError, asyncio.IncompleteReadError):
+        print("The web server didn't answer")
+        return 1
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--port', type=int, default=7755)
+    p.add_argument('--listen', default='', help='only on this address')
+    p.add_argument('--search', default='https://html.duckduckgo.com/html/?q=%s', help='where to look things up; %%s is the words')
+    p.add_argument('--browser', default=shutil.which('chromium') or 'chromium')
+    p.add_argument('--browser-option', action='append', default=[], help='something more to start it with')
+    p.add_argument('--data', default=os.environ.get('STATE_DIRECTORY') or os.path.expanduser('~/.local/share/pocketweb'))
+    p.add_argument('--try', dest='attempt', metavar='ADDRESS', help='ask the one that is running here for a page, and say how it went')
+    o = p.parse_args()
+    if o.attempt:
+        sys.exit(asyncio.run(attempt(o.port, o.attempt)))
+    os.makedirs(o.data, exist_ok=True)
+    asyncio.run(Server(o).run())
+
+
+if __name__ == '__main__':
+    main()

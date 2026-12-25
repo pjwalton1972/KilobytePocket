@@ -43,6 +43,7 @@ public:
     void removeCard();
     CfCard card;
 
+    bool serialOn() const { return ports[2] & 8; }   // the power for its cable's chip
     void plug(SerialPlug* p) { cable = p; wires(); }          // into its serial port, or null
 
     std::vector<uint8_t> save();

@@ -89,7 +89,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator** and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, the **web** and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
 
@@ -97,6 +97,27 @@ The diary is one iCalendar file, `DIARY\DIARY.ICS`, so other calendars can impor
 it doesn't understand in one is kept. Entries with a time zone or more complicated repeats are shown but can't be changed, only deleted, and times in UTC are
 shown as the time in Britain. Contacts are one vCard file in the same way, `CONTACTS\CONTACTS.VCF`, of up to 512 KB, and files from Android phones and iPhones can be read. An entry can have an alarm, which rings in Notes, in DOS and when the 5mx is switched off: for a minute, and again
 every five minutes for half an hour if nobody answers. (In the app, it only rings while the app is open.)
+
+### The web
+
+*Web* shows modern pages on a 5mx: the text, links and forms, with pictures in four greys. A computer at home does the hard part.
+It opens the page in Chromium and sends the Psion only what it can use, usually a few KB, down the serial cable by way of a WiFi modem. In the
+app the modem is a pretend one, so there's nothing to buy.
+
+**The server** is for Debian 12 or later: a small virtual machine will do, with 2 GB of memory or more. As root:
+
+    wget -qO- https://raw.githubusercontent.com/pjwalton1972/KilobytePocket/main/server/install.sh | sh
+
+It installs Debian's Chromium, starts by itself from then on, and says what address to give the Psion. Run it again to bring it up to date, or
+`sh /opt/pocketweb/install.sh remove` to take it off. What passes between it and the Psion isn't encrypted, and it opens pages for anyone who asks, so
+it only answers private addresses: keep it on a network that you trust, and don't open its port (7755) to the internet. It doesn't pass on
+passwords. Websites that are hopeless on a Psion, such as YouTube, are listed in `heavy.txt` there; your own additions go in `/etc/pocketweb-heavy.txt`.
+
+**On the Psion**, type an address or some words to look for. Tab goes from link to link, Enter opens one, Space reads on and Esc goes back. Menu has bookmarks, and
+*Keep it on the card*, for reading later with nothing plugged in. The port goes off 20 seconds after the last page.
+
+**A real WiFi modem** (a WiRSa, say) needs to be on your WiFi, at 115200 baud, and a null modem adapter between it and Psion's own cable. If it's at another speed, Pocket tries
+to set it. None of this has been tried with a real one yet.
 
 It's made for the batteries. In the emulator the 5mx's processor is stopped for 99.9% of the time while you read, about 99% while you type and about 90%
 at DOS's prompt, and it switches itself off after three minutes alone. DOS runs a small test program about one and a half times as fast as a 200LX.

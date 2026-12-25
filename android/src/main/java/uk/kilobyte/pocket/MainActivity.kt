@@ -405,7 +405,7 @@ class MainActivity : Activity() {
                 Native.setPace(n)
                 again()
             }
-            if (machine == Machine.PSION5MX) toggle("WiFi modem", "modem", true, "In its serial port. Dial 777 for the internet, using this device's") { Native.setModem(prefs.getBoolean("modem", true)) }
+            if (psion) toggle("WiFi modem", "modem", true, if (machine == Machine.POCKET5MX) "In its serial port, for Web. It uses this device's connection" else "In its serial port. Dial 777 for the internet, using this device's") { Native.setModem(prefs.getBoolean("modem", true)) }
             if (psion) screenRow()
         } else {
             rows += Row("Restart the 200LX") { Native.reset(); closePanel() }
