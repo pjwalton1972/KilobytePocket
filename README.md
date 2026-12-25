@@ -77,10 +77,15 @@ Not done yet: the microphone, and the serial and infrared ports.
 `dos5mx` is the other way round: a DOS PC that runs on a bare 5mx, with no EPOC under it. It's the 200LX's hardware and
 BIOS from here, a PC processor written in ARM code, and FreeDOS on a CompactFlash card. In the emulator it starts to a
 `C:\>` prompt, runs a small test program about one and a half times as fast as a 200LX, stops the 5mx's processor for
-about 90% of the time at the prompt, and switches itself off after three minutes alone. **It hasn't been tried on a real 5mx yet**, and
-there's no loader for starting it from EPOC.
+about 90% of the time at the prompt, and switches itself off after three minutes alone. **It hasn't been tried on a real 5mx yet.**
 
-`dos5mx/build.sh OUT` makes it (with `arm-none-eabi-g++`), and `build/psion - image CARD.img run 100 start OUT 0x20000 run 600 ppm OUT.ppm`
+It starts from EPOC: write `DOS5MX card.img` to a CompactFlash card (this wipes the card), open the card on the Psion's
+System screen and tap `DOS5MX.EXE`. **It takes over the whole machine, so everything on the Psion's C: is lost**; copy what you
+want to keep to another card first. The reset button brings EPOC back. In the emulator this works with every Series 5mx, 5mx PRO
+and MC218 ROM tried that starts here at all (14 versions). `DOS5MX.LDD` is a device driver as far as EPOC knows, and takes over
+when EPOC sets it up.
+
+`dos5mx/build.sh OUT` makes it all (with `arm-none-eabi-g++`), in `OUT.files`, and `build/psion - image CARD.img run 100 start OUT 0x20000 run 600 ppm OUT.ppm`
 runs it. `build/core86` compares its processor with the one the 200LX uses, a random instruction at a time.
 
 ## Computers to come

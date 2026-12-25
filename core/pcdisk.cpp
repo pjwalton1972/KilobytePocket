@@ -139,7 +139,7 @@ bool writeTree(Volume& v, Node& dir, bool root, uint8_t* rootArea, std::string& 
     }
     for (auto& k : dir.kids) {
         uint8_t attr = k->dir ? 0x10 : 0x20;
-        if (root && (k->name == "KERNEL.SYS")) attr = 0x27;
+        if (root && (k->name == "KERNEL.SYS" || k->name == "DOS5MX.LDD")) attr = 0x27;      // hidden, so they're not in the way
         if (!k->longName.empty()) i = size_t(longEntries(&buf[i * 32], k->longName, k->name) - buf.data()) / 32;
         dirEntry(&buf[i * 32], k->name, attr, k->cluster, k->dir ? 0 : uint32_t(k->data->size()));
         i++;
