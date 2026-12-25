@@ -36,7 +36,8 @@ and Page Down, Select zoom, Start the menu.
 
 - HP Jornada 720 (next) and Jornada 690
 - Poqet PC
-- NEC's pocket computers
+- NEC PC-8201A and its relatives
+- NEC MobilePro (Windows CE)
 - OpenPandora
 - Others being considered: Psion Organiser II and Series 3/5/MX, Cambridge Z88, Amstrad NC100 and NC200
 
