@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
-// Presses keys and taps at random in the bare 5mx's notes and diary, and then looks at the card: apps CARD.img TICKS [SEED].
+// Presses keys and taps at random in the bare 5mx's own programs, and then looks at the card: apps CARD.img TICKS [SEED].
 // Best with -fsanitize=address,undefined.
 #include "../pocket5mx/alarms.h"
+#include "../pocket5mx/buttons.h"
+#include "../pocket5mx/contacts.h"
 #include "../pocket5mx/diary.h"
 #include "../pocket5mx/fat.h"
 #include "../pocket5mx/hardware.h"
 #include "../pocket5mx/notes.h"
+#include "../pocket5mx/sums.h"
 #include "../pocket5mx/ui.h"
 #include <cstdio>
 #include <cstdlib>
@@ -61,6 +64,8 @@ int main(int argc, char** argv) {
     Fat card;
     if (!card.mount(sector)) { puts("can't read the card"); return 1; }
     DiaryFile dates(card);
+    memcpy(ui::settings.icon, ui::USUAL, ui::ICONS);
+    ui::settings.size = 1;
     int visits = 0;
     try {
         for (;; visits++) {
@@ -68,7 +73,9 @@ int main(int argc, char** argv) {
             if (dates.locked) { puts("the diary can't be read back"); return 1; }
             alarms::plan(dates.diary);
             (void)dates.coming();
-            if (visits & 1) notes(card); else diary(dates);
+            int go = 0;
+            switch (visits % 5) { case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; default: go = buttons(); }
+            if (!ui::isGo(go)) { puts("it doesn't say where to go"); return 1; }
         }
     } catch (Over) {}
     for (int i = 0; i < 64; i++) if (hw::dots[hw::LINE * hw::HEIGHT + i]) { puts("it drew off the screen"); return 1; }

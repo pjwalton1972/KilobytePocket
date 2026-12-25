@@ -144,7 +144,7 @@ Now now() {
 
 void (*leaving)() = nullptr;
 bool sounding = false;
-Pen pen = {50, 3834, 11498, -4956};                  // a guess, until it's set up
+Pen pen = {306, 3768, 11498, -4956};                  // a guess, until it's set up
 namespace {
 constexpr int OFF_AFTER = 3 * 60 * 64;
 uint8_t held[8];
@@ -189,6 +189,8 @@ void pressed(int code) {
     if (e.key) push(e);
 }
 
+void act(int what) { if (what == DO_OFF) quiet = OFF_AFTER * 2; else push({Event::KEY, what}); }
+
 void look() {
     uint8_t k[8];
     hw::keys(k);
@@ -197,6 +199,7 @@ void look() {
         held[c] = k[c];
         if (!changed) continue;
         quiet = 0;
+        if (c == 3 && (k[c] & changed & 0x40)) push({Event::KEY, DO_MENU});
         for (int b = 0; b < (c == 2 ? 7 : 6); b++) if (changed >> b & 1) {          // the seventh of the others is Ctrl and so on
             const int code = c << 4 | b;
             if (!(k[c] >> b & 1)) { stale[c * 8 + b] = false; if (again == (code | 0x100)) again = 0; continue; }
@@ -211,8 +214,13 @@ void look() {
         quiet = 0;
         const int px = int(int64_t(x - pen.x0) * pen.xs >> 16), py = int(int64_t(y - pen.y0) * pen.ys >> 16);
         if (!penWas && py > H + 4) {
-            const int icon = (px + 46) / 77;
-            if (icon == 0) push({Event::KEY, GO_HOME}); else if (icon == 1 || icon == 7) push({Event::KEY, GO_NOTES}); else if (icon == 4) push({Event::KEY, GO_DIARY});
+            const uint8_t what = settings.icon[5 + std::clamp((px + 46) / 77, 0, 8)];
+            if (what != 255) act(GO_HOME + what);
+            onIcon = true;
+        }
+        else if (!penWas && px < -4) {
+            const uint8_t what = settings.icon[py < 48 ? 0 : py < 97 ? 1 : py < 147 ? 2 : py < 194 ? 3 : 4];
+            if (what != 255) act(GO_HOME + what);
             onIcon = true;
         }
         if (onIcon) { penWas = true; return; }
@@ -263,14 +271,110 @@ bool rawTap(int& x, int& y) {
     }
 }
 
-int ask(std::string_view title, std::string_view body, const char* yes, const char* no) {
+Settings settings = {};
+bool settingsChanged = false;
+#define USE(k) uint8_t((k) - GO_HOME)
+const uint8_t USUAL[ICONS] = {USE(DO_MENU), USE(DO_CLIP), 255, USE(DO_BIGGER), USE(DO_SMALLER),
+                              USE(GO_HOME), USE(GO_NOTES), 255, USE(GO_CONTACTS), USE(GO_DIARY), 255, USE(GO_SUMS), USE(GO_NOTES), USE(GO_BUTTONS)};
+#undef USE
+std::string clip;
+
+std::string utf8(uint32_t c) {
+    if (c < 0x80) return {char(c)};
+    if (c < 0x800) return {char(0xC0 | c >> 6), char(0x80 | (c & 63))};
+    if (c < 0x10000) return {char(0xE0 | c >> 12), char(0x80 | (c >> 6 & 63)), char(0x80 | (c & 63))};
+    return {char(0xF0 | c >> 18), char(0x80 | (c >> 12 & 63)), char(0x80 | (c >> 6 & 63)), char(0x80 | (c & 63))};
+}
+
+void Field::put(std::string_view s) {
+    std::string t;
+    for (char c : s) t += c == '\n' || c == '\t' || c == '\r' ? ' ' : c;         // it's only one line
+    if (text.size() + t.size() > most) return;
+    text.insert(at, t);
+    at += t.size();
+}
+
+bool Field::key(const Event& e) {
+    if (e.ctrl) switch (e.key | 32) {
+        case 'c': clip = text; return true;
+        case 'x': clip = text; set(""); return true;
+        case 'v': put(clip); return true;
+        default: return false;
+    }
+    switch (e.key) {
+        case LEFT: if (!at) return false; at = before(text, at); return true;
+        case RIGHT: if (at >= text.size()) return false; next(text, at); return true;
+        case HOME: at = 0; return true;
+        case END: at = text.size(); return true;
+        case BACK: if (at) { const size_t b = before(text, at); text.erase(b, at - b); at = b; } return true;
+        case FORWARD: if (at < text.size()) { size_t b = at; next(text, b); text.erase(at, b - at); } return true;
+    }
+    if (e.key < ' ' || e.key >= UP) return false;
+    put(utf8(uint32_t(e.key)));
+    return true;
+}
+
+void Field::draw(int x, int y, int w, bool on, const char* empty, int h) const {
+    fill(x, y, w, h, 0);
+    frame(x, y, w, h, on ? 3 : 2);
+    if (on) frame(x + 1, y + 1, w - 2, h - 2, 3);
+    size_t from = 0;                                 // along far enough to see the cursor
+    const std::string_view v = text;
+    if (on) while (from < at && width(v.substr(from, at - from)) > w - 20) next(v, from);
+    ui::text(x + 7, y + (h - 24) / 2, v.substr(from), TEXT, 3, x + w - 5);
+    if (on) fill(x + 6 + width(v.substr(from, at - from)), y + (h - 18) / 2, 2, 18, 3);
+    else if (text.empty()) ui::text(x + 7, y + (h - 24) / 2, empty, TEXT, 2);
+}
+
+Event menu(const Item* items, int n) {
+    static uint8_t kept[hw::LINE * hw::HEIGHT];
+    memcpy(kept, hw::screen, sizeof kept);
+    int w = 120, on = 0;
+    for (int i = 0; i < n; i++) w = std::max(w, width(items[i].label) + 36);
+    const int each = std::min(22, (H - 16) / n), h = n * each + 6, x = 6, y = 6;
+    auto draw = [&] {
+        fill(x + 4, y + 4, w, h, 2); fill(x, y, w, h, 0); frame(x, y, w, h, 3); frame(x + 1, y + 1, w - 2, h - 2, 3);
+        for (int i = 0; i < n; i++) ui::text(x + 14, y + 3 + i * each + (each - 24) / 2, items[i].label);
+        invert(x + 3, y + 3 + on * each, w - 6, each);
+    };
+    auto done = [&](int i) {
+        memcpy(hw::screen, kept, sizeof kept);
+        Event e{Event::KEY};
+        if (i >= 0) { e.key = items[i].key; e.ctrl = items[i].ctrl; }
+        if (e.key == DO_OFF) { act(DO_OFF); e.key = NONE; }
+        return e;
+    };
+    draw();
+    for (;;) {
+        const Event e = wait();
+        if (e.kind == Event::KEY) {
+            if (e.key == ESC || e.key == DO_MENU || e.key == DO_CLIP) return done(-1);
+            if (e.key == ENTER || e.key == ' ') return done(on);
+            if (e.key == UP) on = (on + n - 1) % n; else if (e.key == DOWN || e.key == TAB) on = (on + 1) % n;
+            else if (isGo(e.key)) { memcpy(hw::screen, kept, sizeof kept); return e; }
+            else for (int k = 1; k <= n; k++) if ((items[(on + k) % n].label[0] | 32) == (e.key | 32)) { on = (on + k) % n; break; }
+            draw();
+        } else if (e.kind == Event::PEN || e.kind == Event::MOVE) {
+            const int i = e.y < y + 3 ? -1 : (e.y - y - 3) / each;
+            if (e.x < x || e.x >= x + w || i < 0 || i >= n) { if (e.kind == Event::PEN) return done(-1); continue; }
+            if (i != on) { on = i; draw(); }
+        } else if (e.kind == Event::UP && e.x >= x && e.x < x + w && e.y >= y + 3 && (e.y - y - 3) / each < n) return done((e.y - y - 3) / each);
+    }
+}
+
+Event clipMenu() {
+    static const Item I[] = {{"Cut", 'x', true}, {"Copy", 'c', true}, {"Paste", 'v', true}};
+    return menu(I, 3);
+}
+
+int ask(std::string_view title, std::string_view body, const char* yes, const char* no, int start) {
     const int bw = 110, w = std::max({300, width(title, BOLD) + 40, width(body) + 40}), h = 112, x = (W - w) / 2, y = (H - h) / 2;
     fill(x + 4, y + 4, w, h, 2);
     fill(x, y, w, h, 0); frame(x, y, w, h, 3); frame(x + 1, y + 1, w - 2, h - 2, 3);
     text(x + 18, y + 12, title, BOLD);
     text(x + 18, y + 38, body);
     const int by = y + h - 36, x1 = x + w - 18 - bw, x0 = no ? x1 - bw - 10 : x1;
-    int on = no ? 1 : 0;
+    int on = no ? start : 0;
     auto button = [&](int i) {
         const int bx = i || !no ? x1 : x0; const char* s = i ? no : yes;
         fill(bx, by, bw, 24, 0); frame(bx, by, bw, 24, 3);

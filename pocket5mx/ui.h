@@ -8,7 +8,7 @@
 
 struct Glyph { uint16_t at; uint8_t advance; int8_t left; uint8_t top, width, height; };
 struct Font { const uint8_t* bits; const Glyph* glyphs; int up, line; };
-extern const Font TEXT, SMALL, BOLD, CLOCK;
+extern const Font TEXT, SMALL, BOLD, CLOCK, BIG, HUGE_;
 
 namespace ui {
 constexpr int W = 640, H = 240;
@@ -27,7 +27,10 @@ void icon(int x, int y, const char* const* rows, int n, int shade = 3);        /
 
 enum Key : int { NONE = 0, ENTER = 10, TAB = 9, ESC = 27, BACK = 8,
                  UP = 0x110000, DOWN, LEFT, RIGHT, HOME, END, PAGEUP, PAGEDOWN, FORWARD,
-                 GO_HOME, GO_NOTES, GO_DIARY };       // System, Jotter or Word, and Agenda, printed under the screen
+                 // What the icons printed round the screen can do: places to go, and then things to do.
+                 GO_HOME, GO_NOTES, GO_DIARY, GO_CONTACTS, GO_SUMS, GO_DOS, GO_CLOCK, GO_BUTTONS,
+                 DO_MENU, DO_CLIP, DO_BIGGER, DO_SMALLER, DO_OFF, DO_END };
+inline bool isGo(int key) { return key >= GO_HOME && key < DO_MENU; }
 struct Event {
     enum Kind { TICK, KEY, PEN, MOVE, UP } kind;     // TICK: a second has gone by
     int key = 0;                                     // a character, or one of those
@@ -49,6 +52,31 @@ Now now();
 extern const char* const DAYS[7];
 extern const char* const MONTHS[12];
 
+// The icons: Menu, Cut, Infrared, + and - down the left, and then System to Extras along the bottom. Kept on the card.
+constexpr int ICONS = 14;
+struct Settings { uint8_t icon[ICONS]; uint8_t size; };                         // which Key, from GO_HOME: or 255 for nothing. size: of Notes' text
+extern Settings settings;
+extern bool settingsChanged;
+extern const uint8_t USUAL[ICONS];
+
+extern std::string clip;                             // what's been cut or copied, anywhere
+
+struct Item { const char* label; int key; bool ctrl = false; };
+// A menu beside the icons: the event to act on, whose key is NONE if there was no choice.
+Event menu(const Item* items, int n);
+Event clipMenu();                                    // cut, copy and paste, as Ctrl+X, C and V
+
+// One line that can be typed in.
+struct Field {
+    std::string text;
+    size_t at = 0, most = 300;
+    void set(std::string s) { text = std::move(s); at = text.size(); }
+    bool key(const Event& e);                        // false if it wasn't for this
+    void put(std::string_view s);
+    void draw(int x, int y, int w, bool on, const char* empty = "", int h = 26) const;
+};
+std::string utf8(uint32_t c);
+
 // A question in a box: which button, or -1 for Esc.
-int ask(std::string_view title, std::string_view body, const char* yes, const char* no = nullptr);
+int ask(std::string_view title, std::string_view body, const char* yes, const char* no = nullptr, int start = 1);
 }

@@ -31,10 +31,13 @@ static uint32_t rnd() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 
 int main() {
     static const char* BITS[] = {"a", "word ", "\n", " ", "longerword", "\t", "\xC2\xA3", "\xE2\x82\xAC", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "the quick brown fox ", "\n\n", "\xFF"};
     Fat none;
+    ui::settings.size = 1;
+    useSize();
     Notes n(none);
     n.list.push_back({"", "x", 0});
     n.chosen = 0; n.wrapAll(); n.writing = true;
     for (int i = 0; i < 60000; i++) {
+        if (rnd() % 50 == 0) { ui::Event e{ui::Event::KEY}; e.key = rnd() % 2 ? ui::DO_BIGGER : ui::DO_SMALLER; n.key(e); n.show(); }
         const size_t a = rnd() % (n.text.size() + 1), b = std::min(n.text.size(), a + (rnd() % 3 ? 0 : rnd() % (rnd() % 10 ? 12 : 400)));
         std::string s;
         for (uint32_t k = rnd() % 4 ? 1 : rnd() % 9; k--;) s += BITS[rnd() % 12];

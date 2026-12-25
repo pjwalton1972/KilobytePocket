@@ -11,9 +11,15 @@
 namespace {
 using namespace ui;
 constexpr const char* FOLDER = "NOTES";
-constexpr int LIST = 188, TOP = 24, FOOT = 220, ROW = 21, LINE = 20;
-constexpr int LEFT_EDGE = LIST + 14, RIGHT_EDGE = W - 16, SHOWN = (FOOT - TOP - 4) / LINE, ROWS = (FOOT - TOP) / ROW;
+constexpr int LIST = 188, TOP = 24, FOOT = 220, ROW = 21;
+constexpr int LEFT_EDGE = LIST + 14, RIGHT_EDGE = W - 16, MOST_LINES = 12, ROWS = (FOOT - TOP) / ROW;
 constexpr uint32_t MOST = 64000;
+
+struct Size { const Font& font; int line, up; };       // up: how far above its line a letter's box starts
+const Size SIZES[4] = {{SMALL, 16, -1}, {TEXT, 20, -2}, {BIG, 26, -1}, {HUGE_, 32, -3}};
+int LINE, SHOWN;                                     // these depend on which
+const Font* FONT = &TEXT;
+void useSize() { const Size& s = SIZES[std::min<int>(settings.size, 3)]; FONT = &s.font; LINE = s.line; SHOWN = (FOOT - TOP - 4) / LINE; }
 
 struct Note { std::string name, title; uint32_t when; };
 
@@ -32,6 +38,7 @@ public:
 
     int run() {
         self = this;
+        useSize();
         leaving = [] { self->save(); };
         load();
         choose(0);
@@ -55,7 +62,7 @@ private:
     int chosen = -1, listTop = 0;
     bool writing = false;                            // or in the list
 
-    std::string text, clip;
+    std::string text;
     std::vector<uint32_t> lines;                     // where each begins
     size_t at = 0, from = 0;                         // the cursor, and the selection's other end
     int goal = -1;                                   // where up and down are aiming for
@@ -63,7 +70,7 @@ private:
     bool returns = true;                             // its lines end as DOS's do
     bool changed = false, locked = false;
     int since = 0;                                   // seconds since it changed
-    struct Drawn { uint32_t check; int cursor; bool operator==(const Drawn&) const = default; } drawn[SHOWN];
+    struct Drawn { uint32_t check; int cursor; bool operator==(const Drawn&) const = default; } drawn[MOST_LINES];
     std::string foot, head;
 
     // ------------------------------------------------ the card
@@ -182,7 +189,7 @@ private:
         }
         return uint32_t(s.size() + 1);
     }
-    static int advance(uint32_t c, int x) { return c == '\t' ? 36 - x % 36 : glyph(c < 32 ? 0xFFFD : c, TEXT).advance; }
+    static int advance(uint32_t c, int x) { return c == '\t' ? LINE * 2 - x % (LINE * 2) : glyph(c < 32 ? 0xFFFD : c, *FONT).advance; }
 
     void wrapAll() {
         lines.assign(1, 0);
@@ -267,7 +274,26 @@ private:
     // True to leave Notes.
     bool key(const Event& e) {
         failedFull = false;
-        if (e.key == GO_HOME || e.key == GO_DIARY) { then = e.key; return true; }
+        if (e.key == DO_MENU) {
+            static const Item I[] = {{"New note", 'n', true}, {"Delete this note", 'd', true}, {"Select it all", 'a', true}, {"Cut", 'x', true}, {"Copy", 'c', true}, {"Paste", 'v', true},
+                                     {"Bigger text", DO_BIGGER}, {"Smaller text", DO_SMALLER}, {"Home", GO_HOME}};
+            const Event m = menu(I, 9);
+            if (m.key && !writing && m.ctrl && m.key != 'n' && m.key != 'd') { if (chosen < 0 || locked) return false; writing = true; draw(); }
+            return m.key && key(m);
+        }
+        if (e.key == DO_CLIP) { if (chosen < 0 || locked) return false; if (!writing) { writing = true; draw(); } const Event m = clipMenu(); return m.key && key(m); }
+        if (e.key == DO_BIGGER || e.key == DO_SMALLER) {
+            const int n = std::clamp(settings.size + (e.key == DO_BIGGER ? 1 : -1), 0, 3);
+            if (n == settings.size) return false;
+            settings.size = uint8_t(n); settingsChanged = true;
+            useSize();
+            const size_t first = lines[size_t(top)];
+            wrapAll();
+            top = lineOf(first);
+            draw();
+            return false;
+        }
+        if (isGo(e.key) && e.key != GO_NOTES) { then = e.key; return true; }
         if (e.key == GO_NOTES) { fresh(); draw(); return false; }
         if (e.ctrl) {
             switch (e.key | 32) {
@@ -436,7 +462,7 @@ private:
             fill(LIST + 1, y, W - LIST - 1, LINE, 0);
             for (size_t k = s, p = s; k <= e && s < e; k++) {       // a piece at a time, between tabs
                 if (k < e && text[k] != '\t') continue;
-                ui::text(LEFT_EDGE + xOf(n, p), y - 2, std::string_view(text).substr(p, k - p));
+                ui::text(LEFT_EDGE + xOf(n, p), y + SIZES[std::min<int>(settings.size, 3)].up, std::string_view(text).substr(p, k - p), *FONT);
                 p = k + 1;
             }
             if (x1 > x0) invert(LEFT_EDGE + x0, y, x1 - x0, LINE);

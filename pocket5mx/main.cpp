@@ -2,11 +2,14 @@
 // Copyright (C) 2026 Pete Walton
 // The home screen on a bare Psion Series 5mx: the time, and what there is to use.
 #include "alarms.h"
+#include "buttons.h"
+#include "contacts.h"
 #include "diary.h"
 #include "dos.h"
 #include "fat.h"
 #include "hardware.h"
 #include "notes.h"
+#include "sums.h"
 #include "ui.h"
 #include <algorithm>
 #include <cstdio>
@@ -35,8 +38,10 @@ namespace {
 using namespace ui;
 Fat card;
 DiaryFile dates(card);
-enum { NOTES, DIARY, PC, CLOCK_PAGE, PEN_PAGE, ITEMS };
-constexpr int SIDE = 212, ROW = 45, FIRST = 8;
+enum { NOTES, DIARY, PEOPLE, SUMS, PC, BUTTONS, CLOCK_PAGE, PEN_PAGE, ITEMS };
+const char* const NAMES[ITEMS] = {"Notes", "Diary", "Contacts", "Calculator", "DOS", "Buttons", "Clock", "Pen"};
+constexpr int GOES[ITEMS] = {GO_NOTES, GO_DIARY, GO_CONTACTS, GO_SUMS, GO_DOS, GO_BUTTONS, GO_CLOCK, 0};
+constexpr int SIDE = 212, ROW = 57, FIRST = 7, ACROSS = (W - SIDE - 12) / 2;
 constexpr int FIRST_YEAR = 2026, LAST_YEAR = 2079;
 int chosen = 0;
 char freeText[48] = "";
@@ -51,6 +56,7 @@ bool sector(uint32_t n, uint8_t* p, bool write) {
 void put32(std::string& s, int32_t v) { for (int i = 0; i < 4; i++) s += char(uint32_t(v) >> i * 8); }
 int32_t get32(const std::string& s, size_t at) { uint32_t v = 0; for (size_t i = 0; i < 4; i++) v |= uint32_t(uint8_t(s[at + i])) << i * 8; return int32_t(v); }
 
+constexpr char MARK[4] = {'K', 'P', 'S', '1'};
 bool wasThere = false;
 void findCard() {
     wasThere = hw::cardThere();
@@ -63,7 +69,19 @@ void findCard() {
     dates.load();
     alarms::plan(dates.diary);
     std::string s;
+    if (!settingsChanged && card.read("", "POCKET.SET", s, 64) && s.size() == sizeof MARK + ICONS + 1 && !memcmp(s.data(), MARK, sizeof MARK)) {
+        for (int i = 0; i < ICONS; i++) { const uint8_t v = uint8_t(s[sizeof MARK + size_t(i)]); settings.icon[i] = v < DO_END - GO_HOME ? v : 255; }
+        settings.size = std::min<uint8_t>(uint8_t(s.back()), 3);
+    }
     if (card.read("", "POCKET.PEN", s, 16) && s.size() == 16) pen = {get32(s, 0), get32(s, 4), get32(s, 8), get32(s, 12)};
+}
+
+void keepSettings() {
+    if (!settingsChanged || !card.ready()) return;
+    std::string s(MARK, sizeof MARK);
+    for (uint8_t i : settings.icon) s += char(i);
+    s += char(settings.size);
+    if (card.write("", "POCKET.SET", s, now().dos)) settingsChanged = false;
 }
 
 int noteCount() {
@@ -93,43 +111,60 @@ void side() {
 }
 
 void item(int n) {
-    const int y = FIRST + n * ROW, x = SIDE + 24;
-    char s[64];
-    fill(SIDE + 8, y, W - SIDE - 16, ROW - 1, 0);
-    const char* name = ""; const char* about = s;
-    std::string next;
-    if (n == NOTES) {
-        const int k = card.ready() ? noteCount() : 0;
-        name = "Notes";
-        if (!card.ready()) about = "Needs a card to keep them on";
-        else if (!k) about = "Nothing written yet";
-        else snprintf(s, sizeof s, "%d note%s, kept as text files on the card", k, k == 1 ? "" : "s");
-        frame(x + 4, y + 3, 30, 38, 3); frame(x + 5, y + 4, 28, 36, 3);
-        for (int i = 0; i < 5; i++) fill(x + 10, y + 11 + i * 5, i == 4 ? 10 : 18, 2, i ? 2 : 3);
-    } else if (n == DIARY) {
-        name = "Diary";
-        if (card.ready()) next = dates.coming();
-        about = !card.ready() ? "Needs a card to keep it on" : next.empty() ? "Nothing coming up" : (next = fitted(next, W - x - 80)).c_str();
-        frame(x + 1, y + 6, 36, 33, 3); fill(x + 2, y + 7, 34, 8, 3);
-        fill(x + 9, y + 2, 3, 7, 3); fill(x + 26, y + 2, 3, 7, 3);
-        for (int j = 0; j < 3; j++) for (int i = 0; i < 4; i++) fill(x + 7 + i * 7, y + 19 + j * 6, 4, 3, i == 2 && j == 1 ? 3 : 2);
-    } else if (n == PC) {
-        name = "DOS"; about = card.ready() ? "FreeDOS. Menu and Esc bring you back" : "Needs a card with DOS on it";
-        frame(x, y + 4, 38, 30, 3); frame(x + 1, y + 5, 36, 28, 3);
-        ui::text(x + 7, y + 6, ">_", BOLD);
-        fill(x + 10, y + 37, 18, 3, 3);
-    } else if (n == CLOCK_PAGE) {
-        name = "Set the clock"; about = "The time and the date";
-        for (int j = -18; j <= 18; j++) for (int i = -18; i <= 18; i++) if (const int r = i * i + j * j; r <= 324 && r >= 256) fill(x + 19 + i, y + 22 + j, 1, 1, 3);
-        fill(x + 18, y + 10, 2, 13, 3); fill(x + 18, y + 21, 10, 2, 3);
-    } else {
-        name = "Set up the pen"; about = "If it doesn't land where you tap";
-        for (int i = 0; i < 26; i++) fill(x + 5 + i, y + 34 - i, 4, 2, 3);
-        fill(x + 3, y + 36, 4, 4, 3); fill(x + 2, y + 41, 34, 1, 2);
+    const int left = SIDE + 6 + n % 2 * ACROSS, y = FIRST + n / 2 * ROW, x = left + 9, w = ACROSS - 2, h = ROW - 3;
+    fill(left, y, w, h, 0);
+    std::string about;
+    switch (n) {
+        case NOTES: {
+            const int k = card.ready() ? noteCount() : 0;
+            about = !card.ready() ? "Needs a card" : !k ? "Nothing written yet" : std::to_string(k) + (k == 1 ? " note" : " notes");
+            frame(x + 4, y + 8, 30, 38, 3); frame(x + 5, y + 9, 28, 36, 3);
+            for (int i = 0; i < 5; i++) fill(x + 10, y + 16 + i * 5, i == 4 ? 10 : 18, 2, i ? 2 : 3);
+            break;
+        }
+        case DIARY:
+            if (card.ready()) about = dates.coming();
+            about = !card.ready() ? "Needs a card" : about.empty() ? "Nothing coming up" : about;
+            frame(x + 1, y + 11, 36, 33, 3); fill(x + 2, y + 12, 34, 8, 3);
+            fill(x + 9, y + 7, 3, 7, 3); fill(x + 26, y + 7, 3, 7, 3);
+            for (int j = 0; j < 3; j++) for (int i = 0; i < 4; i++) fill(x + 7 + i * 7, y + 24 + j * 6, 4, 3, i == 2 && j == 1 ? 3 : 2);
+            break;
+        case PEOPLE:
+            about = card.ready() ? "Names and numbers" : "Needs a card";
+            frame(x + 1, y + 11, 36, 32, 3); frame(x + 2, y + 12, 34, 30, 3);
+            for (int j = -5; j <= 5; j++) for (int i = -5; i <= 5; i++) if (i * i + j * j <= 25) fill(x + 13 + i, y + 21 + j, 1, 1, 3);
+            for (int j = 0; j < 8; j++) fill(x + 13 - 3 - j / 2, y + 29 + j, 7 + j / 2 * 2, 1, 3);
+            for (int j = 0; j < 4; j++) fill(x + 24, y + 19 + j * 5, 9, 2, 2);
+            break;
+        case SUMS:
+            about = "Sums and percentages";
+            frame(x + 5, y + 7, 28, 40, 3); frame(x + 6, y + 8, 26, 38, 3);
+            fill(x + 10, y + 12, 18, 8, 3);
+            for (int j = 0; j < 4; j++) for (int i = 0; i < 3; i++) fill(x + 10 + i * 7, y + 24 + j * 5, 4, 3, i == 2 ? 3 : 2);
+            break;
+        case PC:
+            about = card.ready() ? "FreeDOS" : "Needs a card";
+            frame(x, y + 9, 38, 30, 3); frame(x + 1, y + 10, 36, 28, 3);
+            ui::text(x + 7, y + 11, ">_", BOLD);
+            fill(x + 10, y + 42, 18, 3, 3);
+            break;
+        case BUTTONS:
+            about = "What they do";
+            for (int i = 0; i < 4; i++) { const int bx = x + 1 + i % 2 * 20, by = y + 10 + i / 2 * 18; frame(bx, by, 17, 15, 3); if (i == 1) fill(bx + 3, by + 3, 11, 9, 3); else fill(bx + 5, by + 7, 7, 2, 2); }
+            break;
+        case CLOCK_PAGE:
+            about = "Set the time and date";
+            for (int j = -18; j <= 18; j++) for (int i = -18; i <= 18; i++) if (const int r = i * i + j * j; r <= 324 && r >= 256) fill(x + 19 + i, y + 27 + j, 1, 1, 3);
+            fill(x + 18, y + 15, 2, 13, 3); fill(x + 18, y + 26, 10, 2, 3);
+            break;
+        default:
+            about = "If your taps miss";
+            for (int i = 0; i < 26; i++) fill(x + 5 + i, y + 37 - i, 4, 2, 3);
+            fill(x + 3, y + 39, 4, 4, 3); fill(x + 2, y + 44, 34, 1, 2);
     }
-    ui::text(x + 56, y, name, BOLD);
-    ui::text(x + 56, y + 20, about, TEXT, n == chosen ? 3 : 2);
-    if (n == chosen) invert(SIDE + 8, y, W - SIDE - 16, ROW - 1);
+    ui::text(x + 47, y + 5, NAMES[n], BOLD);
+    ui::text(x + 47, y + 27, fitted(about, w - 60, SMALL), SMALL, n == chosen ? 3 : 2);
+    if (n == chosen) invert(left, y, w, h);
 }
 
 void draw() {
@@ -221,19 +256,26 @@ void setTheClock() {
 
 void open(int n) {
     for (;;) {
-    chosen = n;
-    if (n <= PC && !card.ready()) {
-        findCard();
-        if (!card.ready()) { ask(n == PC ? "DOS needs a card" : n == DIARY ? "The diary needs a card" : "Notes needs a card", "Put a CompactFlash card in and try again.", "OK"); draw(); return; }
-    }
-    int then = GO_HOME;
-    if (n == NOTES) then = notes(card);
-    else if (n == DIARY) then = diary(dates);
-    else if (n == PC) dos();
-    else if (n == CLOCK_PAGE) setTheClock();
-    else setUpPen();
-    if (then == GO_NOTES || then == GO_DIARY) { n = then == GO_NOTES ? NOTES : DIARY; continue; }
-    break;
+        chosen = n;
+        if ((n == NOTES || n == DIARY || n == PEOPLE || n == PC) && !card.ready()) {
+            findCard();
+            if (!card.ready()) { ask(std::string(NAMES[n]) + (n == PEOPLE || n == NOTES ? " need a card" : " needs a card"), "Put a CompactFlash card in and try again.", "OK"); draw(); return; }
+        }
+        int then = GO_HOME;
+        switch (n) {
+            case NOTES: then = notes(card); break;
+            case DIARY: then = diary(dates); break;
+            case PEOPLE: then = contacts(card); break;
+            case SUMS: then = sums(); break;
+            case PC: dos(); findCard(); break;
+            case BUTTONS: then = buttons(); break;
+            case CLOCK_PAGE: setTheClock(); break;
+            default: setUpPen();
+        }
+        keepSettings();
+        settle();
+        n = int(std::find(GOES, GOES + ITEMS, then) - GOES);
+        if (n == ITEMS) break;
     }
     findCard();
     settle();
@@ -243,6 +285,8 @@ void open(int n) {
 
 int main() {
     hw::start();
+    memcpy(settings.icon, USUAL, sizeof USUAL);
+    settings.size = 1;
     findCard();
     settle();
     draw();
@@ -252,16 +296,22 @@ int main() {
         const Event e = wait();
         const int was = chosen;
         if (e.kind == Event::TICK) { if (hw::cardThere() != wasThere) { findCard(); draw(); } else side(); }
-        else if (e.kind == Event::KEY) switch (e.key) {
-            case UP: chosen = (chosen + ITEMS - 1) % ITEMS; break;
-            case DOWN: case TAB: chosen = (chosen + 1) % ITEMS; break;
-            case ENTER: case ' ': case RIGHT: open(chosen); continue;
-            case GO_NOTES: case 'n': case 'N': open(NOTES); continue;
-            case GO_DIARY: case 'a': case 'A': open(DIARY); continue;
-            case 'd': case 'D': open(PC); continue;
-            case 'c': case 'C': open(CLOCK_PAGE); continue;
-            case 'p': case 'P': open(PEN_PAGE); continue;
-        } else if (e.kind == Event::PEN && e.x >= SIDE && e.y >= FIRST && e.y < FIRST + ITEMS * ROW) { open((e.y - FIRST) / ROW); continue; }
+        else if (e.kind == Event::KEY) {
+            int k = e.key;
+            if (k == DO_MENU) {
+                static const Item I[] = {{"Notes", GO_NOTES}, {"Diary", GO_DIARY}, {"Contacts", GO_CONTACTS}, {"Calculator", GO_SUMS}, {"DOS", GO_DOS}, {"Buttons", GO_BUTTONS}, {"Clock", GO_CLOCK}, {"Switch off", DO_OFF}};
+                k = menu(I, 8).key;
+            }
+            if (const int n = int(std::find(GOES, GOES + ITEMS, k) - GOES); k && n < ITEMS) { open(n); continue; }
+            switch (k) {
+                case UP: chosen = (chosen + ITEMS - 2) % ITEMS; break;
+                case DOWN: chosen = (chosen + 2) % ITEMS; break;
+                case LEFT: chosen = (chosen + ITEMS - 1) % ITEMS; break;
+                case RIGHT: case TAB: chosen = (chosen + 1) % ITEMS; break;
+                case ENTER: case ' ': open(chosen); continue;
+                default: for (int i = 1; i <= ITEMS; i++) if (const int n = (chosen + i) % ITEMS; k < 128 && (NAMES[n][0] | 32) == (k | 32)) { chosen = n; break; }
+            }
+        } else if (e.kind == Event::PEN && e.x >= SIDE + 6 && e.x < SIDE + 6 + 2 * ACROSS && e.y >= FIRST && e.y < FIRST + ITEMS / 2 * ROW) { open((e.y - FIRST) / ROW * 2 + (e.x - SIDE - 6) / ACROSS); continue; }
         if (was != chosen) { item(was); item(chosen); }
     }
 }

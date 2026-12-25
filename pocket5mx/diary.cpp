@@ -54,6 +54,8 @@ public:
             const Event e = wait();
             if (e.kind == Event::TICK) { header(); continue; }
             const bool leave = e.kind == Event::KEY ? key(e) : e.kind == Event::PEN && pen(e);
+            if (going && going != GO_DIARY) return going;
+            going = 0;
             if (leave) return then;
         }
     }
@@ -61,7 +63,7 @@ public:
 private:
     DiaryFile& file;
     Diary& d;
-    int day, then = GO_HOME;
+    int day, then = GO_HOME, going = 0;              // going: an icon tapped while changing an entry
     bool week = true;
     int chosen = 0, first = 0;                       // in a day's list
     std::string head;
@@ -69,7 +71,12 @@ private:
     // ------------------------------------------------ keys and the pen
 
     bool key(const Event& e) {
-        if (e.key == GO_HOME || e.key == GO_NOTES) { then = e.key; return true; }
+        if (e.key == DO_MENU) {
+            static const Item I[] = {{"New entry", 'n', true}, {"Today", 't', true}, {"Week or day", TAB}, {"Week or month before", PAGEUP}, {"Week or month after", PAGEDOWN}, {"Delete this entry", 'd', true}, {"Home", GO_HOME}};
+            const Event m = menu(I, 7);
+            return m.key && key(m);
+        }
+        if (isGo(e.key) && e.key != GO_DIARY) { then = e.key; return true; }
         if (e.key == GO_DIARY) { week = true; go(today()); return false; }
         if (e.ctrl) {
             if ((e.key | 32) == 'n') add("");
@@ -251,10 +258,13 @@ private:
             ui::text(x + 18, y + 161, isNew ? "Enter saves    Esc leaves it" : "Enter saves    Esc leaves it    Ctrl+D deletes", SMALL, 2);
             frame(x + w - 108, y + 156, 90, 26, 3); ui::text(x + w - 108 + (90 - width("Save")) / 2, y + 157, "Save");
         };
+        auto paint = [&] {
         fill(x + 4, y + 4, w, h, 2); fill(x, y, w, h, 0); frame(x, y, w, h, 3); frame(x + 1, y + 1, w - 2, h - 2, 3);
         ui::text(x + 18, y + 6, isNew ? "New entry" : "Change this entry", BOLD);
         for (int f = 0; f < FIELDS; f++) { ui::text(BOX[f].x - 8 - width(BOX[f].label), BOX[f].y + 1, BOX[f].label); field(f); }
         bottom();
+        };
+        paint();
         auto move = [&](int to) {
             // A time at the front of what it is goes where it belongs.
             if (on == WHAT && s[FROM].empty()) if (takeTime(s[WHAT], s[FROM], s[TO])) { field(WHAT); field(FROM); field(TO); }
@@ -264,7 +274,8 @@ private:
             else { const auto l = alarms(); const int n = int(l.size()); int k = int(std::find(l.begin(), l.end(), alarm) - l.begin()); k = k == n ? 0 : (k + (by > 0 ? 1 : n - 1)) % n; alarm = l[size_t(k)]; }
             field(on); };
         for (;;) {
-            const Event v = wait();
+            Event v = wait();
+            if (v.kind == Event::KEY && v.key == DO_CLIP) { if (!typed(on)) continue; v = clipMenu(); if (!v.key) continue; }
             bool save = false;
             if (v.kind == Event::PEN) {
                 if (v.x < x || v.x >= x + w || v.y < y || v.y >= y + h) return 0;
@@ -277,8 +288,22 @@ private:
             } else if (v.kind == Event::KEY) {
                 if (!wrong.empty()) { wrong.clear(); bottom(); }
                 std::string& t = s[on];
-                if (v.key == GO_HOME || v.key == GO_NOTES || v.key == GO_DIARY || v.key == ESC) return 0;
+                if (v.key == ESC) return 0;
+                if (isGo(v.key)) {
+                    const bool same = s[WHAT] == e.text && start == e.day && again == e.repeat && alarm == e.alarm && s[FROM] == (e.from < 0 ? "" : showTime(e.from)) && s[TO] == (e.to < 0 ? "" : showTime(e.to)) && s[LASTS] == std::to_string(e.days);
+                    const int a = same ? 1 : ask("Save this first?", "You've changed it, but not saved it.", "Save", "Forget it", 0);
+                    if (a == 1) { going = v.key; return 0; }
+                    paint();
+                    if (a < 0) continue;
+                    going = v.key;
+                    v.key = ENTER;
+                }
                 if (v.ctrl && (v.key | 32) == 'd') { if (!isNew) return 2; continue; }
+                if (v.ctrl && typed(on)) {
+                    if ((v.key | 32) == 'c' || (v.key | 32) == 'x') clip = t;
+                    if ((v.key | 32) == 'x') { t.clear(); at = 0; field(on); }
+                    if ((v.key | 32) == 'v' && t.size() + clip.size() <= (on == WHAT ? 300u : 7u)) { for (char c : clip) t.insert(t.begin() + long(at++), uint8_t(c) < ' ' ? ' ' : c); field(on); }
+                }
                 if (v.ctrl) continue;
                 switch (v.key) {
                     case ENTER: save = true; break;
@@ -318,7 +343,7 @@ private:
             else if (b >= 0 && b <= a) { wrong = "It ends before it starts"; bad = TO; }
             else if (n < 1 || n > 400) { wrong = "From 1 to 400 days"; bad = LASTS; }
             else if (n > 1 && a >= 0) { wrong = "Only all-day entries can last for days"; bad = LASTS; }
-            if (bad >= 0) { move(bad); bottom(); continue; }
+            if (bad >= 0) { move(bad); bottom(); going = 0; continue; }
             if (e.repeat != again || e.day != start) { e.every = 1; e.count = 0; e.until = 0x7FFFFFFF; e.on = 0; e.nth = 0; e.except.clear(); }
             e.text = what; e.day = start; e.from = a; e.to = b; e.days = n; e.repeat = Repeat(again);
             e.alarm = alarm;

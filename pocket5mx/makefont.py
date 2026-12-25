@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 EXTRA = [0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x20AC, 0x25A1]
 ALL = list(range(32, 127)) + list(range(160, 256)) + EXTRA
 print('// SPDX-License-Identifier: OFL-1.1\n// Made by makefont.py from IBM Plex Sans, Copyright 2017 IBM Corp. Two bits a dot, the left one lowest.')
-for name, file, size, chars in (('TEXT', 1, 17, ALL), ('SMALL', 1, 14, ALL), ('BOLD', 2, 17, ALL), ('CLOCK', 2, 58, [ord(c) for c in '0123456789:'])):
+for name, file, size, chars in (('TEXT', 1, 17, ALL), ('SMALL', 1, 14, ALL), ('BIG', 1, 22, ALL), ('HUGE_', 1, 28, ALL), ('BOLD', 2, 17, ALL), ('CLOCK', 2, 58, [ord(c) for c in '0123456789:'])):
     f = ImageFont.truetype(sys.argv[file], size)
     up, down = f.getmetrics()
     bits, table = [], []

@@ -12,8 +12,8 @@ enum class Machine(val label: String, val short: String, val about: String, val 
     PSION5MX("Psion Series 5mx", "5mx", "1999. EPOC, with a touchscreen. Needs its ROM", PsionScreen.SHAPE, 2,
         "This is Psion's own software, so it isn't included. You need the ROM from a Series 5mx, 10 or 16 MB, as a .bin or in a zip. The Ericsson MC218's works too.",
         "36 MHz", "It's drive D", 0x26, "it starts as if it were new"),
-    POCKET5MX("Pocket for the 5mx", "5mx", "Our own system for a Series 5mx: notes, a diary and DOS. Needs no ROM", PsionScreen.SHAPE, 3,
-        "", "36 MHz", "Its notes, diary and DOS are on it", 0x26);
+    POCKET5MX("Pocket for the 5mx", "5mx", "Our own system for a Series 5mx: notes, a diary, contacts, a calculator and DOS. Needs no ROM", PsionScreen.SHAPE, 3,
+        "", "36 MHz", "What you save, and DOS, are on it", 0x26);
 
     val whole get() = kind != 0
     /** A Series 5mx, whatever's running on it. */
