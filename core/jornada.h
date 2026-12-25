@@ -5,6 +5,7 @@
 // small controller of its own for the keyboard, the touchscreen and the battery.
 #pragma once
 #include "arm.h"
+#include "cfcard.h"
 #include "s1d13506.h"
 #include "state.h"
 #include <cstdint>
@@ -35,6 +36,11 @@ public:
     void type(char c);                               // presses whatever it takes to type it
     void pen(int x, int y, bool down);               // on the screen
     bool asleep() const { return sleeping; }
+
+    // The CompactFlash slot. id says which card it is, so that a saved state knows its own.
+    bool insertCard(std::vector<uint8_t> image, uint64_t id);
+    void removeCard();
+    CfCard card;
 
     // Everything, so that it can carry on where it was. seconds: how long it has been off.
     std::vector<uint8_t> save();
@@ -102,6 +108,11 @@ private:
     uint32_t intStatus[2], intEnable[2], intPolarity[2];
     void companionInterrupt(int n);
     void companionUpdate();
+    void slotChanged();
+    void slotInterrupt();                            // after anything that may have changed the card's
+    bool slotWas = false; int slotWait = 0;
+    std::vector<uint8_t> cardWaiting; uint64_t cardWaitingId = 0;      // it goes in a moment after the last came out
+    uint64_t stateCard = 0;
     uint32_t readCompanion(uint32_t a);
     void writeCompanion(uint32_t a, uint32_t v);
     std::vector<uint8_t> chipIn; int chipState = 0; uint8_t chipCommand = 0, chipAddress = 0; bool chipWritable = false;

@@ -17,7 +17,11 @@ class Folders(private val context: Context) {
     val internal = File(machine, "internal drive.img")
     /** The cards in use, with whatever has been saved on them; the originals are left alone. */
     private val cards = File(machine, "cards")
-    fun card(source: File) = File(cards, source.name + if (kind(source) == Kind.IMAGE) "" else ".img")
+    /** Whether cards are the Jornada's: any file will do, and they can be bigger. */
+    var flash = false
+    private val slot get() = if (flash) File(jornada, "cards") else cards
+    fun card(source: File) = File(slot, source.name + if (kind(source) == Kind.IMAGE) "" else ".img")
+    private val limit get() = if (flash) 200L shl 20 else 64L shl 20
 
     private val jornada = File(root, "HP Jornada 720")
     val jornadaRom = File(jornada, "rom.bin")
@@ -25,7 +29,7 @@ class Folders(private val context: Context) {
     /** Its memory, as it was left. */
     val jornadaMemory = File(jornada, "memory.sav")
 
-    fun make() { cards.mkdirs(); jornada.mkdirs() }
+    fun make() { cards.mkdirs(); File(jornada, "cards").mkdirs() }
 
     /** Whether it's a Jornada's ROM, going by its size, or a zip with one in. */
     fun isRom(f: File): Boolean = f.isFile && when (f.extension.lowercase()) {
@@ -78,7 +82,28 @@ class Folders(private val context: Context) {
         "img", "ima", "dsk", "flp", "vfd" -> Kind.IMAGE
         "com", "exe", "bat" -> Kind.PROGRAM
         "zip" -> Kind.ZIP
-        else -> null
+        else -> if (flash) Kind.PROGRAM else null
+    }
+
+    /** A blank card for the Jornada. */
+    fun blankCard(): File? {
+        val f = (1..999).map { File(slot, if (it == 1) "Blank card.img" else "Blank card $it.img") }.firstOrNull { !it.exists() } ?: return null
+        return if (Native.makeCard(arrayOf(), arrayOf(), f.path, true).isEmpty()) f else null
+    }
+
+    /** Copies what's on the Jornada's card to a folder of its own. Returns it and how many files, or null. */
+    fun copyOut(card: File): Pair<File, Int>? {
+        val work = File(context.cacheDir, "out").apply { deleteRecursively(); mkdirs() }
+        try {
+            val to = File(jornada, "from ${card.name.removeSuffix(".img")}")
+            val names = Native.cardFiles(work.path) ?: return null
+            for ((i, hex) in names.withIndex()) {
+                val name = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray().decodeToString()
+                if (name.split('/').any { it == ".." }) continue
+                File(work, "$i").copyTo(File(to, name), overwrite = true)
+            }
+            return to to names.size
+        } catch (e: Exception) { return null } finally { work.deleteRecursively() }
     }
 
     /** Makes the card for a file or folder in [out]. Returns "" or what went wrong. */
@@ -93,7 +118,7 @@ class Folders(private val context: Context) {
                     var total = 0L
                     for (f in source.walkTopDown()) if (f.isFile && !f.name.startsWith(".")) {
                         total += f.length()
-                        if (total > LIMIT || files.size > 5000) return "That folder is too big for a card (${LIMIT shr 20} MB at most)"
+                        if (total > limit || files.size > 5000) return "That folder is too big for a card (${limit shr 20} MB at most)"
                         names += f.relativeTo(source).path
                         files += f.path
                     }
@@ -115,7 +140,7 @@ class Folders(private val context: Context) {
                                 val n = s.read(b)
                                 if (n < 0) break
                                 total += n
-                                if (total > LIMIT) return "That zip is too big for a card (${LIMIT shr 20} MB at most)"
+                                if (total > limit) return "That zip is too big for a card (${limit shr 20} MB at most)"
                                 o.write(b, 0, n)
                             }
                         } }
@@ -126,7 +151,7 @@ class Folders(private val context: Context) {
                 else -> { names += source.name; files += source.path }
             }
             if (files.isEmpty()) return "There are no files in there"
-            return Native.makeCard(names.toTypedArray(), files.toTypedArray(), out.path)
+            return Native.makeCard(names.toTypedArray(), files.toTypedArray(), out.path, flash)
         } catch (e: Exception) {
             return "Couldn't read that: it may be damaged or only partly copied"
         } finally { work.deleteRecursively() }
@@ -137,7 +162,6 @@ class Folders(private val context: Context) {
     }.toList()
 
     companion object {
-        private const val LIMIT = 64L shl 20
         private const val ROM = 32L shl 20
         private const val SETTINGS = 256L
         private val IMAGES = setOf("img", "ima", "dsk", "flp", "vfd")

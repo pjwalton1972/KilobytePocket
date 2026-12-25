@@ -10,6 +10,9 @@
 
 namespace {
 enum { IRQ_UART3 = 17, IRQ_SSP = 19, IRQ_TIMER0 = 26, IRQ_RTC_TICK = 30, IRQ_RTC_ALARM = 31 };
+// The CompactFlash slot is the second; the first, for PC Cards, is empty.
+constexpr uint32_t SLOT = 0x30000000;
+enum { SLOT_READY = 50, SLOT_DETECT = 52 };
 enum { KEYBOARD_PIN = 0, COMPANION_PIN = 1, MAINS_PIN = 4, PEN_PIN = 9, CRADLE_PIN = 15, SETTINGS_PIN = 24, CHARGED_PIN = 26 };
 enum { AUDIO_A = 32, AUDIO_B = 34, SOCKET0_READY = 49, SOCKET1_READY = 50 };
 uint8_t reversed(uint8_t v) { v = uint8_t(v >> 4 | v << 4); v = uint8_t((v & 0xCC) >> 2 | (v & 0x33) << 2); return uint8_t((v & 0xAA) >> 1 | (v & 0x55) << 1); }
@@ -42,6 +45,7 @@ void Jornada::reset() {
     sspControl[0] = sspControl[1] = sspStatus = 0; sspIn.clear();
     mcuState = 0; mcuAt = 0; mcuReply.clear(); keyCodes.clear(); keyQueue.clear(); typing.clear(); typeWait = 0;
     penDown = penWas = penWant = false; penFrames = 0;
+    card.reset(); slotWas = false;
     memset(companion, 0, sizeof companion);
     memset(intStatus, 0, sizeof intStatus); memset(intEnable, 0, sizeof intEnable); memset(intPolarity, 0, sizeof intPolarity);
     chipIn.clear(); chipState = 0; chipWritable = false;
@@ -61,6 +65,7 @@ void Jornada::restart() {
     memset(power, 0, sizeof power);
     icmr = iclr = 0; timerEnable = 0;
     keyQueue.clear(); typing.clear();
+    card.reset(); slotWas = false;
     interrupts();
 }
 
@@ -99,9 +104,11 @@ static constexpr uint32_t STATE_MAGIC = 0x3037324A;   // "J720"; the next number
 
 std::vector<uint8_t> Jornada::save() {
     arm::StateWriter w;
-    const uint32_t head[2] = {STATE_MAGIC, 1};
+    const uint32_t head[2] = {STATE_MAGIC, 2};
     w(head);
     state(w);
+    const uint64_t id = card.id;
+    w(id); card.state(w); w(slotWas);
     return std::move(w.out);
 }
 
@@ -109,8 +116,11 @@ bool Jornada::load(const std::vector<uint8_t>& from, uint32_t seconds) {
     arm::StateReader r(from.data(), from.size());
     uint32_t head[2] = {};
     r(head);
-    if (head[0] != STATE_MAGIC || head[1] != 1) return false;
+    if (head[0] != STATE_MAGIC || head[1] < 1 || head[1] > 2) return false;
     state(r);
+    card.remove();
+    cardWaiting.clear(); slotWait = 0; slotWas = false; stateCard = 0;
+    if (head[1] >= 2) { r(stateCard); card.state(r); r(slotWas); }
     if (!r.finished()) { reset(); return false; }
     // Conversations with the little controllers start afresh.
     mcuState = 0; mcuAt = 0; mcuReply.clear();
@@ -155,6 +165,11 @@ uint32_t Jornada::read(uint32_t pa, int bytes) {
     if (a >= 0x40000000u && a < 0x40002000u) return readCompanion(a & 0x1FFF) >> shift;
     if (a >= 0x80000000u && a < 0xC0000000u) return readInternal(a) >> shift;
     if (pa >= 0xE0000000u) return 0;      // read to empty the cache
+    if (pa >= SLOT && pa < SLOT + 0x10000000u && card.present()) {
+        const uint32_t v = card.read(pa < SLOT + 0x8000000 ? CfCard::IO : pa < SLOT + 0xC000000 ? CfCard::ATTRIBUTE : CfCard::COMMON, pa, bytes);
+        slotInterrupt();
+        return v & (bytes == 4 ? 0xFFFFFFFFu : (1u << (bytes * 8)) - 1);
+    }
     if (pa < 0x40000000u && pa >= 0x20000000u) return bytes == 4 ? 0xFFFFFFFFu : (1u << (bytes * 8)) - 1;  // empty card slots
     note("nothing there", pa, 0, false);
     return 0;
@@ -165,6 +180,10 @@ void Jornada::write(uint32_t pa, uint32_t v, int bytes) {
     if (uint8_t* p = hostPage(pa & ~0x3FFu, true)) { memcpy(p + (pa & 0x3FF), &v, size_t(bytes)); return; }
     if (pa >= 0x48000000u && pa < 0x48200000u) { display.write(pa - 0x48000000u, v, bytes); return; }
     if (pa >= 0xE0000000u) return;                   // written to empty the cache
+    if (pa >= 0x20000000u && pa < 0x40000000u) {
+        if (pa >= SLOT) { card.write(pa < SLOT + 0x8000000 ? CfCard::IO : pa < SLOT + 0xC000000 ? CfCard::ATTRIBUTE : CfCard::COMMON, pa, v, bytes); slotInterrupt(); }
+        return;
+    }
     const uint32_t a = pa & ~3u;
     if (bytes < 4) v <<= (pa & 3) * 8;
     if (a >= 0x40000000u && a < 0x40002000u) { writeCompanion(a & 0x1FFF, v); return; }
@@ -456,7 +475,11 @@ uint32_t Jornada::readCompanion(uint32_t a) {
         case 0x1608: return intEnable[0]; case 0x160C: return intEnable[1];
         case 0x1610: return intPolarity[0]; case 0x1614: return intPolarity[1];
         case 0x161C: return intStatus[0]; case 0x1620: return intStatus[1];
-        case 0x1808: return 0xF | 0x3CF0;            // both card slots empty
+        case 0x1808: {                               // a slot's bits are high when there's nothing in it
+            uint32_t v = 0x3CFF;
+            if (card.present()) { v &= ~(1u << 3 | 1u << 6); if (card.interrupting()) v &= ~2u; }     // a 3.3 volt card
+            return v;
+        }
     }
     return companion[a / 4];
 }
@@ -489,9 +512,43 @@ void Jornada::writeCompanion(uint32_t a, uint32_t v) {
         case 0x1614: intPolarity[1] = v; return;
         case 0x161C: intStatus[0] &= ~v; companionUpdate(); return;
         case 0x1620: intStatus[1] &= ~v; companionUpdate(); return;
+        case 0x1800: if (v & 2) { card.reset(); slotInterrupt(); } return;
         case 0x1624: intStatus[0] |= v; companionUpdate(); return;
         case 0x1628: intStatus[1] |= v; companionUpdate(); return;
     }
+}
+
+bool Jornada::insertCard(std::vector<uint8_t> image, uint64_t id) {
+    CfCard c;
+    if (!c.insert(std::move(image), id)) return false;
+    if (stateCard == id && !card.present()) {        // it's the one that was in when this was saved
+        stateCard = 0;
+        card.image = std::move(c.image);
+        card.id = id;
+        return true;
+    }
+    if (card.present()) removeCard();
+    cardWaiting = std::move(c.image);
+    cardWaitingId = id;
+    if (!slotWait) slotWait = 1;
+    return true;
+}
+
+void Jornada::removeCard() {
+    cardWaiting.clear();
+    stateCard = 0;
+    if (!card.present()) return;
+    card.remove();
+    slotChanged();
+    slotWait = FPS * 2;
+}
+
+void Jornada::slotChanged() { slotWas = false; companionInterrupt(SLOT_DETECT); }
+
+void Jornada::slotInterrupt() {
+    const bool on = card.interrupting();
+    if (on && !slotWas) companionInterrupt(SLOT_READY);
+    slotWas = on;
 }
 
 uint8_t Jornada::settingsChip(uint8_t v) {
@@ -577,6 +634,9 @@ void Jornada::advance(uint64_t ticks) {
 }
 
 void Jornada::runFrame(std::vector<int16_t>& audio) {
+    if (stateCard) { stateCard = 0; if (!card.present()) { card.remove(); slotChanged(); slotWait = FPS * 2; } }   // its card has gone
+    if (slotWait) slotWait--;
+    else if (!cardWaiting.empty()) { card.insert(std::move(cardWaiting), cardWaitingId); cardWaiting.clear(); slotChanged(); }
     if (!typing.empty() && keyQueue.empty() && !sleeping && --typeWait <= 0) {
         const int k = keyFor(typing[0]), with = k & 0x100 ? 0x53 : 0x66;
         typing.erase(0, 1);

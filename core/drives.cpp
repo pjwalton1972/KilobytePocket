@@ -27,4 +27,13 @@ std::vector<uint8_t> card(const std::vector<pcdisk::File>& files, std::string& e
     return pcdisk::makeHardDisk(int(mb), files, "CARD", err);
 }
 
+std::vector<uint8_t> compactFlash(const std::vector<pcdisk::File>& files, int spareMB, std::string& err) {
+    size_t total = 0;
+    for (auto& f : files) total += f.data.size() + 8192;
+    size_t mb = 16;                                  // the sizes they were sold in
+    while (mb < total * 21 / 20 / 1048576 + size_t(spareMB)) mb *= 2;
+    if (mb > 256) { err = "That's too big for a card"; return {}; }
+    return pcdisk::makeHardDisk(int(mb), files, "CARD", err, true);
+}
+
 }

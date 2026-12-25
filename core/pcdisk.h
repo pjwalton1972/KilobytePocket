@@ -20,12 +20,12 @@ struct File {
 std::vector<uint8_t> makeFloppy(size_t bytes, const std::vector<File>& files, const std::string& label, std::string& err);
 
 // A hard disk image: MBR and one active FAT16 partition filling it (16 heads,
-// 63 sectors a track). sizeMB from 10 to 500.
-std::vector<uint8_t> makeHardDisk(int sizeMB, const std::vector<File>& files, const std::string& label, std::string& err);
+// 63 sectors a track). sizeMB from 10 to 500. longNames: as Windows has them, as well as 8.3.
+std::vector<uint8_t> makeHardDisk(int sizeMB, const std::vector<File>& files, const std::string& label, std::string& err, bool longNames = false);
 
 // The files on a FAT12/16 image (a floppy, or a hard disk's first FAT partition).
 // Returns false if it isn't a FAT disk.
-bool listFiles(const std::vector<uint8_t>& image, std::vector<File>& out, bool withData);
+bool listFiles(const std::vector<uint8_t>& image, std::vector<File>& out, bool withData, bool longNames = false);
 
 // MS-DOS style 8.3 name for a long one ("My Game.exe" -> "MYGAME.EXE"); unique within taken.
 std::string shortName(const std::string& name, std::vector<std::string>& taken);

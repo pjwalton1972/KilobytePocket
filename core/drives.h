@@ -9,4 +9,6 @@ namespace drives {
 std::vector<uint8_t> internal(const std::vector<uint8_t>& freedos, std::string& err);
 // The smallest usual card the files fit: a floppy's 1.44 MB, or a disk of 10 MB or more.
 std::vector<uint8_t> card(const std::vector<pcdisk::File>& files, std::string& err);
+// A CompactFlash card for Windows CE, with long names and at least spareMB to spare.
+std::vector<uint8_t> compactFlash(const std::vector<pcdisk::File>& files, int spareMB, std::string& err);
 }

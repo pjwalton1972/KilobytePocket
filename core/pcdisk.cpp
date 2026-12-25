@@ -18,6 +18,8 @@ uint32_t get32(const uint8_t* p) { return get16(p) | (uint32_t(get16(p + 2)) << 
 
 struct Node {
     std::string name;                         // 8.3, upper case
+    std::vector<uint16_t> longName;           // if it's wanted and different
+    size_t entries() const { return 1 + (longName.size() + 12) / 13; }
     bool dir = false;
     const std::vector<uint8_t>* data = nullptr;
     std::vector<std::unique_ptr<Node>> kids;
@@ -56,6 +58,52 @@ void dirEntry(uint8_t* e, const std::string& name83, uint8_t attr, uint32_t clus
     put16(e + 26, cluster); put32(e + 28, size);
 }
 
+std::vector<uint16_t> utf16(const std::string& s) {
+    std::vector<uint16_t> out;
+    for (size_t i = 0; i < s.size() && out.size() < 250;) {
+        const uint8_t c = uint8_t(s[i++]);
+        const int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        uint32_t u = more == 3 ? c & 7 : more == 2 ? c & 15 : more == 1 ? c & 31 : c;
+        for (int k = 0; k < more && i < s.size(); k++) u = u << 6 | (uint8_t(s[i++]) & 63);
+        if (u < 32 || (u < 128 && strchr("\"*/:<>?\\|", int(u)))) u = '_';
+        if (u > 0xFFFF) { u -= 0x10000; out.push_back(uint16_t(0xD800 | u >> 10)); out.push_back(uint16_t(0xDC00 | (u & 0x3FF))); }
+        else out.push_back(uint16_t(u));
+    }
+    return out;
+}
+
+std::string utf8(const std::vector<uint16_t>& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        uint32_t u = s[i];
+        if (u >= 0xD800 && u < 0xDC00 && i + 1 < s.size()) u = 0x10000 + ((u & 0x3FF) << 10) + (s[++i] & 0x3FF);
+        if (u < 0x80) out += u < 32 || u == '/' || u == '\\' ? '_' : char(u);
+        else if (u < 0x800) { out += char(0xC0 | u >> 6); out += char(0x80 | (u & 63)); }
+        else if (u < 0x10000) { out += char(0xE0 | u >> 12); out += char(0x80 | (u >> 6 & 63)); out += char(0x80 | (u & 63)); }
+        else { out += char(0xF0 | u >> 18); out += char(0x80 | (u >> 12 & 63)); out += char(0x80 | (u >> 6 & 63)); out += char(0x80 | (u & 63)); }
+    }
+    return out == "." || out == ".." ? "_" : out;
+}
+
+constexpr uint8_t LONG_PLACES[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+
+// A long name's entries, which go before the ordinary one.
+uint8_t* longEntries(uint8_t* e, const std::vector<uint16_t>& name, const std::string& name83) {
+    uint8_t short11[32];
+    dirEntry(short11, name83, 0, 0, 0);
+    uint8_t sum = 0;
+    for (int i = 0; i < 11; i++) sum = uint8_t((sum >> 1 | sum << 7) + short11[i]);
+    const size_t n = (name.size() + 12) / 13;
+    for (size_t part = n; part-- > 0; e += 32) {
+        memset(e, 0, 32);
+        e[0] = uint8_t((part + 1) | (part == n - 1 ? 0x40 : 0));
+        e[11] = 0x0F;
+        e[13] = sum;
+        for (size_t i = 0; i < 13; i++) { const size_t k = part * 13 + i; put16(e + LONG_PLACES[i], k < name.size() ? name[k] : k == name.size() ? 0 : 0xFFFF); }
+    }
+    return e;
+}
+
 bool allocate(Volume& v, uint32_t bytes, uint32_t& first) {
     uint32_t csize = uint32_t(v.spc) * 512;
     uint32_t n = (bytes + csize - 1) / csize;
@@ -69,7 +117,8 @@ bool allocate(Volume& v, uint32_t bytes, uint32_t& first) {
 
 bool writeTree(Volume& v, Node& dir, bool root, uint8_t* rootArea, std::string& err) {
     // Directory contents: entries for each child (and . and .. for subdirectories)
-    size_t count = dir.kids.size() + (root ? 0 : 2);
+    size_t count = root ? 0 : 2;
+    for (auto& k : dir.kids) count += k->entries();
     std::vector<uint8_t> buf((count + 1) * 32, 0);
     size_t i = 0;
     if (!root) {
@@ -80,7 +129,8 @@ bool writeTree(Volume& v, Node& dir, bool root, uint8_t* rootArea, std::string& 
     // Allocate children first so their clusters are known.
     for (auto& k : dir.kids) {
         if (k->dir) {
-            size_t entries = k->kids.size() + 3;
+            size_t entries = 3;
+            for (auto& g : k->kids) entries += g->entries();
             if (!allocate(v, uint32_t(entries * 32), k->cluster)) { err = "Too many files for the disk"; return false; }
         } else {
             if (!allocate(v, uint32_t(k->data->size()), k->cluster)) { err = "The files don't fit on the disk"; return false; }
@@ -90,6 +140,7 @@ bool writeTree(Volume& v, Node& dir, bool root, uint8_t* rootArea, std::string& 
     for (auto& k : dir.kids) {
         uint8_t attr = k->dir ? 0x10 : 0x20;
         if (root && (k->name == "KERNEL.SYS")) attr = 0x27;
+        if (!k->longName.empty()) i = size_t(longEntries(&buf[i * 32], k->longName, k->name) - buf.data()) / 32;
         dirEntry(&buf[i * 32], k->name, attr, k->cluster, k->dir ? 0 : uint32_t(k->data->size()));
         i++;
     }
@@ -103,7 +154,7 @@ bool writeTree(Volume& v, Node& dir, bool root, uint8_t* rootArea, std::string& 
     return true;
 }
 
-bool buildTree(Node& root, const std::vector<File>& files) {
+bool buildTree(Node& root, const std::vector<File>& files, bool longNames) {
     // KERNEL.SYS and COMMAND.COM first: the FreeDOS boot sector finds the kernel anywhere,
     // but old DOS boot sectors want the system files to lead the root directory.
     std::vector<const File*> order;
@@ -123,6 +174,7 @@ bool buildTree(Node& root, const std::vector<File>& files) {
             if (pos == std::string::npos) {
                 auto n = std::make_unique<Node>();
                 n->name = shortName(part, cur->taken);
+                if (longNames && part != n->name) n->longName = utf16(part);
                 n->data = &f->data;
                 n->parent = cur;
                 cur->kids.push_back(std::move(n));
@@ -137,6 +189,7 @@ bool buildTree(Node& root, const std::vector<File>& files) {
             if (it != dirs.end()) { cur = it->second; continue; }
             auto n = std::make_unique<Node>();
             n->name = shortName(part, cur->taken);
+            if (longNames && part != n->name) n->longName = utf16(part);
             n->dir = true;
             n->parent = cur;
             Node* raw = n.get();
@@ -173,14 +226,14 @@ void writeBpb(uint8_t* bs, const Volume& v, const std::string& label, bool hard)
     memcpy(bs + 54, v.fat16 ? "FAT16   " : "FAT12   ", 8);
 }
 
-bool format(Volume& v, const std::vector<File>& files, const std::string& label, bool hard, std::string& err) {
+bool format(Volume& v, const std::vector<File>& files, const std::string& label, bool hard, std::string& err, bool longNames = false) {
     uint8_t* bs = v.base;
     memcpy(bs, v.fat16 ? PC_BOOT_FAT16 : PC_BOOT_FAT12, 512);
     writeBpb(bs, v, label, hard);
     v.fat.assign(v.clusters() + 2, 0);
     v.fat[0] = 0xFF00u | v.media; v.fat[1] = 0xFFFF;
     Node root;
-    buildTree(root, files);
+    buildTree(root, files, longNames);
     uint8_t* rootArea = v.sector(uint32_t(v.reserved + v.fats * v.spf));
     // Volume label entry
     std::vector<uint8_t> rootBuf;
@@ -270,7 +323,7 @@ std::vector<uint8_t> makeFloppy(size_t bytes, const std::vector<File>& files, co
     return img;
 }
 
-std::vector<uint8_t> makeHardDisk(int sizeMB, const std::vector<File>& files, const std::string& label, std::string& err) {
+std::vector<uint8_t> makeHardDisk(int sizeMB, const std::vector<File>& files, const std::string& label, std::string& err, bool longNames) {
     if (sizeMB < 10 || sizeMB > 500) { err = "Hard disks can be 10 to 500 MB"; return {}; }
     const int heads = 16, spt = 63;
     uint32_t cyls = uint32_t((uint64_t(sizeMB) * 1024 * 1024) / (512u * heads * spt));
@@ -299,11 +352,11 @@ std::vector<uint8_t> makeHardDisk(int sizeMB, const std::vector<File>& files, co
     while (count / v.spc > 65000) v.spc *= 2;
     uint32_t clusters = count / v.spc;
     v.spf = int((clusters + 2) * 2 / 512 + 1);
-    if (!format(v, files, label, true, err)) return {};
+    if (!format(v, files, label, true, err, longNames)) return {};
     return img;
 }
 
-bool listFiles(const std::vector<uint8_t>& image, std::vector<File>& out, bool withData) {
+bool listFiles(const std::vector<uint8_t>& image, std::vector<File>& out, bool withData, bool longNames) {
     if (image.size() < 1024) return false;
     size_t base = 0;
     // A hard disk: find the first FAT partition
@@ -356,15 +409,25 @@ bool listFiles(const std::vector<uint8_t>& image, std::vector<File>& out, bool w
     while (!stack.empty()) {
         Dir d = std::move(stack.back());
         stack.pop_back();
+        std::vector<uint16_t> longer;
         for (size_t i = 0; i + 32 <= d.bytes.size(); i += 32) {
             const uint8_t* e = &d.bytes[i];
             if (e[0] == 0) break;
-            if (e[0] == 0xE5 || e[0] == '.' || (e[11] & 0x08) || e[11] == 0x0F) continue;
+            if (longNames && e[11] == 0x0F && e[0] != 0xE5) {
+                // Its parts come last first.
+                if (e[0] & 0x40) longer.clear();
+                std::vector<uint16_t> part;
+                for (int k : LONG_PLACES) { const unsigned u = get16(e + k); if (!u || u == 0xFFFF) break; part.push_back(uint16_t(u)); }
+                longer.insert(longer.begin(), part.begin(), part.end());
+                continue;
+            }
+            if (e[0] == 0xE5 || e[0] == '.' || (e[11] & 0x08) || e[11] == 0x0F) { longer.clear(); continue; }
             std::string name;
             for (int k = 0; k < 8 && e[k] != ' '; k++) name += char(e[k]);
             std::string ext;
             for (int k = 8; k < 11 && e[k] != ' '; k++) ext += char(e[k]);
             if (!ext.empty()) name += "." + ext;
+            if (!longer.empty()) { name = utf8(longer); longer.clear(); }
             uint32_t cl = get16(e + 26), size = get32(e + 28);
             if (e[11] & 0x10) {
                 if (d.depth < 8) {

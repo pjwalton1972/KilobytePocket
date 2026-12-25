@@ -48,7 +48,11 @@ then *HP Jornada 720*. It looks in Downloads and `KilobytePocket`, or you can br
 - Its memory is kept when you leave, in `KilobytePocket/HP Jornada 720`, so it carries on where it was.
 - On a gamepad, Select is the Windows key; the rest is as above.
 
-Not done yet: memory cards, the network, and the serial and infrared ports.
+- **Cards:** open any file, zip, folder or card image and it goes in the CompactFlash slot; Windows calls it *Storage
+  Card*. To install a program, open its `.cab` or its Windows CE (StrongARM) `.exe`, then run it from there.
+- *New blank card* gives you 32 MB to save on, and *Copy the card's files to this device* gets them back.
+
+Not done yet: the PC Card slot, the network, and the serial and infrared ports.
 
 ## Computers to come
 

@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 add_library(core STATIC core/i8088.cpp core/lx200.cpp core/lx200_bios.cpp core/lx200_graphics.cpp core/pcdisk.cpp core/drives.cpp
-    core/arm.cpp core/s1d13506.cpp core/jornada.cpp)
+    core/arm.cpp core/s1d13506.cpp core/jornada.cpp core/cfcard.cpp)
 target_compile_options(core PRIVATE -Wall -Wextra)
 add_executable(headless tests/headless.cpp)
 target_link_libraries(headless core)
@@ -20,6 +20,10 @@ enable_testing()
 add_test(NAME boots COMMAND headless run 60 want "Kilobyte Pocket" want "C:\\>")
 add_test(NAME graphics COMMAND headless files ${CMAKE_SOURCE_DIR}/tests/dos run 60 type "a:gfx\\n" run 120 want "INT 5F: OK")
 
+# A CompactFlash card: long names there and back.
+add_executable(cards tests/cards.cpp)
+target_link_libraries(cards core)
+add_test(NAME cards COMMAND cards)
 # The Jornada, with a stand-in for its ROM.
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME makerom COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/make-test-rom.py testrom.bin)

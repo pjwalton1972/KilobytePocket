@@ -86,6 +86,7 @@ class MainActivity : Activity() {
         folders = Folders(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         machine = runCatching { Machine.valueOf(prefs.getString("machine", "")!!) }.getOrDefault(Machine.LX200)
+        folders.flash = jornada
         lcd = LcdScreen(this, machine.shape, jornada) { if (!keyboardShown()) { prefs.edit().putBoolean("keyboard", true).apply(); arrange() } }
         keyboard = (if (jornada) JornadaKeyboard(this, ::special) else Lx200Keyboard(this, ::special)).apply { haptics = prefs.getBoolean("haptics", true) }
         panel = ListPanel(this) { panelBack() }.apply { visibility = View.GONE }
@@ -211,6 +212,8 @@ class MainActivity : Activity() {
         work({ Native.openJornada(folders.jornadaRom.path, folders.jornadaSettings.path, folders.jornadaMemory.path) }) { ok ->
             if (!ok) { folders.jornadaRom.delete(); askForRom("That ROM won't start: it may be damaged. Choose it again, or another."); return@work }
             started = true
+            // Before it runs, so that it finds the card it had.
+            prefs.getString("jornada card", null)?.let { File(it) }?.takeIf { it.exists() }?.let { insert(it, quiet = true) }
             closePanel()
             openPending()
         }
@@ -283,7 +286,7 @@ class MainActivity : Activity() {
     /** Opens a file or folder as the card. */
     private fun choose(source: File) {
         if (folders.isRom(source)) { useRom(source); return }
-        if (jornada) { toast("That isn't a Jornada 720's ROM"); return }
+        if (jornada && !started) { toast("That isn't a Jornada 720's ROM"); return }
         val made = folders.card(source)
         if (folders.kind(source) == null) { toast("That isn't a DOS program, a zip or a card image"); return }
         if (!made.exists()) { build(source, made); return }
@@ -309,16 +312,25 @@ class MainActivity : Activity() {
 
     private fun insert(made: File, quiet: Boolean = false) = work({ Native.insertCard(made.path) }) { d ->
         if (d == 0) {
-            toast("${made.name} isn't a card the 200LX can read")
-            if (quiet) Native.reset()
+            toast("${made.name} isn't a card the ${machine.label} can read")
+            if (quiet && !jornada) Native.reset()
         } else {
             card = made
             drive = d.toChar()
-            prefs.edit().putString("card", made.path).apply()
-            if (quiet || drive == 'D') Native.reset()
+            prefs.edit().putString(cardKey, made.path).apply()
+            if (!jornada && (quiet || drive == 'D')) Native.reset()
             closePanel()
-            if (!quiet) toast("${made.name} is in drive $drive:")
+            if (!quiet) toast(if (jornada) "${made.name} is in the slot. Windows calls it Storage Card" else "${made.name} is in drive $drive:")
         }
+    }
+
+    private val cardKey get() = if (jornada) "jornada card" else "card"
+
+    private fun blankCard() = work({ folders.blankCard() }) { f -> if (f == null) toast("Couldn't make a card: is the storage full?") else insert(f) }
+
+    private fun copyOut() {
+        val c = card ?: return
+        work({ folders.copyOut(c) }) { r -> panel.setNote(if (r == null) "Couldn't copy from the card" else "${r.second} ${if (r.second == 1) "file is" else "files are"} now in ${r.first}") }
     }
 
     // ------------------------------------------------------------ menu and browser
@@ -346,8 +358,10 @@ class MainActivity : Activity() {
         }
         rows += Row("Resume") { closePanel() }
         rows += Row("Computer: ${machine.label}", "Choose another") { machines() }
-        if (!jornada) rows += Row("Open a card", "A DOS program, a zip, a folder or a disk image") { browse(browsing ?: folders.root) }
-        card?.let { c -> rows += Row("Take the card out", c.name) { Native.eject(); if (drive == 'D') Native.reset(); card = null; prefs.edit().remove("card").apply(); again() } }
+        rows += Row("Open a card", if (jornada) "Any file, a zip, a folder or a card image" else "A DOS program, a zip, a folder or a disk image") { browse(browsing ?: folders.root) }
+        card?.let { c -> rows += Row("Take the card out", c.name) { Native.eject(); if (drive == 'D') Native.reset(); card = null; prefs.edit().remove(cardKey).apply(); again() } }
+        if (jornada && card != null) rows += Row("Copy the card's files to this device", "Into KilobytePocket/HP Jornada 720") { copyOut() }
+        if (jornada && card == null) rows += Row("New blank card", "To save things on") { blankCard() }
         if (jornada) {
             rows += Row("Switch it off", "Press its on/off key to wake it, just as you left it") { closePanel(); tapJornada(0x7F) }
             rows += Row("Paste", "Types what you've copied in Android") { closePanel(); paste() }
@@ -391,7 +405,7 @@ class MainActivity : Activity() {
         }
         rows += Row("Close Kilobyte Pocket") { finish() }
         val v = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
-        showPanel("Kilobyte Pocket $v", if (jornada) machine.label else "HP 200LX, with FreeDOS" + (card?.let { "\n${it.name} is in drive $drive:" } ?: ""), rows, select)
+        showPanel("Kilobyte Pocket $v", (if (jornada) machine.label else "HP 200LX, with FreeDOS") + (card?.let { if (jornada) "\n${it.name} is in the slot" else "\n${it.name} is in drive $drive:" } ?: ""), rows, select)
     }
 
     private fun askToClear(from: Int) {
@@ -421,18 +435,18 @@ class MainActivity : Activity() {
         val files = dir.listFiles()?.filter { !it.name.startsWith(".") }.orEmpty().sortedBy { it.name.lowercase() }
         if (!atTop && dir != folders.root && files.any { it.isFile }) rows += Row("Use this whole folder as a card", "Everything in ${dir.name}") { choose(dir) }
         for (f in files) if (f.isDirectory) rows += Row("${f.name}/") { browse(f) }
-        if (jornada) {
+        if (jornada && !started) {
             for (f in files) if (f.isFile && folders.isRom(f)) rows += Row(f.name, "Jornada 720 ROM") { useRom(f) }
             panelBack = { if (started) openMenu() else askForRom() }
             showPanel(dir.path, "Choose the Jornada 720's ROM, or a zip with it in", rows, if (rows.size > 1 && !atTop) 1 else 0)
             return
         }
         for (f in files) if (f.isFile) {
-            val what = when (folders.kind(f)) { Kind.IMAGE -> "Card or disk image"; Kind.PROGRAM -> "DOS program"; Kind.ZIP -> "Zip"; else -> null } ?: continue
+            val what = when (folders.kind(f)) { Kind.IMAGE -> "Card or disk image"; Kind.PROGRAM -> if (jornada) "File" else "DOS program"; Kind.ZIP -> "Zip"; else -> null } ?: continue
             rows += Row(f.name, what) { choose(f) }
         }
         panelBack = { openMenu() }
-        showPanel(dir.path, "Choose a program, a zip of one, or a disk image. If a program needs other files, open their folder and use the whole of it", rows, if (rows.size > 1 && !atTop) 1 else 0)
+        showPanel(dir.path, if (jornada) "Choose a file, a zip or a card image, or open a folder and use the whole of it" else "Choose a program, a zip of one, or a disk image. If a program needs other files, open their folder and use the whole of it", rows, if (rows.size > 1 && !atTop) 1 else 0)
     }
 
     // ------------------------------------------------------------ screens

@@ -71,7 +71,10 @@ press HOME; sleep 4
 adb shell ls -l "/sdcard/KilobytePocket/HP\ Jornada\ 720/"
 adb shell ls "/sdcard/KilobytePocket/HP\ Jornada\ 720/memory.sav"
 adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity; sleep 5; shot 14-still-green
-press BACK; shot 15-jornada-menu; press BACK
+press BACK; shot 15-jornada-menu
+press DPAD_DOWN DPAD_DOWN DPAD_DOWN ENTER; sleep 4    # a blank card
+press BACK; press DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN ENTER; sleep 3; shot 15-jornada-card; press BACK
+adb shell "find '/sdcard/KilobytePocket/HP Jornada 720' -name '*.img' -size +30M" | grep Blank
 adb shell settings put system user_rotation 1
 adb shell cmd window user-rotation lock 1 || adb shell wm set-user-rotation lock 1 || true
 sleep 4; shot 16-jornada-landscape

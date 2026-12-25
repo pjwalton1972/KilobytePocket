@@ -10,10 +10,12 @@ object Native {
 
     external fun openInternal(path: String, freedos: ByteArray): Boolean
     /** "" if it worked, or what went wrong. */
-    external fun makeCard(names: Array<String>, files: Array<String>, out: String): String
-    /** The drive it's in, 'A' or 'D', or 0 if it's no good. D: needs a restart. */
+    external fun makeCard(names: Array<String>, files: Array<String>, out: String, flash: Boolean): String
+    /** The drive it's in, 'A' or 'D' ('S' in the Jornada), or 0 if it's no good. D: needs a restart. */
     external fun insertCard(path: String): Int
     external fun eject()
+    /** Puts the files on the Jornada's card in [dir] as 0, 1, 2 and so on, and returns their names in hex. */
+    external fun cardFiles(dir: String): Array<String>?
     external fun reset()
     /** False if that isn't its ROM. It carries on from what's in [state], and saves to it. */
     external fun openJornada(rom: String, settings: String, state: String): Boolean

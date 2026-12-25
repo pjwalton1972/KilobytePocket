@@ -101,7 +101,7 @@ struct Engine {
     std::mutex machine;                       // guards pc and the paths
     std::string paths[3];
     std::unique_ptr<Jornada> jornada;         // when it's that, instead of pc
-    std::string jornadaRom, jornadaState;
+    std::string jornadaRom, jornadaState, jornadaCard;
     bool jornadaRan = false;                  // since it was last saved
     uint64_t pausedAt = 0;                    // or 0 when it's running
     int topPace = 100;
@@ -304,6 +304,12 @@ struct Engine {
             d = pack(d, when);
             if (d.empty() || !spit(to, d)) { ok = false; std::lock_guard<std::mutex> l(machine); jornadaRan = true; }
         }
+        d.clear();
+        {
+            std::lock_guard<std::mutex> l(machine);
+            if (jornada && jornada->card.dirty && !jornadaCard.empty()) { d = jornada->card.image; to = jornadaCard; jornada->card.dirty = false; }
+        }
+        if (!d.empty() && !spit(to, d)) { ok = false; std::lock_guard<std::mutex> l(machine); if (jornada && jornadaCard == to) jornada->card.dirty = true; }
         for (int n = 0; n < 3; n++) {
             Bytes d;
             std::string p;
@@ -379,6 +385,7 @@ JNI(jboolean, openJornada)(JNIEnv* env, jobject, jstring rom, jstring settings, 
     e.jornada = std::move(j);
     e.jornadaRom = r;
     e.jornadaState = st;
+    e.jornadaCard.clear();
     e.jornadaRan = false;
     e.pausedAt = wallClock();
     e.colour = true;
@@ -401,8 +408,9 @@ JNI(void, pen)(JNIEnv*, jobject, jfloat x, jfloat y, jboolean down) {
     if (e.jornada) e.jornada->pen(int(x * float(Jornada::WIDTH)), int(y * float(Jornada::HEIGHT)), down);
 }
 
-// Makes a card from files; names[i] is where files[i] goes. "" if it worked, or what went wrong.
-JNI(jstring, makeCard)(JNIEnv* env, jobject, jobjectArray names, jobjectArray files, jstring out) {
+// Makes a card from files; names[i] is where files[i] goes. For the Jornada, it has
+// long names and room to spare; with no files it's a blank one. "" if it worked, or what went wrong.
+JNI(jstring, makeCard)(JNIEnv* env, jobject, jobjectArray names, jobjectArray files, jstring out, jboolean flash) {
     std::vector<pcdisk::File> list;
     for (jsize i = 0; i < env->GetArrayLength(names); i++) {
         auto n = static_cast<jstring>(env->GetObjectArrayElement(names, i));
@@ -412,7 +420,7 @@ JNI(jstring, makeCard)(JNIEnv* env, jobject, jobjectArray names, jobjectArray fi
         env->DeleteLocalRef(f);
     }
     std::string err;
-    const Bytes d = drives::card(list, err);
+    const Bytes d = flash ? drives::compactFlash(list, list.empty() ? 32 : 8, err) : drives::card(list, err);
     if (d.empty()) return env->NewStringUTF(err.c_str());
     return env->NewStringUTF(spit(text(env, out), d) ? "" : "There's no room to save the card");
 }
@@ -423,6 +431,13 @@ JNI(jint, insertCard)(JNIEnv* env, jobject, jstring path) {
     e.save();
     const std::string p = text(env, path);
     Bytes d = slurp(p);
+    if (e.colour) {
+        std::lock_guard<std::mutex> l(e.machine);
+        const uint64_t id = std::hash<std::string>{}(p) | 1;
+        if (!e.jornada || !e.jornada->insertCard(std::move(d), id)) return 0;
+        e.jornadaCard = p;
+        return 'S';
+    }
     const bool big = Lx200::isHardDisk(d);
     const int n = big ? Lx200::BIGCARD : Lx200::CARD, other = big ? Lx200::CARD : Lx200::BIGCARD;
     std::lock_guard<std::mutex> l(e.machine);
@@ -432,10 +447,33 @@ JNI(jint, insertCard)(JNIEnv* env, jobject, jstring path) {
     return big ? 'D' : 'A';
 }
 
+// Puts the files on the Jornada's card in a folder, as 0, 1, 2..., and returns their names (as hex, being
+// UTF-8). Null if it can't.
+JNI(jobjectArray, cardFiles)(JNIEnv* env, jobject, jstring to) {
+    Engine& e = engine();
+    Bytes d;
+    { std::lock_guard<std::mutex> l(e.machine); if (e.jornada) d = e.jornada->card.image; }
+    std::vector<pcdisk::File> files;
+    if (d.empty() || !pcdisk::listFiles(d, files, true, true)) return nullptr;
+    const std::string dir = text(env, to);
+    jobjectArray names = env->NewObjectArray(jsize(files.size()), env->FindClass("java/lang/String"), nullptr);
+    for (size_t i = 0; i < files.size(); i++) {
+        if (!spit(dir + "/" + std::to_string(i), files[i].data)) return nullptr;
+        // Bytes, as Java's own idea of UTF-8 is different.
+        std::string safe;
+        for (char c : files[i].path) { static const char* H = "0123456789ABCDEF"; safe += H[uint8_t(c) >> 4]; safe += H[c & 15]; }
+        jstring n = env->NewStringUTF(safe.c_str());
+        env->SetObjectArrayElement(names, jsize(i), n);
+        env->DeleteLocalRef(n);
+    }
+    return names;
+}
+
 JNI(void, eject)(JNIEnv*, jobject) {
     Engine& e = engine();
     e.save();
     std::lock_guard<std::mutex> l(e.machine);
+    if (e.jornada) { e.jornada->removeCard(); e.jornadaCard.clear(); return; }
     for (int n : {int(Lx200::CARD), int(Lx200::BIGCARD)}) { e.pc->eject(n); e.paths[n].clear(); }
 }
 

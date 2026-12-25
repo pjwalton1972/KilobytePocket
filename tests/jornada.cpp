@@ -3,12 +3,14 @@
 // Runs a Jornada 720 with no window: jornada ROM SETTINGS, then in order:
 //   log (reports what it doesn't know), run FRAMES, tap X Y, hold X Y FRAMES, key CODE, type TEXT, restart,
 //   swap (saves it and loads that into another), load FILE, colour X Y RRGGBB (checks a dot), wav FILE, ppm FILE, where, speed
+#include "../core/drives.h"
 #include "../core/jornada.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -29,15 +31,37 @@ int main(int argc, char** argv) {
         else if (c == "run") run(atoi(next()));
         else if (c == "tap") { const int x = atoi(next()), y = atoi(next()); j->pen(x, y, true); run(8); j->pen(x, y, false); run(8); }
         else if (c == "type") for (const char* t = next(); *t; t++) { j->type(*t); run(7); }
+        else if (c == "card") { // FILES..., ending with "end": a card made of them
+            std::vector<pcdisk::File> files; std::string err;
+            for (std::string n = next(); n != "end" && n != "0"; n = next()) files.push_back({n.substr(n.find_first_not_of('/')), slurp(n.c_str())});
+            auto d = drives::compactFlash(files, 4, err);
+            if (d.empty() || !j->insertCard(d, 1)) { puts(("no card: " + err).c_str()); return 1; }
+        }
+        else if (c == "image") { if (!j->insertCard(slurp(next()), 2)) { puts("That isn't a card"); return 1; } }
+        else if (c == "eject") { FILE* f = fopen("card.img", "wb"); fwrite(j->card.image.data(), 1, j->card.image.size(), f); fclose(f); printf("card %s\n", j->card.dirty ? "written to" : "unchanged"); j->removeCard(); }
+        else if (c == "chord") { const int a = int(strtol(next(), nullptr, 0)), b = int(strtol(next(), nullptr, 0)); for (auto [k, d] : {std::pair{a, true}, {b, true}, {b, false}, {a, false}}) { j->key(k, d); run(4); } }
+        else if (c == "files") { // lists the card's, and puts them in the folder "out"
+            std::vector<pcdisk::File> files;
+            if (!pcdisk::listFiles(j->card.image, files, true, true)) { puts("can't read the card"); return 1; }
+            for (auto& f : files) {
+                printf("%9zu  %s\n", f.data.size(), f.path.c_str());
+                const std::filesystem::path to = "out/" + f.path;
+                std::filesystem::create_directories(to.parent_path());
+                std::ofstream(to, std::ios::binary).write(reinterpret_cast<const char*>(f.data.data()), long(f.data.size()));
+            }
+        }
         else if (c == "restart") j->restart();
         else if (c == "swap") { // saves it, and carries on in another
             const auto t = std::chrono::steady_clock::now();
             const auto d = j->save();
             printf("saved %zu bytes in %.2f s\n", d.size(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count());
             FILE* f = fopen("jornada.state", "wb"); fwrite(d.data(), 1, d.size(), f); fclose(f);
+            auto old = std::move(j);
             j = std::make_unique<Jornada>();
             j->setRom(slurp(argv[1]), slurp(argv[2]));
+            const auto card = old->card.image; const auto id = old->card.id;
             if (!j->load(d, 3600)) { puts("wouldn't load"); return 1; }
+            if (id) j->insertCard(card, id);
         }
         else if (c == "load") { if (!j->load(slurp(next()), 0)) { puts("wouldn't load"); return 1; } }
         else if (c == "colour") { // X Y RRGGBB: fails if that dot isn't
