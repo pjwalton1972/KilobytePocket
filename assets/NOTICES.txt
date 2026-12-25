@@ -8,7 +8,7 @@ FreeCOM 0.86, the command prompt (GNU GPL v2 or later). Source: https://github.c
 
 CuteMouse 2.1 beta 4, on the FreeDOS disk (GNU GPL v2 or later). Source: https://github.com/davidebreso/ctmouse/tree/0dd8f324bd465376ec3778c785f33398bf909619
 
-The 8x8 screen font from SeaVGABIOS 1.16.3 (GNU LGPL v3; fonts by Joseph Gil). Source: https://snapshot.debian.org/package/seabios/1.16.3-2/
+The screen fonts from SeaVGABIOS 1.16.3 (GNU LGPL v3; fonts by Joseph Gil). Source: https://snapshot.debian.org/package/seabios/1.16.3-2/
 
 If any of these addresses stops working, ask for a copy of the source and it will be supplied, free, for at least three years after the last release that included the program.
 

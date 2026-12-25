@@ -39,7 +39,12 @@ void Lx200::service(int n) {
                 if (now < waitUntil) { cpu.ip++; cpu.flags |= I8088::IF; break; }
                 waitUntil = -1;
                 callerFlag(I8088::CF, false);
-            } else if (ah() == 0x88) { cpu.r[I8088::AX] = 0; callerFlag(I8088::CF, false); }
+            } else if (cpu.r[I8088::AX] == 0x4DD4) { // "is this an HP palmtop?"
+                cpu.r[I8088::BX] = 0x4850; cpu.r[I8088::CX] = 0x0102; cpu.r[I8088::DX] = 0x0201;
+                callerFlag(I8088::CF, false);
+            } else if (ah() == 0x47 || ah() == 0x62) { setAl(8); callerFlag(I8088::CF, false); }       // contrast
+            else if (ah() >= 0x45 && ah() <= 0x4E && ah() != 0x4D) callerFlag(I8088::CF, false);      // power, volume, serial
+            else if (ah() == 0x88) { cpu.r[I8088::AX] = 0; callerFlag(I8088::CF, false); }
             else { if (ah() != 0x4F) setAh(0x86); callerFlag(I8088::CF, true); }
             break;
         case 10: {
@@ -49,6 +54,7 @@ void Lx200::service(int n) {
             break;
         }
         case 11: keyInterrupt(); break;
+        case 14: graphics(); break;
         case 12: if (boot()) return; break;
         case 13:
             for (const char* s = "\r\nThere is nothing to start on the internal drive or the card.\r\n"; *s; s++) teletype(uint8_t(*s), 0, 7, false);
@@ -60,12 +66,13 @@ void Lx200::service(int n) {
 void Lx200::start() {
     const uint8_t* t = rom + BIOS_TABLE;
     auto handler = [&](int i) { return unsigned(t[i * 2] | t[i * 2 + 1] << 8); };
-    enum { I10, I11, I12, I13, I14, I15, I16, I17, I18, I19, I1A, I8, I9, IRQN, NONE };
+    enum { I10, I11, I12, I13, I14, I15, I16, I17, I18, I19, I1A, I8, I9, IRQN, NONE, I5F };
     for (int i = 0; i < 256; i++) { setWord(uint32_t(i * 4), handler(NONE)); setWord(uint32_t(i * 4 + 2), 0xF000); }
     auto vec = [&](int n, unsigned at) { setWord(uint32_t(n * 4), at); };
     for (int i = 0x0A; i <= 0x0F; i++) vec(i, handler(IRQN));
     vec(8, handler(I8)); vec(9, handler(I9));
     for (int i = 0; i <= 10; i++) vec(0x10 + i, handler(I10 + i));
+    vec(0x5F, handler(I5F));
     vec(0x1D, VIDEO); vec(0x1E, 0xEFC7); vec(0x1F, 0xE000);
     for (int i = 0x60; i < 0x68; i++) { vec(i, 0); setWord(uint32_t(i * 4 + 2), 0); }   // for programs to claim
 
@@ -108,6 +115,8 @@ void Lx200::setMode(int mode) {
     setWord(0x463, 0x3D4);
     bda[0x65] = cgaMode; bda[0x66] = cgaColour;
     bda[0x84] = 24;
+    bda[0x9F] = uint8_t(mode & 1 ? 3 : 2);
+    graphicsReset();
 }
 
 void Lx200::showCursor() {

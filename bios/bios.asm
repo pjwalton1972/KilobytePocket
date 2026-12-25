@@ -29,6 +29,7 @@ start:  cli
         service int14, 5
         service int17, 7
         service int1a, 8
+        service int5f, 14
 
 int15:  out T+9, al
         iret
@@ -72,7 +73,7 @@ int18:  out T+13, al            ; or says there is nothing to start
         jmp .stop
 
         align 16
-table:  dw int10, int11, int12, int13, int14, int15, int16, int17, int18, int19, int1a, int8, int9, irqn, none
+table:  dw int10, int11, int12, int13, int14, int15, int16, int17, int18, int19, int1a, int8, int9, irqn, none, int5f
 
         times 0EFC7h-($-$$) db 0
 diskparm: db 0DFh, 02h, 25h, 02h, 18, 1Bh, 0FFh, 54h, 0F6h, 0Fh, 08h

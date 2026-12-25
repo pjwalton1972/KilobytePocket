@@ -9,7 +9,8 @@ Download `KilobytePocket.apk` from the [latest build](https://github.com/pjwalto
 
 It works now as a pocket DOS PC: the 80186 at 7.91 MHz, 640K, the CGA-style LCD in four greys, the timer, the
 speaker and the drives. It starts with our own BIOS and FreeDOS, so nothing else is needed. HP's own programs (the
-Filer, 1-2-3, the calculator and so on) are in the 200LX's ROM, which can't be used yet.
+Filer, 1-2-3, the calculator and so on) are in the 200LX's ROM, which can't be used yet. HP's graphics calls (INT 5Fh)
+are there, so programs written for the 200LX itself can run.
 
 - **C:** is a 10 MB internal drive with FreeDOS on it.
 - **A:** is the card. Open a DOS program, a zip, a whole folder or a floppy image, and it becomes a card. Anything
@@ -43,7 +44,7 @@ and Page Down, Select zoom, Start the menu.
 
 ## Not done yet
 
-HP's ROM and its built-in programs, HP's graphics calls (INT 5Fh), expanded memory, the serial and infrared ports,
+HP's ROM and its built-in programs, HP's zoom modes for DOS programs, expanded memory, the serial and infrared ports,
 printing, save states, and versions for other systems.
 
 ## Building
@@ -56,6 +57,8 @@ builds with `./gradlew :android:assembleRelease`.
 - `core/lx200.*` the hardware, `core/lx200_bios.cpp` and `bios/bios.asm` the BIOS (`tools/makebios.sh`, needs nasm)
 - `core/i8088.*`, `core/pcdisk.*` from Kilobyte: the CPU, and making FAT disks
 - `android/` the app
+
+HP's own calls were written from their descriptions in Ralf Brown's Interrupt List.
 
 ## Licence
 

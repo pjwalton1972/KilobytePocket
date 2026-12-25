@@ -112,6 +112,15 @@ private:
     void drawChar(int row, int col, uint8_t c, int colour);
     void plot(int x, int y, int colour);
     int pixel(int x, int y) const;
+    // HP's graphics calls, INT 5Fh (lx200_graphics.cpp)
+    struct Graphics {
+        int x, y, colour, rule, line, originX, originY, left, top, right, bottom, font;
+        uint8_t mask[8];
+    } g{};
+    void graphics();
+    void graphicsReset();
+    void ruled(int x, int y, int bit, int rule);     // one dot, by a replacement rule, inside the clip region
+    void graphicsText(uint16_t seg, uint16_t at, bool rotated);
     void diskService();
     void keyInterrupt();
     void keyService();

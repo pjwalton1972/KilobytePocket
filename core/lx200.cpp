@@ -205,7 +205,7 @@ uint8_t Lx200::in(uint16_t port) {
 }
 
 void Lx200::out(uint16_t port, uint8_t v) {
-    if (port >= 0xE0 && port <= 0xED) { if (cpu.sr[I8088::CS] == 0xF000) service(port - 0xE0); return; }
+    if (port >= 0xE0 && port <= 0xEE) { if (cpu.sr[I8088::CS] == 0xF000) service(port - 0xE0); return; }
     switch (port) {
         case 0x20:
             if (v & 0x10) { pic.icw1 = v; pic.step = 1; pic.imr = pic.isr = pic.irr = pic.readIsr = 0; }
