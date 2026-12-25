@@ -70,7 +70,7 @@ about half a minute.
 - It switches itself off when it's left alone, as the real one does. Esc or a tap wakes it.
 - On a gamepad, Select is the Menu key.
 
-Not done yet: the microphone, and the serial and infrared ports.
+Not done yet: the microphone and the infrared port.
 
 ### The internet
 
