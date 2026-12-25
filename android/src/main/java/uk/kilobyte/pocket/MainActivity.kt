@@ -213,6 +213,7 @@ class MainActivity : Activity() {
     private fun startWhole() {
         if (machine == Machine.POCKET5MX) { if (!pocketFiles()) return }
         else if (!folders.rom.exists()) { askForRom(); return }
+        Native.setModem(prefs.getBoolean("modem", true))
         work({ Native.openWhole(machine.kind, folders.rom.path, folders.settings.path, folders.memory.path) }) { ok ->
             if (!ok) { folders.rom.delete(); askForRom("That ROM won't start: it may be damaged. Choose it again, or another."); return@work }
             started = true
@@ -404,6 +405,7 @@ class MainActivity : Activity() {
                 Native.setPace(n)
                 again()
             }
+            if (machine == Machine.PSION5MX) toggle("WiFi modem", "modem", true, "In its serial port. Dial 777 for the internet, using this device's") { Native.setModem(prefs.getBoolean("modem", true)) }
             if (psion) screenRow()
         } else {
             rows += Row("Restart the 200LX") { Native.reset(); closePanel() }

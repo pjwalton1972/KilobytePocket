@@ -72,6 +72,20 @@ about half a minute.
 
 Not done yet: the microphone, and the serial and infrared ports.
 
+### The internet
+
+There's a pretend WiFi modem in the 5mx's serial port, which uses this device's own connection (*WiFi modem* in the menu
+turns it off). EPOC's own programs can dial with it:
+
+1. In *System*, press Ctrl+L and set *Remote link* to *Off*. It starts as *Cable*, which keeps the port to itself.
+2. In the *Control panel*, open *Modems* and *Dialling* in turn and choose *OK* in each: the usual settings will do.
+3. Open *Internet* there, choose *New* and then *OK*. Turn off *Use "smart" dialling*, and type `777` as the number. In *Account*,
+   turn off *Manual login* and put anything as the name and the password. Then *Done*, and *OK*.
+
+The *Email* program has fetched mail like this. It's from 1999, though, and can't do the secure connections that nearly every
+mail service and website needs now. The *Comms* program can call a server directly: *Set up* and *OK*, then
+`ATDTexample.com:23`. For real 5mxs there are WiFi modems which do the same.
+
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
@@ -132,7 +146,7 @@ builds with `./gradlew :android:assembleRelease`.
 - `core/lx200.*` the hardware, `core/lx200_bios.cpp` and `bios/bios.asm` the BIOS (`tools/makebios.sh`, needs nasm)
 - `core/i8088.*`, `core/pcdisk.*` from Kilobyte: the CPU, and making FAT disks
 - `core/jornada.*` the Jornada 720, `core/arm.*` its CPU (from GPem) and `core/s1d13506.*` its display chip
-- `core/psion5mx.*` the Psion Series 5mx, and `core/cfcard.*` CompactFlash cards
+- `core/psion5mx.*` the Psion Series 5mx, `core/cfcard.*` CompactFlash cards, and `core/modem.*`, `core/ppp.*` and `core/internet.*` its WiFi modem
 - `android/` the app
 
 HP's own calls were written from their descriptions in Ralf Brown's Interrupt List.

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Pete Walton
 // Runs a Psion Series 5mx with no window: psion ROM, then the same as tests/jornada.cpp.
 #include "../core/drives.h"
+#include "../core/modem.h"
 #include "../core/psion5mx.h"
 #include <algorithm>
 #include <chrono>
@@ -12,6 +13,16 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <thread>
+
+// A WiFi modem, and what's said to it if that's wanted.
+struct Modem : WifiModem {
+    bool tell = false;
+    char last = 0;
+    void say(char who, uint8_t b) { if (!tell) return; if (who != last) printf("\n%c ", last = who); if (b >= 32 && b < 127) putchar(b); else printf("[%02X]", b); }
+    void take(uint8_t b) override { say('>', b); WifiModem::take(b); }
+    uint8_t give() override { const uint8_t b = WifiModem::give(); say('<', b); return b; }
+};
 
 static std::vector<uint8_t> slurp(const char* p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
 
@@ -20,13 +31,17 @@ int main(int argc, char** argv) {
     // "-" instead of a ROM: then use start FILE OFFSET.
     if (argc < 2 || (std::string(argv[1]) != "-" && !j->setRom(slurp(argv[1])))) { puts("That isn't a Series 5mx ROM"); return 1; }
     std::vector<int16_t> audio;
+    Modem modem;
     int frames = 0;
+    bool real = false;                               // no faster than a real one, for the internet's sake
     std::vector<int16_t> heard;
-    auto run = [&](int n) { while (n-- > 0) { audio.clear(); j->runFrame(audio); heard.insert(heard.end(), audio.begin(), audio.end()); frames++; } };
+    auto run = [&](int n) { while (n-- > 0) { audio.clear(); j->runFrame(audio); heard.insert(heard.end(), audio.begin(), audio.end()); frames++; if (real) std::this_thread::sleep_for(std::chrono::milliseconds(8)); } };
     for (int i = 2; i < argc; i++) {
         const std::string c = argv[i];
         auto next = [&] { return i + 1 < argc ? argv[++i] : "0"; };
-        if (c == "log") j->log = [&](const std::string& s) { printf("[%d] %s\n", frames, s.c_str()); };
+        if (c == "modem") { j->plug(&modem); real = true; }
+        else if (c == "hear") modem.tell = true;
+        else if (c == "log") j->log = [&](const std::string& s) { printf("[%d] %s\n", frames, s.c_str()); };
         else if (c == "run") run(atoi(next()));
         else if (c == "tap") { const int x = atoi(next()), y = atoi(next()); j->pen(x, y, true); run(8); j->pen(x, y, false); run(8); }
         else if (c == "type") for (const char* t = next(); *t; t++) { j->type(*t); run(7); }

@@ -9,7 +9,10 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 add_library(core STATIC core/i8088.cpp core/lx200.cpp core/lx200_bios.cpp core/lx200_graphics.cpp core/pcdisk.cpp core/drives.cpp
-    core/arm.cpp core/s1d13506.cpp core/jornada.cpp core/cfcard.cpp core/psion5mx.cpp)
+    core/arm.cpp core/s1d13506.cpp core/jornada.cpp core/cfcard.cpp core/psion5mx.cpp
+    core/internet.cpp core/ppp.cpp core/modem.cpp)
+find_package(Threads REQUIRED)
+target_link_libraries(core PUBLIC Threads::Threads)
 target_compile_options(core PRIVATE -Wall -Wextra)
 add_executable(headless tests/headless.cpp)
 target_link_libraries(headless core)
@@ -64,3 +67,8 @@ add_test(NAME sums COMMAND work)
 add_test(NAME pocket COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 colour 420 12 101410 colour 500 4 99AA88 key 0x30 run 30 type "Hello" run 300 colour 2 30 101410 eject)
 set_tests_properties(makecard PROPERTIES FIXTURES_SETUP card16)
 set_tests_properties(fat apps pocket PROPERTIES FIXTURES_REQUIRED card16)
+
+# The 5mx's pretend WiFi modem.
+add_executable(modem tests/modem.cpp)
+target_link_libraries(modem core)
+add_test(NAME modem COMMAND modem)

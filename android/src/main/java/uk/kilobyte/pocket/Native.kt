@@ -25,6 +25,8 @@ object Native {
     /** One of the computer's own key codes. [key] takes a PC's, whichever computer it is. */
     external fun ownKey(code: Int, down: Boolean)
     external fun asleep(): Boolean
+    /** Whether there's a WiFi modem in the 5mx's serial port. */
+    external fun setModem(on: Boolean)
     /** The pen, as a fraction of the screen; on the 5mx it can go off the left and the bottom. */
     external fun pen(x: Float, y: Float, down: Boolean)
     /** The fastest it may go, in percent. */

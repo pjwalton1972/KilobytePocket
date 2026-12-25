@@ -6,6 +6,7 @@
 #pragma once
 #include "arm.h"
 #include "cfcard.h"
+#include "serial.h"
 #include "state.h"
 #include <cstdint>
 #include <functional>
@@ -41,6 +42,8 @@ public:
     bool insertCard(std::vector<uint8_t> image, uint64_t id);
     void removeCard();
     CfCard card;
+
+    void plug(SerialPlug* p) { cable = p; wires(); }          // into its serial port, or null
 
     std::vector<uint8_t> save();
     bool load(const std::vector<uint8_t>& state, uint32_t seconds);
@@ -100,6 +103,17 @@ private:
     std::string typing;
     void draw();
     void wake();
+
+    // ---- the serial ports: infrared, then the one with a cable
+    struct Uart { uint8_t data, frame, control, mask; uint16_t divide; uint8_t in[16], out[16]; int ins, outs; uint64_t inAt, outAt, quietAt; uint8_t lines; bool changed; } uart[2];
+    SerialPlug* cable = nullptr;
+    uint64_t charTime(const Uart& u) const { return 800 * (uint64_t(u.divide) + 1); }
+    int room(const Uart& u) const { return u.frame & 0x10 ? 16 : 1; }
+    uint32_t uartWants(const Uart& u, uint64_t t) const;
+    void wires();
+    void serial(uint64_t to);
+    uint32_t readUart(int n, uint32_t r);
+    void writeUart(int n, uint32_t r, uint32_t v);
 
     // ---- sound
     std::vector<uint8_t> codecOut;

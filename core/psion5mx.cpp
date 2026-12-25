@@ -64,6 +64,7 @@ void Psion5mx::restart() {
     memset(regs, 0, sizeof regs);
     pending = enabled = 0;
     memset(timer, 0, sizeof timer);
+    memset(uart, 0, sizeof uart);
     power = 1u << 7 | 1u << 11;                      // the reset button
     rtc = clock; rtcMatch = 0; lcdBase = 0;
     memset(ports, 0, sizeof ports); memset(directions, 0, sizeof directions); scan = 0;
@@ -160,6 +161,7 @@ void Psion5mx::interrupts() {
 }
 
 uint32_t Psion5mx::readChip(uint32_t r) {
+    if (r >= 0x600 && r < 0x800) return readUart(r >> 8 & 1, r & 0xFF);
     switch (r) {
         case 0x204: return 0;
         case 0x210: return lcdBase;
@@ -167,9 +169,6 @@ uint32_t Psion5mx::readChip(uint32_t r) {
         case 0x500: return pending & enabled;
         case 0x504: return pending;
         case 0x508: return enabled;
-        case 0x600: case 0x700: return 0;
-        case 0x610: case 0x710: return 0x10;         // nothing received, and room to send
-        case 0x614: case 0x714: case 0x61C: case 0x71C: return 0;
         case 0xA00: return 0xD5;                     // silence
         case 0xA08: return (codecOut.size() >= 16 ? 2 : 0) | 1;
         case 0xB0C: {                                // the converter for the touch panel and the batteries, a byte at a time
@@ -203,7 +202,74 @@ uint32_t Psion5mx::readChip(uint32_t r) {
     return regs[r / 4];
 }
 
+// ------------------------------------------------------------ the serial ports
+
+uint32_t Psion5mx::uartWants(const Uart& u, uint64_t t) const {
+    if (!(u.control & 1)) return 0;
+    return uint32_t(u.ins >= room(u) / 2 + (room(u) == 1) || (u.ins && t >= u.quietAt) ? 1 : 0) | (u.outs <= room(u) / 2 ? 2 : 0) | (u.changed ? 4 : 0);
+}
+
+void Psion5mx::serial(uint64_t to) {
+    for (int n = 0; n < 2; n++) {
+        Uart& u = uart[n];
+        SerialPlug* p = n == 1 ? cable : nullptr;
+        if (u.control & 1) {
+            while (u.outs && u.outAt <= to) {
+                if (p) p->take(u.out[0]);
+                memmove(u.out, u.out + 1, size_t(--u.outs));
+                u.outAt += charTime(u);
+            }
+            while (p && p->ready() && u.inAt <= to && u.ins < room(u)) {
+                u.in[u.ins++] = p->give();
+                u.inAt = std::max(u.inAt, to - std::min<uint64_t>(to, charTime(u))) + charTime(u);
+                u.quietAt = u.inAt + 3 * charTime(u);
+            }
+            // CTS and the carrier are low when they're saying yes, and the other is high: found by what EPOC's
+            // Comms and Email would and wouldn't dial with.
+            const int on = p ? p->lines() : 0;
+            const uint8_t l = uint8_t((on & SerialPlug::CTS ? 0 : 1) | (on & SerialPlug::DSR ? 2 : 0) | (on & SerialPlug::DCD ? 0 : 4));
+            if (l != u.lines) { u.lines = l; u.changed = true; }
+        }
+        if (uartWants(u, to) & u.mask) pending |= 1u << (UART1 + n); else pending &= ~(1u << (UART1 + n));
+    }
+}
+
+// The cable's chip is only on while the port is. Two of these are its DTR and RTS, low when they're saying yes.
+void Psion5mx::wires() { if (cable) cable->setLines((ports[2] & 10) == 8, !(ports[2] & 1)); }
+
+uint32_t Psion5mx::readUart(int n, uint32_t r) {
+    Uart& u = uart[n];
+    const uint64_t t = time();
+    switch (r) {
+        case 0x00: if (u.ins) { u.data = u.in[0]; memmove(u.in, u.in + 1, size_t(--u.ins)); serial(t); interrupts(); cpu.stop(); } return u.data;
+        case 0x04: return u.frame;
+        case 0x08: return u.divide;
+        case 0x0C: return u.control;
+        case 0x10: serial(t); return uint32_t((u.outs >= room(u) ? 0x20 : 0) | (u.ins ? 0 : 0x10) | (u.outs ? 8 : 0) | u.lines);
+        case 0x14: case 0x1C: return uartWants(u, t) & u.mask;
+        case 0x18: return u.mask;
+    }
+    return 0;
+}
+
+void Psion5mx::writeUart(int n, uint32_t r, uint32_t v) {
+    Uart& u = uart[n];
+    const uint64_t t = time();
+    switch (r) {
+        case 0x00: if (u.outs < 16) { if (!u.outs) u.outAt = t + charTime(u); u.out[u.outs++] = uint8_t(v); } break;
+        case 0x04: u.frame = uint8_t(v); break;
+        case 0x08: u.divide = uint16_t(v); break;
+        case 0x0C: u.control = uint8_t(v); if (!(v & 1)) u.ins = u.outs = 0; break;
+        case 0x14: u.changed = false; break;
+        case 0x18: u.mask = uint8_t(v); break;
+    }
+    serial(t);
+    interrupts();
+    cpu.stop();
+}
+
 void Psion5mx::writeChip(uint32_t r, uint32_t v) {
+    if (r >= 0x600 && r < 0x800) { writeUart(r >> 8 & 1, r & 0xFF, v); return; }
     regs[r / 4] = v;
     switch (r) {
         case 0x210: lcdBase = v; return;
@@ -251,7 +317,7 @@ void Psion5mx::writeChip(uint32_t r, uint32_t v) {
             return;
         }
         case 0xE00: ports[0] = uint8_t(v); return;
-        case 0xE08: ports[2] = uint8_t(v); return;
+        case 0xE08: ports[2] = uint8_t(v); wires(); return;
         case 0xE0C: ports[3] = uint8_t(v); return;
         case 0xE20: ports[4] = uint8_t(v); return;
         case 0xE10: case 0xE14: case 0xE18: case 0xE1C: directions[(r - 0xE10) / 4] = uint8_t(v); return;
@@ -280,6 +346,12 @@ uint64_t Psion5mx::nextEvent() const {
     uint64_t t = tickAt;
     if (codecControl & 3) t = std::min(t, codecAt);
     for (const Timer& c : timer) if (c.control & 0x80) t = std::min(t, c.next + (uint64_t(c.value ? c.value : 0x10000) - 1) * period(c));
+    for (const Uart& u : uart) {
+        if (!(u.control & 1)) continue;
+        if (u.outs) t = std::min(t, u.outAt);
+        if (u.ins && u.quietAt > now) t = std::min(t, u.quietAt);
+        if (&u == &uart[1] && cable && u.ins < room(u) && cable->ready()) t = std::min(t, std::max(u.inAt, now + 1));
+    }
     return t;
 }
 
@@ -287,6 +359,7 @@ void Psion5mx::advance(uint64_t to) {
     now = to;
     sliceCycles = cpu.cycles();
     count(0, now); count(1, now);
+    serial(now);
     while (tickAt <= now) {
         tickAt += TICK_CLOCKS;
         pending |= 1u << TICK;
@@ -424,6 +497,7 @@ void Psion5mx::draw() {
 
 void Psion5mx::runFrame(std::vector<int16_t>& audio) {
     if (stateCard) { stateCard = 0; if (!card.present()) { card.remove(); door(true); doorWait = FPS; } }      // its card has gone
+    if (cable) cable->frame(now / (CLOCK / 1000));
     if (stayOn && stayOn-- && sleeping) { stayOn = 0; wake(); }
     if (doorWait && !--doorWait) {
         if (!cardWaiting.empty()) card.insert(std::move(cardWaiting), cardWaitingId);
@@ -516,11 +590,11 @@ template <class S> void Psion5mx::state(S& s) {
 
 std::vector<uint8_t> Psion5mx::save() {
     arm::StateWriter w;
-    const uint32_t head[2] = {STATE_MAGIC, 1};
+    const uint32_t head[2] = {STATE_MAGIC, 2};
     w(head);
     state(w);
     const uint64_t id = card.id;
-    w(id); card.state(w);
+    w(id); card.state(w); w(uart);
     return std::move(w.out);
 }
 
@@ -528,14 +602,18 @@ bool Psion5mx::load(const std::vector<uint8_t>& from, uint32_t seconds) {
     arm::StateReader r(from.data(), from.size());
     uint32_t head[2] = {};
     r(head);
-    if (head[0] != STATE_MAGIC || head[1] != 1) return false;
+    if (head[0] != STATE_MAGIC || head[1] < 1 || head[1] > 2) return false;
     state(r);
     card.remove();
     cardWaiting.clear(); stateCard = 0;
     r(stateCard); card.state(r);
+    memset(uart, 0, sizeof uart);
+    if (head[1] > 1) r(uart);                        // the first ones had no serial ports
     if (power & 1u << 6) doorWait = 1;
     if (!r.finished()) { reset(); return false; }
     adcStep = std::clamp(adcStep, 0, 5);
+    for (Uart& u : uart) { u.ins = std::clamp(u.ins, 0, 16); u.outs = std::clamp(u.outs, 0, 16); }
+    wires();
     memset(columns, 0, sizeof columns);
     keyQueue.clear(); typing.clear(); keyWait = 0;
     penDown = penWas = penWant = false; pending &= ~(1u << PEN);
