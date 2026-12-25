@@ -22,9 +22,12 @@ adb shell "input text 'ver>saved.txt'"; adb shell input keyevent KEYCODE_ENTER; 
 shot 3-typed
 adb pull "/sdcard/KilobytePocket/HP 200LX/internal drive.img" drive.img
 grep -aq "SAVED   TXT" drive.img
+adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1
-sleep 3; shot 4-landscape
+adb shell cmd window user-rotation lock 1 || adb shell wm set-user-rotation lock 1 || true
+sleep 4; shot 4-landscape
 adb shell settings put system user_rotation 0
+adb shell cmd window user-rotation lock 0 || adb shell wm set-user-rotation lock 0 || true
 sleep 3
 adb shell input keyevent KEYCODE_BACK; sleep 1; shot 5-menu
 adb shell input keyevent KEYCODE_BACK; sleep 1
