@@ -17,6 +17,7 @@ uint32_t ticks();                                // look at least every 100 ms
 void rest();                                     // stops the processor until something happens
 bool tick();                                     // has another 64th of a second gone by?
 uint32_t clock();                                // local time, in seconds since 2000
+void setClock(uint32_t t);
 void keys(uint8_t columns[8]);
 void off();                                      // sleeps until a key is pressed
 void beep(uint32_t hertz);                       // 0 is quiet

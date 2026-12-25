@@ -45,6 +45,7 @@ bool rawTap(int& x, int& y);                         // for setting it up: false
 
 struct Now { int year, month, day, hour, minute, second, weekday; uint32_t dos; };
 Now now();
+int daysIn(int year, int month);                     // month from 0
 extern const char* const DAYS[7];
 extern const char* const MONTHS[12];
 

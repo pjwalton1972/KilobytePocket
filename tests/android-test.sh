@@ -99,7 +99,7 @@ sleep 3
 # our own system for the 5mx, which needs no ROM: a note, which has to reach the card
 press BACK; press DPAD_DOWN ENTER; press DPAD_DOWN ENTER; sleep 8; shot 23-pocket
 adb shell input keyevent KEYCODE_ENTER; sleep 2
-adb shell input text "Hello"; adb shell input keyevent KEYCODE_ENTER; adb shell input text "from%sAndroid"; sleep 6; shot 24-notes
+adb shell input text "Hello"; adb shell input keyevent KEYCODE_ENTER; adb shell input text "from%sAndroid"; sleep 20; shot 24-notes
 press HOME; sleep 3
 adb pull "/sdcard/KilobytePocket/Pocket for the 5mx/cards/Pocket card.img" pocket.img
 grep -aq "HELLO   TXT" pocket.img

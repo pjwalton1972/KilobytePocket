@@ -123,6 +123,11 @@ std::string fitted(std::string_view s, int most, const Font& f) {
 const char* const DAYS[7] = {"Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"};     // from 1 January 2000
 const char* const MONTHS[12] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
 
+int daysIn(int year, int month) {
+    static const uint8_t LONG[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    return LONG[month] + (month == 1 && year % 4 == 0);
+}
+
 Now now() {
     const uint32_t t = hw::clock();
     uint32_t days = t / 86400, s = t % 86400;
@@ -131,9 +136,8 @@ Now now() {
     n.hour = int(s / 3600); n.minute = int(s / 60 % 60); n.second = int(s % 60);
     n.year = 2000;
     for (uint32_t y; days >= (y = n.year % 4 ? 365 : 366); n.year++) days -= y;
-    static const uint8_t LONG[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     n.month = 0;
-    for (uint32_t m; n.month < 11 && days >= (m = LONG[n.month] + (n.month == 1 && n.year % 4 == 0)); n.month++) days -= m;
+    for (uint32_t m; n.month < 11 && days >= (m = uint32_t(daysIn(n.year, n.month))); n.month++) days -= m;
     n.day = int(days) + 1;
     n.dos = uint32_t(n.year - 1980) << 25 | uint32_t(n.month + 1) << 21 | uint32_t(n.day) << 16 | uint32_t(n.hour) << 11 | uint32_t(n.minute) << 5 | uint32_t(n.second / 2);
     return n;
@@ -223,7 +227,8 @@ void look() {
 void settle() {
     hw::keys(held);
     for (int i = 0; i < 64; i++) stale[i] = held[i / 8] >> (i & 7) & 1;
-    again = 0; queued = 0; quiet = 0; penWas = onIcon = false;
+    again = 0; queued = 0; quiet = 0;
+    penWas = onIcon = hw::penDown();              // and a pen that's down, until it's up again
 }
 
 Event wait() {

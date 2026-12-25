@@ -60,6 +60,7 @@ bool tick() { if (!(reg(INTRSR) & TINT)) return false; reg(0x418) = 0; return tr
 uint32_t clock() {
     for (;;) { const uint32_t h = reg(0xD04) & 0xFFFF, l = reg(0xD00) & 0xFFFF; if ((reg(0xD04) & 0xFFFF) == h) return h << 16 | l; }
 }
+void setClock(uint32_t t) { reg(0xD00) = t & 0xFFFF; reg(0xD04) = t >> 16; }
 bool charging() { return reg(0x400) & 0x80; }
 
 bool penDown() { return reg(INTRSR) & PENINT; }

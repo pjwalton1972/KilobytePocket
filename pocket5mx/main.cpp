@@ -6,6 +6,7 @@
 #include "hardware.h"
 #include "notes.h"
 #include "ui.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <sys/time.h>
@@ -31,7 +32,8 @@ int _isatty(int) { return 1; }
 namespace {
 using namespace ui;
 Fat card;
-constexpr int SIDE = 212, ROW = 64, FIRST = 22;
+constexpr int SIDE = 212, ROW = 54, FIRST = 14, ITEMS = 4;
+constexpr int FIRST_YEAR = 2026, LAST_YEAR = 2079;
 int chosen = 0;
 char freeText[48] = "";
 
@@ -87,7 +89,7 @@ void side() {
 void item(int n) {
     const int y = FIRST + n * ROW, x = SIDE + 24;
     char s[64];
-    fill(SIDE + 8, y, W - SIDE - 16, ROW - 6, 0);
+    fill(SIDE + 8, y, W - SIDE - 16, ROW - 4, 0);
     const char* name = ""; const char* about = s;
     if (n == 0) {
         const int k = card.ready() ? noteCount() : 0;
@@ -95,27 +97,31 @@ void item(int n) {
         if (!card.ready()) about = "Needs a card to keep them on";
         else if (!k) about = "Nothing written yet";
         else snprintf(s, sizeof s, "%d note%s, kept as text files on the card", k, k == 1 ? "" : "s");
-        frame(x + 4, y + 9, 30, 38, 3); frame(x + 5, y + 10, 28, 36, 3);
-        for (int i = 0; i < 5; i++) fill(x + 10, y + 17 + i * 5, i == 4 ? 10 : 18, 2, i ? 2 : 3);
+        frame(x + 4, y + 5, 30, 38, 3); frame(x + 5, y + 6, 28, 36, 3);
+        for (int i = 0; i < 5; i++) fill(x + 10, y + 13 + i * 5, i == 4 ? 10 : 18, 2, i ? 2 : 3);
     } else if (n == 1) {
         name = "DOS"; about = card.ready() ? "FreeDOS. Menu and Esc bring you back" : "Needs a card with DOS on it";
-        frame(x, y + 11, 38, 30, 3); frame(x + 1, y + 12, 36, 28, 3);
-        ui::text(x + 7, y + 13, ">_", BOLD);
-        fill(x + 10, y + 43, 18, 3, 3);
+        frame(x, y + 7, 38, 30, 3); frame(x + 1, y + 8, 36, 28, 3);
+        ui::text(x + 7, y + 9, ">_", BOLD);
+        fill(x + 10, y + 39, 18, 3, 3);
+    } else if (n == 2) {
+        name = "Set the clock"; about = "The time and the date";
+        for (int j = -18; j <= 18; j++) for (int i = -18; i <= 18; i++) if (const int r = i * i + j * j; r <= 324 && r >= 256) fill(x + 19 + i, y + 25 + j, 1, 1, 3);
+        fill(x + 18, y + 13, 2, 13, 3); fill(x + 18, y + 24, 10, 2, 3);
     } else {
         name = "Set up the pen"; about = "If it doesn't land where you tap";
-        for (int i = 0; i < 26; i++) fill(x + 5 + i, y + 41 - i, 4, 2, 3);
-        fill(x + 3, y + 43, 4, 4, 3); fill(x + 2, y + 47, 34, 1, 2);
+        for (int i = 0; i < 26; i++) fill(x + 5 + i, y + 36 - i, 4, 2, 3);
+        fill(x + 3, y + 38, 4, 4, 3); fill(x + 2, y + 43, 34, 1, 2);
     }
-    ui::text(x + 56, y + 6, name, BOLD);
-    ui::text(x + 56, y + 27, about, TEXT, n == chosen ? 3 : 2);
-    if (n == chosen) invert(SIDE + 8, y, W - SIDE - 16, ROW - 6);
+    ui::text(x + 56, y + 2, name, BOLD);
+    ui::text(x + 56, y + 23, about, TEXT, n == chosen ? 3 : 2);
+    if (n == chosen) invert(SIDE + 8, y, W - SIDE - 16, ROW - 4);
 }
 
 void draw() {
     fill(0, 0, W, H, 0);
     side();
-    for (int i = 0; i < 3; i++) item(i);
+    for (int i = 0; i < ITEMS; i++) item(i);
 }
 
 void setUpPen() {
@@ -140,6 +146,63 @@ void setUpPen() {
     if (card.ready()) card.write("", "POCKET.PEN", s, now().dos);
 }
 
+void setTheClock() {
+    const Now t = now();
+    int v[5] = {t.hour, t.minute, t.day, t.month, t.year}, on = 0;
+    if (v[4] < FIRST_YEAR || v[4] > LAST_YEAR) { v[4] = FIRST_YEAR; }
+    static const int X[5] = {92, 172, 268, 336, 476}, WIDE[5] = {60, 60, 56, 128, 72};
+    auto draw = [&] {
+        fill(0, 0, W, H, 0);
+        ui::text((W - width("Set the clock", BOLD)) / 2, 34, "Set the clock", BOLD);
+        for (int i = 0; i < 5; i++) {
+            char s[16];
+            snprintf(s, sizeof s, i < 2 ? "%02d" : "%d", v[i]);
+            const char* p = i == 3 ? MONTHS[v[3]] : s;
+            const int mid = X[i] + WIDE[i] / 2;
+            frame(X[i], 96, WIDE[i], 32, 3);
+            ui::text(mid - width(p, BOLD) / 2, 101, p, BOLD);
+            if (i == on) invert(X[i], 96, WIDE[i], 32);
+            for (int k = 0; k < 7; k++) { fill(mid - k, 80 + k, k * 2 + 1, 1, i == on ? 3 : 2); fill(mid - k, 143 - k, k * 2 + 1, 1, i == on ? 3 : 2); }
+        }
+        ui::text(158, 100, ":", BOLD);
+        const char* s = "Left and right to choose, up and down to change. Enter sets it";
+        ui::text((W - width(s, SMALL)) / 2, 176, s, SMALL, 2);
+        frame((W - 110) / 2, 200, 110, 26, 3);
+        ui::text((W - width("Set it")) / 2, 202, "Set it");
+    };
+    auto change = [&](int by) {
+        static const int LOW[5] = {0, 0, 1, 0, FIRST_YEAR}, HIGH[5] = {23, 59, 0, 11, LAST_YEAR};
+        const int high = on == 2 ? daysIn(v[4], v[3]) : HIGH[on];
+        v[on] += by;
+        if (v[on] > high) v[on] = LOW[on];
+        if (v[on] < LOW[on]) v[on] = high;
+        v[2] = std::min(v[2], daysIn(v[4], v[3]));
+    };
+    for (;;) {
+        draw();
+        Event e = wait();
+        while (e.kind == Event::TICK) e = wait();
+        bool set = false;
+        if (e.kind == Event::KEY) switch (e.key) {
+            case ESC: case GO_HOME: return;
+            case LEFT: on = (on + 4) % 5; break;
+            case RIGHT: case TAB: on = (on + 1) % 5; break;
+            case UP: change(1); break;
+            case DOWN: change(-1); break;
+            case ENTER: set = true; break;
+        } else if (e.kind == Event::PEN) {
+            for (int i = 0; i < 5; i++) if (e.x >= X[i] - 6 && e.x < X[i] + WIDE[i] + 6 && e.y >= 70 && e.y < 154) { on = i; if (e.y < 96) change(1); else if (e.y >= 128) change(-1); }
+            set = e.y >= 194 && e.x > 240 && e.x < 400;
+        }
+        if (!set) continue;
+        uint32_t days = 0;
+        for (int y = 2000; y < v[4]; y++) days += y % 4 ? 365 : 366;
+        for (int m = 0; m < v[3]; m++) days += uint32_t(daysIn(v[4], m));
+        hw::setClock((days + uint32_t(v[2]) - 1) * 86400 + uint32_t(v[0]) * 3600 + uint32_t(v[1]) * 60);
+        return;
+    }
+}
+
 void open(int n) {
     chosen = n;
     if (n < 2 && !card.ready()) {
@@ -148,6 +211,7 @@ void open(int n) {
     }
     if (n == 0) notes(card);
     else if (n == 1) dos();
+    else if (n == 2) setTheClock();
     else setUpPen();
     findCard();
     settle();
@@ -160,18 +224,21 @@ int main() {
     findCard();
     settle();
     draw();
+    // Some versions of EPOC count from somewhere else, and a flat backup battery means starting again.
+    if (const int y = now().year; y < FIRST_YEAR || y > LAST_YEAR) { open(2); chosen = 0; draw(); }
     for (;;) {
         const Event e = wait();
         const int was = chosen;
         if (e.kind == Event::TICK) { if (hw::cardThere() != wasThere) { findCard(); draw(); } else side(); }
         else if (e.kind == Event::KEY) switch (e.key) {
-            case UP: chosen = (chosen + 2) % 3; break;
-            case DOWN: case TAB: chosen = (chosen + 1) % 3; break;
+            case UP: chosen = (chosen + ITEMS - 1) % ITEMS; break;
+            case DOWN: case TAB: chosen = (chosen + 1) % ITEMS; break;
             case ENTER: case ' ': case RIGHT: open(chosen); continue;
             case GO_NOTES: case 'n': case 'N': open(0); continue;
             case 'd': case 'D': open(1); continue;
-            case 'p': case 'P': open(2); continue;
-        } else if (e.kind == Event::PEN && e.x >= SIDE && e.y >= FIRST && e.y < FIRST + 3 * ROW) { open((e.y - FIRST) / ROW); continue; }
+            case 'c': case 'C': open(2); continue;
+            case 'p': case 'P': open(3); continue;
+        } else if (e.kind == Event::PEN && e.x >= SIDE && e.y >= FIRST && e.y < FIRST + ITEMS * ROW) { open((e.y - FIRST) / ROW); continue; }
         if (was != chosen) { item(was); item(chosen); }
     }
 }

@@ -17,6 +17,7 @@ uint8_t* screen = dots;
 void rest() {}
 bool tick() { return true; }
 uint32_t clock() { return 851537200; }
+void setClock(uint32_t) {}
 void keys(uint8_t c[8]) { memset(c, 0, 8); }
 void off() {}
 bool charging() { return true; }
