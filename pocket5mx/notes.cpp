@@ -30,7 +30,7 @@ class Notes {
 public:
     explicit Notes(Fat& f) : card(f) {}
 
-    void run() {
+    int run() {
         self = this;
         leaving = [] { self->save(); };
         load();
@@ -44,10 +44,12 @@ public:
         }
         save();
         leaving = nullptr;
+        return then;
     }
 
 private:
     static Notes* self;
+    int then = GO_HOME;
     Fat& card;
     std::vector<Note> list;
     int chosen = -1, listTop = 0;
@@ -265,7 +267,7 @@ private:
     // True to leave Notes.
     bool key(const Event& e) {
         failedFull = false;
-        if (e.key == GO_HOME) return true;
+        if (e.key == GO_HOME || e.key == GO_DIARY) { then = e.key; return true; }
         if (e.key == GO_NOTES) { fresh(); draw(); return false; }
         if (e.ctrl) {
             switch (e.key | 32) {
@@ -450,4 +452,4 @@ private:
 Notes* Notes::self = nullptr;
 }
 
-void notes(Fat& card) { Notes(card).run(); }
+int notes(Fat& card) { return Notes(card).run(); }

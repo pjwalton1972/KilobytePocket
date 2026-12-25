@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
 // The home screen on a bare Psion Series 5mx: the time, and what there is to use.
+#include "diary.h"
 #include "dos.h"
 #include "fat.h"
 #include "hardware.h"
@@ -32,7 +33,9 @@ int _isatty(int) { return 1; }
 namespace {
 using namespace ui;
 Fat card;
-constexpr int SIDE = 212, ROW = 54, FIRST = 14, ITEMS = 4;
+DiaryFile dates(card);
+enum { NOTES, DIARY, PC, CLOCK_PAGE, PEN_PAGE, ITEMS };
+constexpr int SIDE = 212, ROW = 45, FIRST = 8;
 constexpr int FIRST_YEAR = 2026, LAST_YEAR = 2079;
 int chosen = 0;
 char freeText[48] = "";
@@ -50,12 +53,15 @@ int32_t get32(const std::string& s, size_t at) { uint32_t v = 0; for (size_t i =
 bool wasThere = false;
 void findCard() {
     wasThere = hw::cardThere();
+    dates.diary = calendar::Diary();
+    dates.locked = false;
     freeText[0] = 0;
     if (!hw::cardStart()) { card.mount(sector); snprintf(freeText, sizeof freeText, "No card"); return; }
     if (!card.mount(sector)) { snprintf(freeText, sizeof freeText, "This card can't be read"); return; }
     const unsigned long k = card.freeKB();
     if (k >= 10240) snprintf(freeText, sizeof freeText, "%lu MB free on the card", k / 1024);
     else snprintf(freeText, sizeof freeText, "%lu KB free on the card", k);
+    dates.load();
     std::string s;
     if (card.read("", "POCKET.PEN", s, 16) && s.size() == 16) pen = {get32(s, 0), get32(s, 4), get32(s, 8), get32(s, 12)};
 }
@@ -89,33 +95,41 @@ void side() {
 void item(int n) {
     const int y = FIRST + n * ROW, x = SIDE + 24;
     char s[64];
-    fill(SIDE + 8, y, W - SIDE - 16, ROW - 4, 0);
+    fill(SIDE + 8, y, W - SIDE - 16, ROW - 1, 0);
     const char* name = ""; const char* about = s;
-    if (n == 0) {
+    std::string next;
+    if (n == NOTES) {
         const int k = card.ready() ? noteCount() : 0;
         name = "Notes";
         if (!card.ready()) about = "Needs a card to keep them on";
         else if (!k) about = "Nothing written yet";
         else snprintf(s, sizeof s, "%d note%s, kept as text files on the card", k, k == 1 ? "" : "s");
-        frame(x + 4, y + 5, 30, 38, 3); frame(x + 5, y + 6, 28, 36, 3);
-        for (int i = 0; i < 5; i++) fill(x + 10, y + 13 + i * 5, i == 4 ? 10 : 18, 2, i ? 2 : 3);
-    } else if (n == 1) {
+        frame(x + 4, y + 3, 30, 38, 3); frame(x + 5, y + 4, 28, 36, 3);
+        for (int i = 0; i < 5; i++) fill(x + 10, y + 11 + i * 5, i == 4 ? 10 : 18, 2, i ? 2 : 3);
+    } else if (n == DIARY) {
+        name = "Diary";
+        if (card.ready()) next = dates.coming();
+        about = !card.ready() ? "Needs a card to keep it on" : next.empty() ? "Nothing coming up" : (next = fitted(next, W - x - 80)).c_str();
+        frame(x + 1, y + 6, 36, 33, 3); fill(x + 2, y + 7, 34, 8, 3);
+        fill(x + 9, y + 2, 3, 7, 3); fill(x + 26, y + 2, 3, 7, 3);
+        for (int j = 0; j < 3; j++) for (int i = 0; i < 4; i++) fill(x + 7 + i * 7, y + 19 + j * 6, 4, 3, i == 2 && j == 1 ? 3 : 2);
+    } else if (n == PC) {
         name = "DOS"; about = card.ready() ? "FreeDOS. Menu and Esc bring you back" : "Needs a card with DOS on it";
-        frame(x, y + 7, 38, 30, 3); frame(x + 1, y + 8, 36, 28, 3);
-        ui::text(x + 7, y + 9, ">_", BOLD);
-        fill(x + 10, y + 39, 18, 3, 3);
-    } else if (n == 2) {
+        frame(x, y + 4, 38, 30, 3); frame(x + 1, y + 5, 36, 28, 3);
+        ui::text(x + 7, y + 6, ">_", BOLD);
+        fill(x + 10, y + 37, 18, 3, 3);
+    } else if (n == CLOCK_PAGE) {
         name = "Set the clock"; about = "The time and the date";
-        for (int j = -18; j <= 18; j++) for (int i = -18; i <= 18; i++) if (const int r = i * i + j * j; r <= 324 && r >= 256) fill(x + 19 + i, y + 25 + j, 1, 1, 3);
-        fill(x + 18, y + 13, 2, 13, 3); fill(x + 18, y + 24, 10, 2, 3);
+        for (int j = -18; j <= 18; j++) for (int i = -18; i <= 18; i++) if (const int r = i * i + j * j; r <= 324 && r >= 256) fill(x + 19 + i, y + 22 + j, 1, 1, 3);
+        fill(x + 18, y + 10, 2, 13, 3); fill(x + 18, y + 21, 10, 2, 3);
     } else {
         name = "Set up the pen"; about = "If it doesn't land where you tap";
-        for (int i = 0; i < 26; i++) fill(x + 5 + i, y + 36 - i, 4, 2, 3);
-        fill(x + 3, y + 38, 4, 4, 3); fill(x + 2, y + 43, 34, 1, 2);
+        for (int i = 0; i < 26; i++) fill(x + 5 + i, y + 34 - i, 4, 2, 3);
+        fill(x + 3, y + 36, 4, 4, 3); fill(x + 2, y + 41, 34, 1, 2);
     }
-    ui::text(x + 56, y + 2, name, BOLD);
-    ui::text(x + 56, y + 23, about, TEXT, n == chosen ? 3 : 2);
-    if (n == chosen) invert(SIDE + 8, y, W - SIDE - 16, ROW - 4);
+    ui::text(x + 56, y, name, BOLD);
+    ui::text(x + 56, y + 20, about, TEXT, n == chosen ? 3 : 2);
+    if (n == chosen) invert(SIDE + 8, y, W - SIDE - 16, ROW - 1);
 }
 
 void draw() {
@@ -172,11 +186,11 @@ void setTheClock() {
     };
     auto change = [&](int by) {
         static const int LOW[5] = {0, 0, 1, 0, FIRST_YEAR}, HIGH[5] = {23, 59, 0, 11, LAST_YEAR};
-        const int high = on == 2 ? daysIn(v[4], v[3]) : HIGH[on];
+        const int high = on == 2 ? calendar::daysIn(v[4], v[3]) : HIGH[on];
         v[on] += by;
         if (v[on] > high) v[on] = LOW[on];
         if (v[on] < LOW[on]) v[on] = high;
-        v[2] = std::min(v[2], daysIn(v[4], v[3]));
+        v[2] = std::min(v[2], calendar::daysIn(v[4], v[3]));
     };
     for (;;) {
         draw();
@@ -197,22 +211,28 @@ void setTheClock() {
         if (!set) continue;
         uint32_t days = 0;
         for (int y = 2000; y < v[4]; y++) days += y % 4 ? 365 : 366;
-        for (int m = 0; m < v[3]; m++) days += uint32_t(daysIn(v[4], m));
+        for (int m = 0; m < v[3]; m++) days += uint32_t(calendar::daysIn(v[4], m));
         hw::setClock((days + uint32_t(v[2]) - 1) * 86400 + uint32_t(v[0]) * 3600 + uint32_t(v[1]) * 60);
         return;
     }
 }
 
 void open(int n) {
+    for (;;) {
     chosen = n;
-    if (n < 2 && !card.ready()) {
+    if (n <= PC && !card.ready()) {
         findCard();
-        if (!card.ready()) { ask(n ? "DOS needs a card" : "Notes needs a card", "Put a CompactFlash card in and try again.", "OK"); draw(); return; }
+        if (!card.ready()) { ask(n == PC ? "DOS needs a card" : n == DIARY ? "The diary needs a card" : "Notes needs a card", "Put a CompactFlash card in and try again.", "OK"); draw(); return; }
     }
-    if (n == 0) notes(card);
-    else if (n == 1) dos();
-    else if (n == 2) setTheClock();
+    int then = GO_HOME;
+    if (n == NOTES) then = notes(card);
+    else if (n == DIARY) then = diary(dates);
+    else if (n == PC) dos();
+    else if (n == CLOCK_PAGE) setTheClock();
     else setUpPen();
+    if (then == GO_NOTES || then == GO_DIARY) { n = then == GO_NOTES ? NOTES : DIARY; continue; }
+    break;
+    }
     findCard();
     settle();
     draw();
@@ -225,7 +245,7 @@ int main() {
     settle();
     draw();
     // Some versions of EPOC count from somewhere else, and a flat backup battery means starting again.
-    if (const int y = now().year; y < FIRST_YEAR || y > LAST_YEAR) { open(2); chosen = 0; draw(); }
+    if (const int y = now().year; y < FIRST_YEAR || y > LAST_YEAR) { open(CLOCK_PAGE); chosen = 0; draw(); }
     for (;;) {
         const Event e = wait();
         const int was = chosen;
@@ -234,10 +254,11 @@ int main() {
             case UP: chosen = (chosen + ITEMS - 1) % ITEMS; break;
             case DOWN: case TAB: chosen = (chosen + 1) % ITEMS; break;
             case ENTER: case ' ': case RIGHT: open(chosen); continue;
-            case GO_NOTES: case 'n': case 'N': open(0); continue;
-            case 'd': case 'D': open(1); continue;
-            case 'c': case 'C': open(2); continue;
-            case 'p': case 'P': open(3); continue;
+            case GO_NOTES: case 'n': case 'N': open(NOTES); continue;
+            case GO_DIARY: case 'a': case 'A': open(DIARY); continue;
+            case 'd': case 'D': open(PC); continue;
+            case 'c': case 'C': open(CLOCK_PAGE); continue;
+            case 'p': case 'P': open(PEN_PAGE); continue;
         } else if (e.kind == Event::PEN && e.x >= SIDE && e.y >= FIRST && e.y < FIRST + ITEMS * ROW) { open((e.y - FIRST) / ROW); continue; }
         if (was != chosen) { item(was); item(chosen); }
     }

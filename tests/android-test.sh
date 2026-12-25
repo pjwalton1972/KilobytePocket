@@ -100,9 +100,13 @@ sleep 3
 press BACK; press DPAD_DOWN ENTER; press DPAD_DOWN ENTER; sleep 8; shot 23-pocket
 adb shell input keyevent KEYCODE_ENTER; sleep 2
 adb shell input text "Hello"; adb shell input keyevent KEYCODE_ENTER; adb shell input text "from%sAndroid"; sleep 20; shot 24-notes
+adb shell input keyevent KEYCODE_ESCAPE; sleep 1; adb shell input keyevent KEYCODE_ESCAPE; sleep 2
+adb shell input keyevent KEYCODE_A; sleep 2; adb shell input text "Dentist"; sleep 3; shot 25-diary
+adb shell input keyevent KEYCODE_ENTER; sleep 4; shot 26-diary
 press HOME; sleep 3
 adb pull "/sdcard/KilobytePocket/Pocket for the 5mx/cards/Pocket card.img" pocket.img
 grep -aq "HELLO   TXT" pocket.img
+grep -aq "SUMMARY:Dentist" pocket.img
 adb shell am start -W -n $P/.MainActivity; sleep 3
 press BACK; press DPAD_DOWN ENTER; press DPAD_UP DPAD_UP DPAD_UP ENTER; sleep 6; shot 17-back-to-200lx
 adb shell pidof $P

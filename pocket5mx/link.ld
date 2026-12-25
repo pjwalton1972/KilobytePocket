@@ -9,5 +9,5 @@ SECTIONS {
                     __init_array_start = .; KEEP(*(SORT(.init_array.*))) KEEP(*(.init_array)) __init_array_end = .; } > ram
     .data : { *(.data*) . = ALIGN(4); } > ram
     .bss (NOLOAD) : { __bss_start = .; *(.bss*) *(COMMON) . = ALIGN(4); __bss_end = .; end = .; } > ram
-    .heap (NOLOAD) : { . += 0x80000; __heap_end = .; . += 0x8000; . = ALIGN(8); __stack = .; } > ram
+    .heap (NOLOAD) : { . += 0x380000; __heap_end = .; . += 0x8000; . = ALIGN(8); __stack = .; } > ram
 }

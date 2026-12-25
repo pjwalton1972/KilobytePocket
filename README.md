@@ -75,9 +75,13 @@ Not done yet: the microphone, and the serial and infrared ports.
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves) and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary** and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
+
+The diary is one iCalendar file, `DIARY\DIARY.ICS`, so other calendars can import it, and an `.ics` exported from one can be put there instead. Whatever
+it doesn't understand in one is kept. Entries with a time zone or more complicated repeats are shown but can't be changed, only deleted, and times in UTC are
+shown as the time in Britain. It has no alarms yet.
 
 It's made for the batteries. In the emulator the 5mx's processor is stopped for 99.9% of the time while you read, about 99% while you type and about 90%
 at DOS's prompt, and it switches itself off after three minutes alone. DOS runs a small test program about one and a half times as fast as a 200LX.
@@ -91,6 +95,7 @@ when EPOC sets it up. In the emulator that works with every Series 5mx, 5mx PRO 
 |---|---|
 | Anywhere | Fn and Esc: off. *System*, printed under the screen: home. *Jotter* or *Word*: notes |
 | Notes | Ctrl+N new, Ctrl+D delete, Ctrl+A, C, X and V as usual, Shift and the arrows to select |
+| Diary | *Agenda*, printed under the screen, opens it. Type to add something: `10:30 Dentist` and `10:30-11:15 Dentist` both work. Enter opens a day or changes an entry, Ctrl+D deletes, Ctrl+T is today, and Fn with up and down is a week or a month |
 | DOS | Menu and a number: F1 to F10. Menu and Esc: home |
 
 `pocket5mx/build.sh OUT` makes it all (with `arm-none-eabi-g++`), in `OUT.files`; add `app` to put it in the app as well. `build/psion - image CARD.img run 100

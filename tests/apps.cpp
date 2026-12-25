@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+// Presses keys and taps at random in the bare 5mx's notes and diary, and then looks at the card: apps CARD.img TICKS [SEED].
+// Best with -fsanitize=address,undefined.
+#include "../pocket5mx/diary.h"
+#include "../pocket5mx/fat.h"
+#include "../pocket5mx/hardware.h"
+#include "../pocket5mx/notes.h"
+#include "../pocket5mx/ui.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+
+static uint32_t seed = 5;
+static uint32_t rnd() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
+static std::vector<uint8_t> disk;
+static bool sector(uint32_t n, uint8_t* p, bool write) {
+    if ((uint64_t(n) + 1) * 512 > disk.size()) return false;
+    if (write) memcpy(&disk[n * 512], p, 512); else memcpy(p, &disk[n * 512], 512);
+    return true;
+}
+struct Over {};
+static long gone = 0, most = 0;
+static bool penIs = false;
+
+namespace hw {
+static uint8_t dots[LINE * HEIGHT + 64];
+uint8_t* screen = dots;
+void rest() {}
+bool tick() { if (++gone > most) throw Over(); return true; }
+uint32_t clock() { return 851537200 + uint32_t(gone / 64); }
+void setClock(uint32_t) {}
+void keys(uint8_t c[8]) {
+    memset(c, 0, 8);
+    if (gone & 1) return;
+    const uint32_t r = rnd() % 100;
+    auto press = [&](int code) { c[code >> 4] |= uint8_t(1 << (code & 7)); };
+    static const int MOVES[] = {0x73, 0x50, 0x71, 0x70, 0x30, 0x11, 0x45, 0x30, 0x50};
+    if (r < 40) press(MOVES[rnd() % 9]);
+    else if (r < 42) press(0x26);
+    else if (r < 90) press(int(rnd() % 8 << 4 | rnd() % 6));
+    if (rnd() % 8 == 0) press(0x76);
+    if (rnd() % 16 == 0) press(0x46);
+    if (rnd() % 16 == 0 && !(c[2] & 0x40)) press(0x56);
+}
+void off() {}
+bool charging() { return true; }
+bool penDown() { if (rnd() % 12 == 0) penIs = !penIs && rnd() % 3 == 0; return penIs; }
+bool pen(int& x, int& y) { x = int(rnd() % 4096); y = int(rnd() % 4096); return true; }
+}
+
+int main(int argc, char** argv) {
+    std::ifstream f(argv[1], std::ios::binary);
+    disk.assign(std::istreambuf_iterator<char>(f), {});
+    most = atol(argv[2]);
+    if (argc > 3) seed = uint32_t(atoi(argv[3]));
+    Fat card;
+    if (!card.mount(sector)) { puts("can't read the card"); return 1; }
+    DiaryFile dates(card);
+    int visits = 0;
+    try {
+        for (;; visits++) {
+            dates.load();
+            if (dates.locked) { puts("the diary can't be read back"); return 1; }
+            (void)dates.coming();
+            if (visits & 1) notes(card); else diary(dates);
+        }
+    } catch (Over) {}
+    for (int i = 0; i < 64; i++) if (hw::dots[hw::LINE * hw::HEIGHT + i]) { puts("it drew off the screen"); return 1; }
+    Fat again;
+    std::vector<Fat::Entry> l;
+    if (!again.mount(sector) || !again.list("NOTES", l)) { puts("the card's damaged"); return 1; }
+    DiaryFile now(again);
+    now.load();
+    if (now.locked) { puts("the diary can't be read back"); return 1; }
+    printf("%d visits, %zu notes and %zu entries\n", visits, l.size(), now.diary.entries.size());
+    if (argc > 4) std::ofstream(argv[4], std::ios::binary).write(reinterpret_cast<char*>(disk.data()), long(disk.size()));
+}

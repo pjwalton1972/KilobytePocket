@@ -27,7 +27,7 @@ void icon(int x, int y, const char* const* rows, int n, int shade = 3);        /
 
 enum Key : int { NONE = 0, ENTER = 10, TAB = 9, ESC = 27, BACK = 8,
                  UP = 0x110000, DOWN, LEFT, RIGHT, HOME, END, PAGEUP, PAGEDOWN, FORWARD,
-                 GO_HOME, GO_NOTES };                 // System, and Jotter or Word, printed under the screen
+                 GO_HOME, GO_NOTES, GO_DIARY };       // System, Jotter or Word, and Agenda, printed under the screen
 struct Event {
     enum Kind { TICK, KEY, PEN, MOVE, UP } kind;     // TICK: a second has gone by
     int key = 0;                                     // a character, or one of those
@@ -45,7 +45,6 @@ bool rawTap(int& x, int& y);                         // for setting it up: false
 
 struct Now { int year, month, day, hour, minute, second, weekday; uint32_t dos; };
 Now now();
-int daysIn(int year, int month);                     // month from 0
 extern const char* const DAYS[7];
 extern const char* const MONTHS[12];
 

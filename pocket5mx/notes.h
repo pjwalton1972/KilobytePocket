@@ -2,4 +2,4 @@
 // Copyright (C) 2026 Pete Walton
 #pragma once
 class Fat;
-void notes(Fat& card);                               // returns when it's left
+int notes(Fat& card);                                // returns when it's left, with where to go next (a ui::Key)

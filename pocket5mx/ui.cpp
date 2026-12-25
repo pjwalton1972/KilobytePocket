@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
 #include "ui.h"
+#include "calendar.h"
 #include "hardware.h"
 #include "font.inc"
 #include <algorithm>
@@ -123,11 +124,6 @@ std::string fitted(std::string_view s, int most, const Font& f) {
 const char* const DAYS[7] = {"Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"};     // from 1 January 2000
 const char* const MONTHS[12] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
 
-int daysIn(int year, int month) {
-    static const uint8_t LONG[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    return LONG[month] + (month == 1 && year % 4 == 0);
-}
-
 Now now() {
     const uint32_t t = hw::clock();
     uint32_t days = t / 86400, s = t % 86400;
@@ -137,7 +133,7 @@ Now now() {
     n.year = 2000;
     for (uint32_t y; days >= (y = n.year % 4 ? 365 : 366); n.year++) days -= y;
     n.month = 0;
-    for (uint32_t m; n.month < 11 && days >= (m = uint32_t(daysIn(n.year, n.month))); n.month++) days -= m;
+    for (uint32_t m; n.month < 11 && days >= (m = uint32_t(calendar::daysIn(n.year, n.month))); n.month++) days -= m;
     n.day = int(days) + 1;
     n.dos = uint32_t(n.year - 1980) << 25 | uint32_t(n.month + 1) << 21 | uint32_t(n.day) << 16 | uint32_t(n.hour) << 11 | uint32_t(n.minute) << 5 | uint32_t(n.second / 2);
     return n;
@@ -214,7 +210,7 @@ void look() {
         const int px = int(int64_t(x - pen.x0) * pen.xs >> 16), py = int(int64_t(y - pen.y0) * pen.ys >> 16);
         if (!penWas && py > H + 4) {
             const int icon = (px + 46) / 77;
-            if (icon == 0) push({Event::KEY, GO_HOME}); else if (icon == 1 || icon == 7) push({Event::KEY, GO_NOTES});
+            if (icon == 0) push({Event::KEY, GO_HOME}); else if (icon == 1 || icon == 7) push({Event::KEY, GO_NOTES}); else if (icon == 4) push({Event::KEY, GO_DIARY});
             onIcon = true;
         }
         if (onIcon) { penWas = true; return; }
