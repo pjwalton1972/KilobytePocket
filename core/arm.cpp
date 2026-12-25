@@ -403,7 +403,10 @@ u32 Arm::cp15Read(u32 op) {
     const bool mpu = model_ == Model::ARM940T;
     const u32 side = op2 & 1;
     switch (crn) {
-        case 0: if (model_ == Model::SA1110) return 0x6901B119u; return op2 == 1 ? (mpu ? 0x0F0D2112u : 0x0D172172u) : (mpu ? 0x41029400u : 0x41129200u);
+        case 0:
+            if (model_ == Model::SA1110) return 0x6901B119u;
+            if (model_ == Model::ARM710T) return 0x41807100u;
+            return op2 == 1 ? (mpu ? 0x0F0D2112u : 0x0D172172u) : (mpu ? 0x41029400u : 0x41129200u);
         case 1: return control_;
         case 2: return mpu ? cacheable_[side] : ttb_;
         case 3: return mpu ? bufferable_ : dacr_;
@@ -424,10 +427,11 @@ void Arm::cp15Write(u32 op, u32 v) {
             const u32 changed = control_ ^ v, page = fetchTag_;
             control_ = (v & 0xC000737Fu & ~0x78u) | 0x78;
             if (!mpu) control_ |= v & 0x80;
+            if (model_ == Model::ARM710T) control_ &= ~0x3000u;       // one cache for all, and no high vectors
             flushTlb();
             // The next instructions are already on their way when the MMU is switched, and system
             // software counts on it: what's being fetched stays until it leaves this page.
-            if ((changed & 1) && model_ == Model::SA1110) fetchTag_ = page;
+            if ((changed & 1) && (model_ == Model::SA1110 || model_ == Model::ARM710T)) fetchTag_ = page;
             break;
         }
         case 2: if (mpu) cacheable_[side] = v; else { ttb_ = v & ~0x3FFFu; } break;
@@ -435,7 +439,7 @@ void Arm::cp15Write(u32 op, u32 v) {
         case 5: if (mpu) { mpuPerm_[side] = v; flushTlb(); } else (side ? ifsr_ : dfsr_) = v & 0xFF; break;
         case 6: if (mpu) { mpuRegion_[side][crm & 7] = v; flushTlb(); } else far_ = v; break;
         case 7:
-            if (model_ != Model::SA1110 && ((crm == 0 && op2 == 4) || (crm == 8 && op2 == 2))) halted_ = true; // wait for an interrupt
+            if (model_ != Model::SA1110 && model_ != Model::ARM710T && ((crm == 0 && op2 == 4) || (crm == 8 && op2 == 2))) halted_ = true; // wait for an interrupt
             else if (op2 == 0 && crm >= 5 && crm <= 7) emptyCaches(crm != 6, crm != 5);
             break;
         case 8:

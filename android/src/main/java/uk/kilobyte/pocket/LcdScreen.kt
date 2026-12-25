@@ -4,6 +4,7 @@ package uk.kilobyte.pocket
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -12,8 +13,11 @@ import kotlin.math.min
 
 /** The LCD, kept to its shape. Drag to move about when it's zoomed; if it's a touchscreen, a finger is the pen. */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
-class LcdScreen(context: Context, private val shape: Float, private val touch: Boolean, private val tapped: () -> Unit) : ViewGroup(context), SurfaceHolder.Callback {
-    private val surface = SurfaceView(context)
+open class LcdScreen(context: Context, private val shape: Float, private val touch: Boolean, private val tapped: () -> Unit) : ViewGroup(context), SurfaceHolder.Callback {
+    protected val surface = SurfaceView(context)
+    /** Where it all is, with anything printed round the display, and which part of that is the display. */
+    protected val whole = RectF()
+    protected open val glass = RectF(0f, 0f, 1f, 1f)
     private var lastX = 0f
     private var lastY = 0f
     private var moved = false
@@ -49,10 +53,13 @@ class LcdScreen(context: Context, private val shape: Float, private val touch: B
         val w = r - l
         val h = b - t
         if (w <= 0 || h <= 0) return
-        val pw = min(w.toFloat(), h * shape).toInt()
-        val ph = (pw / shape).toInt()
-        val x = (w - pw) / 2
-        val y = (h - ph) / 2
+        val aw = min(w.toFloat(), h * shape)
+        val ah = aw / shape
+        whole.set((w - aw) / 2, (h - ah) / 2, (w + aw) / 2, (h + ah) / 2)
+        val x = (whole.left + aw * glass.left).toInt()
+        val y = (whole.top + ah * glass.top).toInt()
+        val pw = (aw * glass.width()).toInt()
+        val ph = (ah * glass.height()).toInt()
         surface.measure(MeasureSpec.makeMeasureSpec(pw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ph, MeasureSpec.EXACTLY))
         surface.layout(x, y, x + pw, y + ph)
         Native.setSize(pw, ph)

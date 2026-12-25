@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
-// ARMv4 CPU core, from GPem: StrongARM SA-1110 here, and the ARM920T and ARM940T it was written for.
+// ARMv4 CPU core, from GPem: StrongARM SA-1110 and ARM710T here, and the ARM920T and ARM940T it was written for.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -40,7 +40,7 @@ struct Bus {
 
 class Arm {
 public:
-    enum class Model { ARM920T, ARM940T, SA1110 };
+    enum class Model { ARM920T, ARM940T, SA1110, ARM710T };
     enum Mode : u32 { USR = 0x10, FIQ = 0x11, IRQ = 0x12, SVC = 0x13, ABT = 0x17, UND = 0x1B, SYS = 0x1F };
 
     Arm(Bus& bus, Model model);
@@ -54,6 +54,8 @@ public:
     // Makes run() return after the current instruction (called by devices from inside the bus).
     void stop() { stopAt_ = 0; }
 
+    void halt() { halted_ = true; stopAt_ = 0; }     // until there's an interrupt
+    void unhalt() { halted_ = false; }
     void setIrq(bool level) { irqLine_ = level; updateInterrupts(); }
     void setFiq(bool level) { fiqLine_ = level; updateInterrupts(); }
 

@@ -81,6 +81,21 @@ sleep 4; shot 16-jornada-landscape
 adb shell settings put system user_rotation 0
 adb shell cmd window user-rotation lock 0 || adb shell wm set-user-rotation lock 0 || true
 sleep 3
-press BACK; press DPAD_DOWN ENTER; press DPAD_UP ENTER; sleep 6; shot 17-back-to-200lx
+# the 5mx
+python3 tests/make-test-rom.py psionrom.bin psion && python3 -m zipfile -c psionrom.zip psionrom.bin
+adb push psionrom.zip /sdcard/Download/psionrom.zip
+press BACK; press DPAD_DOWN ENTER; press DPAD_DOWN ENTER; sleep 5; shot 18-psion-needs-rom
+press ENTER; sleep 6; shot 19-psion
+for y in 25 30 35 40; do adb shell input tap $((W / 2)) $((H * y / 100)); done; sleep 1; shot 20-psion-touched
+press HOME; sleep 3; adb shell ls "/sdcard/KilobytePocket/Psion\\ Series\\ 5mx/memory.sav"
+adb shell am start -W -n $P/.MainActivity; sleep 3
+adb shell settings put system user_rotation 1
+adb shell cmd window user-rotation lock 1 || adb shell wm set-user-rotation lock 1 || true
+sleep 4; shot 21-psion-landscape
+press BACK; shot 22-psion-menu; press BACK
+adb shell settings put system user_rotation 0
+adb shell cmd window user-rotation lock 0 || adb shell wm set-user-rotation lock 0 || true
+sleep 3
+press BACK; press DPAD_DOWN ENTER; press DPAD_UP DPAD_UP ENTER; sleep 6; shot 17-back-to-200lx
 adb shell pidof $P
 if adb logcat -d | grep -E "FATAL EXCEPTION|Fatal signal"; then exit 1; fi

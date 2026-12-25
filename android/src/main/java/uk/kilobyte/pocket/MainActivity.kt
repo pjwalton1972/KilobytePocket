@@ -49,11 +49,6 @@ private enum class Look(val label: String, val shades: IntArray) {
     DARK("white on black", intArrayOf(0x000000, 0x5C5C5C, 0xA6A6A6, 0xF4F4F4)),
 }
 
-private enum class Machine(val label: String, val about: String, val shape: Float) {
-    LX200("HP 200LX", "1994. A pocket DOS PC, with FreeDOS", 2.69f),
-    JORNADA("HP Jornada 720", "2000. Windows CE, in colour with a touchscreen. Needs its ROM", 640f / 240),
-}
-
 class MainActivity : Activity() {
     private lateinit var prefs: SharedPreferences
     private lateinit var folders: Folders
@@ -76,7 +71,8 @@ class MainActivity : Activity() {
     private var stick = 0
     private var ticks = 0
     private lateinit var machine: Machine
-    private val jornada get() = machine == Machine.JORNADA
+    private val whole get() = machine.whole
+    private val psion get() = machine == Machine.PSION5MX
 
     // ------------------------------------------------------------ life cycle
 
@@ -86,9 +82,14 @@ class MainActivity : Activity() {
         folders = Folders(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         machine = runCatching { Machine.valueOf(prefs.getString("machine", "")!!) }.getOrDefault(Machine.LX200)
-        folders.flash = jornada
-        lcd = LcdScreen(this, machine.shape, jornada) { if (!keyboardShown()) { prefs.edit().putBoolean("keyboard", true).apply(); arrange() } }
-        keyboard = (if (jornada) JornadaKeyboard(this, ::special) else Lx200Keyboard(this, ::special)).apply { haptics = prefs.getBoolean("haptics", true) }
+        folders.machine = machine
+        val tapped = { if (!keyboardShown()) { prefs.edit().putBoolean("keyboard", true).apply(); arrange() } }
+        lcd = if (psion) PsionScreen(this) else LcdScreen(this, machine.shape, whole, tapped)
+        keyboard = when (machine) {
+            Machine.LX200 -> Lx200Keyboard(this, ::special)
+            Machine.JORNADA -> JornadaKeyboard(this, ::special)
+            Machine.PSION5MX -> PsionKeyboard(this, ::special)
+        }.apply { haptics = prefs.getBoolean("haptics", true) }
         panel = ListPanel(this) { panelBack() }.apply { visibility = View.GONE }
         root = object : FrameLayout(this) {
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { super.onSizeChanged(w, h, oldw, oldh); post { arrange() } }
@@ -112,7 +113,7 @@ class MainActivity : Activity() {
         hideSystemUi(window)
         Native.setSpeed(prefs.getInt("speed", 1))
         Native.setPace(prefs.getInt("pace", 100))
-        Native.setShades(look().shades)
+        Native.setShades(shades())
         Native.setZoom(prefs.getInt("zoom", 0))
         if (intent?.action == Intent.ACTION_VIEW && savedInstanceState == null) pendingOpen = intent
     }
@@ -156,18 +157,20 @@ class MainActivity : Activity() {
         override fun run() {
             handler.postDelayed(this, 5000)
             // Keep up with what's written to the drives, off the main thread.
-            if (started && (!jornada || ++ticks % 12 == 0)) thread { Native.save() }
+            if (started && (!whole || ++ticks % 12 == 0)) thread { Native.save() }
         }
     }
 
     private fun save() {
         fun failed() = toast("Couldn't save to ${folders.root}: is the storage full?")
         // A whole computer's memory takes a moment.
-        if (jornada) thread { if (!Native.save()) runOnUiThread { failed() } }
+        if (whole) thread { if (!Native.save()) runOnUiThread { failed() } }
         else if (!Native.save()) failed()
     }
     private fun updateRunning() = Native.setRunning(resumed && started && !busy && panel.visibility != View.VISIBLE)
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    /** The 5mx's own screen is a different green. */
+    private fun shades() = if (psion && look() == Look.LCD) intArrayOf(0x99AA88, 0x6B7A60, 0x3E4A38, 0x101410) else look().shades
     private fun look() = runCatching { Look.valueOf(prefs.getString("look", "")!!) }.getOrDefault(Look.LCD)
 
     // ------------------------------------------------------------ storage
@@ -193,7 +196,7 @@ class MainActivity : Activity() {
 
     private fun start() {
         folders.make()
-        if (jornada) { startJornada(); return }
+        if (whole) { startWhole(); return }
         if (!Native.openInternal(folders.internal.path, assets.open("freedos.img").use { it.readBytes() })) {
             panelBack = { finish() }
             showPanel("The internal drive won't open", "Either the storage is full, or this file is damaged. Move it away and a new one will be made:\n${folders.internal.path}", listOf(Row("Close") { finish() }))
@@ -207,24 +210,24 @@ class MainActivity : Activity() {
         updateRunning()
     }
 
-    private fun startJornada() {
-        if (!folders.jornadaRom.exists()) { askForRom(); return }
-        work({ Native.openJornada(folders.jornadaRom.path, folders.jornadaSettings.path, folders.jornadaMemory.path) }) { ok ->
-            if (!ok) { folders.jornadaRom.delete(); askForRom("That ROM won't start: it may be damaged. Choose it again, or another."); return@work }
+    private fun startWhole() {
+        if (!folders.rom.exists()) { askForRom(); return }
+        work({ Native.openWhole(machine.kind, folders.rom.path, folders.settings.path, folders.memory.path) }) { ok ->
+            if (!ok) { folders.rom.delete(); askForRom("That ROM won't start: it may be damaged. Choose it again, or another."); return@work }
             started = true
             // Before it runs, so that it finds the card it had.
-            prefs.getString("jornada card", null)?.let { File(it) }?.takeIf { it.exists() }?.let { insert(it, quiet = true) }
+            prefs.getString(cardKey, null)?.let { File(it) }?.takeIf { it.exists() }?.let { insert(it, quiet = true) }
             closePanel()
             openPending()
         }
     }
 
-    /** The Jornada is nothing without its ROM, which only its owner can supply. */
+    /** These are nothing without their ROMs, which only their owners can supply. */
     private fun askForRom(why: String = "") {
-        val text = why.ifEmpty { "This is HP's and Microsoft's own software, so it isn't included. You need the 32 MB ROM from a Jornada 720, as a .bin or in a zip. If there's a 256-byte settings file (EEPROM) with it, that's used too." }
+        val text = why.ifEmpty { machine.rom }
         work({ folders.findRoms() }) { found ->
             panelBack = { setMachine(Machine.LX200) }
-            showPanel("The Jornada 720 needs its ROM", text,
+            showPanel("The ${machine.label} needs its ROM", text,
                 found.map { f -> Row("Use ${f.name}", f.parent ?: "") { useRom(f) } } +
                 Row("Look for it", "On this device or an SD card") { browse(folders.volumes()[0]) } +
                 Row("Go back to the HP 200LX") { setMachine(Machine.LX200) })
@@ -234,8 +237,8 @@ class MainActivity : Activity() {
     private fun useRom(f: File) = work({ folders.installRom(f) }) { err ->
         when {
             err.isNotEmpty() -> if (panel.visibility == View.VISIBLE) panel.setNote(err) else toast(err)
-            jornada -> { started = false; closePanel(); startJornada() }
-            else -> setMachine(Machine.JORNADA)
+            folders.romFor(f) == machine -> { started = false; closePanel(); startWhole() }
+            else -> setMachine(folders.romFor(f) ?: machine)
         }
     }
 
@@ -285,8 +288,8 @@ class MainActivity : Activity() {
 
     /** Opens a file or folder as the card. */
     private fun choose(source: File) {
-        if (folders.isRom(source)) { useRom(source); return }
-        if (jornada && !started) { toast("That isn't a Jornada 720's ROM"); return }
+        if (folders.romFor(source) != null) { useRom(source); return }
+        if (whole && !started) { toast("That isn't a ${machine.label}'s ROM"); return }
         val made = folders.card(source)
         if (folders.kind(source) == null) { toast("That isn't a DOS program, a zip or a card image"); return }
         if (!made.exists()) { build(source, made); return }
@@ -313,18 +316,18 @@ class MainActivity : Activity() {
     private fun insert(made: File, quiet: Boolean = false) = work({ Native.insertCard(made.path) }) { d ->
         if (d == 0) {
             toast("${made.name} isn't a card the ${machine.label} can read")
-            if (quiet && !jornada) Native.reset()
+            if (quiet && !whole) Native.reset()
         } else {
             card = made
             drive = d.toChar()
             prefs.edit().putString(cardKey, made.path).apply()
-            if (!jornada && (quiet || drive == 'D')) Native.reset()
+            if (!whole && (quiet || drive == 'D')) Native.reset()
             closePanel()
-            if (!quiet) toast(if (jornada) "${made.name} is in the slot. Windows calls it Storage Card" else "${made.name} is in drive $drive:")
+            if (!quiet) toast(if (whole) "${made.name} is in the slot. ${machine.cardIs}" else "${made.name} is in drive $drive:")
         }
     }
 
-    private val cardKey get() = if (jornada) "jornada card" else "card"
+    private val cardKey get() = when (machine) { Machine.LX200 -> "card"; Machine.JORNADA -> "jornada card"; else -> "card in ${machine.name}" }
 
     private fun blankCard() = work({ folders.blankCard() }) { f -> if (f == null) toast("Couldn't make a card: is the storage full?") else insert(f) }
 
@@ -356,25 +359,33 @@ class MainActivity : Activity() {
             val on = prefs.getBoolean(key, default)
             rows += Row("$title: ${if (on) "on" else "off"}", detail) { prefs.edit().putBoolean(key, !on).apply(); changed(); again() }
         }
+        fun screenRow() {
+            rows += Row("Screen: ${if (psion && look() == Look.LCD) "5mx" else look().label}") {
+                prefs.edit().putString("look", Look.entries[(look().ordinal + 1) % Look.entries.size].name).apply()
+                Native.setShades(shades())
+                again()
+            }
+        }
         rows += Row("Resume") { closePanel() }
         rows += Row("Computer: ${machine.label}", "Choose another") { machines() }
-        rows += Row("Open a card", if (jornada) "Any file, a zip, a folder or a card image" else "A DOS program, a zip, a folder or a disk image") { browse(browsing ?: folders.root) }
+        rows += Row("Open a card", if (whole) "Any file, a zip, a folder or a card image" else "A DOS program, a zip, a folder or a disk image") { browse(browsing ?: folders.root) }
         card?.let { c -> rows += Row("Take the card out", c.name) { Native.eject(); if (drive == 'D') Native.reset(); card = null; prefs.edit().remove(cardKey).apply(); again() } }
-        if (jornada && card != null) rows += Row("Copy the card's files to this device", "Into KilobytePocket/HP Jornada 720") { copyOut() }
-        if (jornada && card == null) rows += Row("New blank card", "To save things on") { blankCard() }
-        if (jornada) {
-            rows += Row("Switch it off", "Press its on/off key to wake it, just as you left it") { closePanel(); tapJornada(0x7F) }
+        if (whole && card != null) rows += Row("Copy the card's files to this device", "Into KilobytePocket/${machine.label}") { copyOut() }
+        if (whole && card == null) rows += Row("New blank card", "To save things on") { blankCard() }
+        if (whole) {
+            rows += Row("Switch it off", if (psion) "Press Esc, or tap the screen, to wake it" else "Press its on/off key to wake it, just as you left it") { closePanel(); switchOff() }
             rows += Row("Paste", "Types what you've copied in Android") { closePanel(); paste() }
-            rows += Row("Reset button", "If it gets stuck. What you've saved on it is kept") { Native.restartJornada(false); closePanel() }
+            rows += Row("Reset button", "If it gets stuck. What you've saved on it is kept") { Native.restartWhole(false); closePanel() }
             val at = rows.size
             rows += Row("Clear its memory", "Back to how it left the shop") { askToClear(at) }
             val pace = prefs.getInt("pace", 100)
-            rows += Row("Speed: " + if (pace == 100) "Jornada (206 MHz)" else "${pace / 100} times a Jornada", "Or as near as this device can manage") {
-                val n = if (pace == 100) 200 else 100
+            rows += Row("Speed: " + if (pace == 100) "${machine.short} (${machine.clock})" else "${pace / 100} times a ${machine.short}", "Or as near as this device can manage") {
+                val n = when (pace) { 100 -> 200; 200 -> if (psion) 400 else 100; else -> 100 }
                 prefs.edit().putInt("pace", n).apply()
                 Native.setPace(n)
                 again()
             }
+            if (psion) screenRow()
         } else {
             rows += Row("Restart the 200LX") { Native.reset(); closePanel() }
             val speed = prefs.getInt("speed", 1)
@@ -385,18 +396,13 @@ class MainActivity : Activity() {
                 again()
             }
             rows += Row("Zoom: " + ZOOMS[prefs.getInt("zoom", 0)], "Or Fn and the space bar. Drag the screen to look around") { nextZoom(); again() }
-            rows += Row("Screen: ${look().label}") {
-                val l = Look.entries[(look().ordinal + 1) % Look.entries.size]
-                prefs.edit().putString("look", l.name).apply()
-                Native.setShades(l.shades)
-                again()
-            }
+            screenRow()
         }
         if (otherDisplay() != null) {
             toggle("Use both screens", "dual", true) { placeScreens() }
             if (prefs.getBoolean("dual", true)) toggle("Swap the screens", "swap", false) { placeScreens() }
         }
-        if (second == null) toggle("Keyboard on screen", "keyboard", true, if (jornada) "" else "Tap the 200LX's screen to bring it back") { arrange() }
+        if (second == null) toggle("Keyboard on screen", "keyboard", true, if (whole) "" else "Tap the 200LX's screen to bring it back") { arrange() }
         toggle("Keys buzz", "haptics", true) { keyboard.haptics = prefs.getBoolean("haptics", true) }
         rows += Row("About and licences") {
             panelBack = { openMenu(rows.size - 2) }
@@ -405,19 +411,19 @@ class MainActivity : Activity() {
         }
         rows += Row("Close Kilobyte Pocket") { finish() }
         val v = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
-        showPanel("Kilobyte Pocket $v", (if (jornada) machine.label else "HP 200LX, with FreeDOS") + (card?.let { if (jornada) "\n${it.name} is in the slot" else "\n${it.name} is in drive $drive:" } ?: ""), rows, select)
+        showPanel("Kilobyte Pocket $v", (if (whole) machine.label else "HP 200LX, with FreeDOS") + (card?.let { if (whole) "\n${it.name} is in the slot" else "\n${it.name} is in drive $drive:" } ?: ""), rows, select)
     }
 
     private fun askToClear(from: Int) {
         panelBack = { openMenu(from) }
-        showPanel("Clear the Jornada's memory?", "Everything saved on it goes, and Windows sets itself up again. This can't be undone.", listOf(
+        showPanel("Clear the ${machine.short}'s memory?", "Everything saved on it goes, and ${machine.cleared}. This can't be undone.", listOf(
             Row("Keep it") { openMenu(from) },
-            Row("Clear it") { Native.restartJornada(true); closePanel() },
+            Row("Clear it") { Native.restartWhole(true); closePanel() },
         ))
     }
 
     private fun nextZoom() {
-        if (jornada) return
+        if (whole) return
         val z = (prefs.getInt("zoom", 0) + 1) % ZOOMS.size
         prefs.edit().putInt("zoom", z).apply()
         Native.setZoom(z)
@@ -435,18 +441,18 @@ class MainActivity : Activity() {
         val files = dir.listFiles()?.filter { !it.name.startsWith(".") }.orEmpty().sortedBy { it.name.lowercase() }
         if (!atTop && dir != folders.root && files.any { it.isFile }) rows += Row("Use this whole folder as a card", "Everything in ${dir.name}") { choose(dir) }
         for (f in files) if (f.isDirectory) rows += Row("${f.name}/") { browse(f) }
-        if (jornada && !started) {
-            for (f in files) if (f.isFile && folders.isRom(f)) rows += Row(f.name, "Jornada 720 ROM") { useRom(f) }
+        if (whole && !started) {
+            for (f in files) if (f.isFile && folders.romFor(f) == machine) rows += Row(f.name, "${machine.label} ROM") { useRom(f) }
             panelBack = { if (started) openMenu() else askForRom() }
-            showPanel(dir.path, "Choose the Jornada 720's ROM, or a zip with it in", rows, if (rows.size > 1 && !atTop) 1 else 0)
+            showPanel(dir.path, "Choose the ${machine.label}'s ROM, or a zip with it in", rows, if (rows.size > 1 && !atTop) 1 else 0)
             return
         }
         for (f in files) if (f.isFile) {
-            val what = when (folders.kind(f)) { Kind.IMAGE -> "Card or disk image"; Kind.PROGRAM -> if (jornada) "File" else "DOS program"; Kind.ZIP -> "Zip"; else -> null } ?: continue
+            val what = when (folders.kind(f)) { Kind.IMAGE -> "Card or disk image"; Kind.PROGRAM -> if (whole) "File" else "DOS program"; Kind.ZIP -> "Zip"; else -> null } ?: continue
             rows += Row(f.name, what) { choose(f) }
         }
         panelBack = { openMenu() }
-        showPanel(dir.path, if (jornada) "Choose a file, a zip or a card image, or open a folder and use the whole of it" else "Choose a program, a zip of one, or a disk image. If a program needs other files, open their folder and use the whole of it", rows, if (rows.size > 1 && !atTop) 1 else 0)
+        showPanel(dir.path, if (whole) "Choose a file, a zip or a card image, or open a folder and use the whole of it" else "Choose a program, a zip of one, or a disk image. If a program needs other files, open their folder and use the whole of it", rows, if (rows.size > 1 && !atTop) 1 else 0)
     }
 
     // ------------------------------------------------------------ screens
@@ -513,10 +519,16 @@ class MainActivity : Activity() {
 
     private fun type(s: String) { for (c in s) Native.type(c.code) }
 
-    private fun tapJornada(code: Int) { Native.jornadaKey(code, true); Native.jornadaKey(code, false) }
+    private fun tapOwn(vararg codes: Int) {
+        for (c in codes) Native.ownKey(c, true)
+        for (c in codes.reversed()) Native.ownKey(c, false)
+    }
+
+    /** The 5mx's off is Fn and Esc. */
+    private fun switchOff() { if (Native.asleep()) return; if (psion) tapOwn(0x56, machine.onKey) else tapOwn(machine.onKey) }
 
     private fun special(what: Special, name: String) {
-        if (jornada) { if (Native.jornadaAsleep()) tapJornada(0x7F) else openMenu(); return }
+        if (whole) { if (Native.asleep()) tapOwn(machine.onKey) else openMenu(); return }
         when (what) {
             Special.ON -> openMenu()
             Special.OFF -> finish()
@@ -542,6 +554,9 @@ class MainActivity : Activity() {
         }
         step.run()
     }
+
+    /** The Windows key, or the 5mx's Menu. */
+    private val menuKey get() = if (psion) 0x36 else 0x71
 
     /** A real keyboard's key, or a gamepad's button, as a PC key; 0 if it's neither. */
     private fun codeFor(e: KeyEvent): Int {
@@ -592,8 +607,8 @@ class MainActivity : Activity() {
         }
         when (e.keyCode) {
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_MODE, KeyEvent.KEYCODE_MENU -> { if (first) openMenu(); return true }
-            KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_R2 -> { if (jornada) Native.jornadaKey(0x71, down) else if (first) nextZoom(); return true }
-            KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> if (jornada) { Native.jornadaKey(0x71, down); return true }
+            KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_R2 -> { if (whole) Native.ownKey(menuKey, down) else if (first) nextZoom(); return true }
+            KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> if (whole) { Native.ownKey(menuKey, down); return true }
         }
         val code = codeFor(e)
         if (code != 0) { Native.key(code, down); return true }

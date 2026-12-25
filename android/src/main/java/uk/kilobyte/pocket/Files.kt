@@ -13,58 +13,74 @@ enum class Kind { IMAGE, PROGRAM, ZIP, FOLDER }
 /** Where things are kept: a KilobytePocket folder on shared storage, easy to reach from a PC. */
 class Folders(private val context: Context) {
     val root = File(Environment.getExternalStorageDirectory(), "KilobytePocket")
-    private val machine = File(root, "HP 200LX")
-    val internal = File(machine, "internal drive.img")
+    /** The computer in use. */
+    var machine = Machine.LX200
+    private fun home(m: Machine) = File(root, m.label)
+    val internal = File(home(Machine.LX200), "internal drive.img")
     /** The cards in use, with whatever has been saved on them; the originals are left alone. */
-    private val cards = File(machine, "cards")
-    /** Whether cards are the Jornada's: any file will do, and they can be bigger. */
-    var flash = false
-    private val slot get() = if (flash) File(jornada, "cards") else cards
+    private val slot get() = File(home(machine), "cards")
+    /** Most take any file on a card, and bigger cards; the 200LX's are for running DOS programs. */
+    private val flash get() = machine.whole
     fun card(source: File) = File(slot, source.name + if (kind(source) == Kind.IMAGE) "" else ".img")
     private val limit get() = if (flash) 200L shl 20 else 64L shl 20
 
-    private val jornada = File(root, "HP Jornada 720")
-    val jornadaRom = File(jornada, "rom.bin")
-    val jornadaSettings = File(jornada, "settings.bin")
+    val rom get() = romOf(machine)
+    private fun romOf(m: Machine) = File(home(m), "rom.bin")
+    /** The Jornada's settings chip. */
+    val settings get() = File(home(machine), "settings.bin")
     /** Its memory, as it was left. */
-    val jornadaMemory = File(jornada, "memory.sav")
+    val memory get() = File(home(machine), "memory.sav")
 
-    fun make() { cards.mkdirs(); File(jornada, "cards").mkdirs() }
+    fun make() { slot.mkdirs() }
 
-    /** Whether it's a Jornada's ROM, going by its size, or a zip with one in. */
-    fun isRom(f: File): Boolean = f.isFile && when (f.extension.lowercase()) {
-        "zip" -> runCatching { ZipFile(f).use { z -> usable(z).any(::romEntry) } }.getOrDefault(false)
-        "bin", "rom" -> f.length() == ROM && marked(f)
-        else -> false
+    /** Which computer's ROM it is, or a zip with one in, or null. */
+    fun romFor(f: File): Machine? = if (!f.isFile) null else when (f.extension.lowercase()) {
+        "zip" -> runCatching { ZipFile(f).use { z -> usable(z).firstNotNullOfOrNull { e -> bySize(e).firstOrNull { m -> z.getInputStream(e).use { marked(it, m) } } } } }.getOrNull()
+        "bin", "rom" -> Machine.entries.firstOrNull { m -> sized(f.length(), m) && runCatching { f.inputStream().use { marked(it, m) } }.getOrDefault(false) }
+        else -> null
     }
 
-    private fun romEntry(e: ZipEntry) = e.size == ROM && File(e.name).extension.lowercase() in setOf("bin", "rom")
-    private fun marked(f: File) = runCatching {
-        val mark = ByteArray(4)
-        java.io.RandomAccessFile(f, "r").use { it.seek(0x40); it.readFully(mark) }
-        mark.contentEquals("ECEC".toByteArray())
-    }.getOrDefault(false)
+    private fun sized(n: Long, m: Machine) = when (m) {
+        Machine.JORNADA -> n == 32L shl 20
+        Machine.PSION5MX -> n in (9L shl 20)..(16L shl 20)
+        else -> false
+    }
+    private fun bySize(e: ZipEntry) = if (File(e.name).extension.lowercase() in setOf("bin", "rom")) Machine.entries.filter { sized(e.size, it) } else listOf()
 
-    /** Any in the obvious places. */
-    fun findRoms(): List<File> = listOf(root, jornada, Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS))
-        .flatMap { it.listFiles().orEmpty().toList() }.filter { it != jornadaRom && isRom(it) }.take(5)
+    /** Each has something of its own near the start. */
+    private fun marked(i: java.io.InputStream, m: Machine): Boolean {
+        val b = ByteArray(0x90)
+        java.io.DataInputStream(i).readFully(b)
+        fun at(a: Int, vararg v: Int) = v.indices.all { b[a + it] == v[it].toByte() }
+        return when (m) {
+            Machine.JORNADA -> at(0x40, 'E'.code, 'C'.code, 'E'.code, 'C'.code)
+            Machine.PSION5MX -> at(3, 0xEA) && at(0x8C, 0, 0, 0, 0x50)
+            else -> false
+        }
+    }
+
+    /** Any for this computer in the obvious places. */
+    fun findRoms(): List<File> = listOf(root, home(machine), Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS))
+        .flatMap { it.listFiles().orEmpty().toList() }.filter { it != rom && romFor(it) == machine }.take(5)
 
     /** Copies a ROM, and the settings chip if it's there, to where we keep them. Returns "" or what went wrong. */
     fun installRom(source: File): String {
-        val tmp = File(jornada, "rom.new")
+        val m = romFor(source) ?: return "That isn't a ROM for any of these computers"
+        val home = home(m)
+        val tmp = File(home, "rom.new")
+        val chip = File(home, "settings.bin")
         try {
-            jornada.mkdirs()
+            home.mkdirs()
             if (source.extension.lowercase() == "zip") ZipFile(source).use { z ->
                 val entries = usable(z)
-                fun take(to: File, wanted: (ZipEntry) -> Boolean) = entries.firstOrNull(wanted)?.let { e -> z.getInputStream(e).use { i -> to.outputStream().use { o -> i.copyTo(o) } } }
-                take(tmp, ::romEntry) ?: return "There's no 32 MB ROM in that zip"
-                take(jornadaSettings) { it.size == SETTINGS }
+                fun take(e: ZipEntry, to: File) = z.getInputStream(e).use { i -> to.outputStream().use { o -> i.copyTo(o) } }
+                take(entries.first { e -> m in bySize(e) && z.getInputStream(e).use { marked(it, m) } }, tmp)
+                if (m == Machine.JORNADA) entries.firstOrNull { it.size == SETTINGS }?.let { take(it, chip) }
             } else {
                 source.copyTo(tmp, overwrite = true)
-                source.parentFile?.listFiles()?.firstOrNull { it.isFile && it.length() == SETTINGS && it.extension.lowercase() == "bin" }?.copyTo(jornadaSettings, overwrite = true)
+                if (m == Machine.JORNADA) source.parentFile?.listFiles()?.firstOrNull { it.isFile && it.length() == SETTINGS && it.extension.lowercase() == "bin" }?.copyTo(chip, overwrite = true)
             }
-            if (!marked(tmp)) return "That's the right size, but it isn't a Jornada 720's ROM"
-            return if (tmp.renameTo(jornadaRom)) "" else "Couldn't save the ROM: is the storage full?"
+            return if (tmp.renameTo(romOf(m))) "" else "Couldn't save the ROM: is the storage full?"
         } catch (e: Exception) {
             return "Couldn't read that: it may be damaged, or the storage may be full"
         } finally { tmp.delete() }
@@ -85,17 +101,17 @@ class Folders(private val context: Context) {
         else -> if (flash) Kind.PROGRAM else null
     }
 
-    /** A blank card for the Jornada. */
+    /** A blank card. */
     fun blankCard(): File? {
         val f = (1..999).map { File(slot, if (it == 1) "Blank card.img" else "Blank card $it.img") }.firstOrNull { !it.exists() } ?: return null
         return if (Native.makeCard(arrayOf(), arrayOf(), f.path, true).isEmpty()) f else null
     }
 
-    /** Copies what's on the Jornada's card to a folder of its own. Returns it and how many files, or null. */
+    /** Copies what's on the card to a folder of its own. Returns it and how many files, or null. */
     fun copyOut(card: File): Pair<File, Int>? {
         val work = File(context.cacheDir, "out").apply { deleteRecursively(); mkdirs() }
         try {
-            val to = File(jornada, "from ${card.name.removeSuffix(".img")}")
+            val to = File(home(machine), "from ${card.name.removeSuffix(".img")}")
             val names = Native.cardFiles(work.path) ?: return null
             for ((i, hex) in names.withIndex()) {
                 val name = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray().decodeToString()
@@ -162,7 +178,6 @@ class Folders(private val context: Context) {
     }.toList()
 
     companion object {
-        private const val ROM = 32L shl 20
         private const val SETTINGS = 256L
         private val IMAGES = setOf("img", "ima", "dsk", "flp", "vfd")
         /** Just the file's name, so that another app can't have us write outside our folder. */

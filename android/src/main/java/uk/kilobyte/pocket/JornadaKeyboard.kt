@@ -75,7 +75,7 @@ class JornadaKeyboard(context: Context, private val special: (Special, String) -
     }
 
     override fun modifier(k: Key) = k.code == SHIFT || k.code == RSHIFT || k.code == CTRL || k.code == ALT || k.code == FN
-    override fun send(code: Int, down: Boolean) = Native.jornadaKey(code, down)
+    override fun send(code: Int, down: Boolean) = Native.ownKey(code, down)
     override fun pressed(k: Key) { if (k.special == Special.ON) special(k.special, k.label) else hold(k, k.code) }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

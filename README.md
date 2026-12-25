@@ -1,7 +1,7 @@
 # Kilobyte Pocket
 
 An emulator for pocket-sized computers, from the maker of [Kilobyte](https://github.com/pjwalton1972/Kilobyte).
-So far: the **HP 200LX** (1994) and the **HP Jornada 720** (2000).
+So far: the **HP 200LX** (1994), the **Psion Series 5mx** (1999) and the **HP Jornada 720** (2000).
 
 Download `KilobytePocket.apk` from the [latest build](https://github.com/pjwalton1972/KilobytePocket/releases/tag/latest).
 
@@ -54,14 +54,34 @@ then *HP Jornada 720*. It looks in Downloads and `KilobytePocket`, or you can br
 
 Not done yet: the PC Card slot, the network, and the serial and infrared ports.
 
+## The Psion Series 5mx
+
+All of it: the 36 MHz ARM710T, 16 MB of memory, the 640x240 touchscreen in sixteen greys, the icons printed round it,
+the keyboard, the sound and the CompactFlash slot. It runs EPOC Release 5 and everything in its ROM: Word, Sheet,
+Contacts, Agenda, Email, Calc, Jotter, Sketch, Data, Record, Time, Program (OPL) and Bombs.
+
+The ROM is Psion's, so it isn't included, and **you need to supply one from a Series 5mx** (10 or 16 MB), as a `.bin` or
+in a zip. An Ericsson MC218's works too. Choose *Computer* in the menu, then *Psion Series 5mx*. The first start takes
+about half a minute.
+
+- Your finger is the pen, on the screen and on the icons at the left and along the bottom.
+- The small orange key beside Q, or Android's Back, opens our menu. Tap Shift, Ctrl or Fn to use it with the next key.
+- A card is drive **D**. They work as they do on the Jornada.
+- It switches itself off when it's left alone, as the real one does. Esc or a tap wakes it.
+- On a gamepad, Select is the Menu key.
+
+Not done yet: the microphone, and the serial and infrared ports.
+
 ## Computers to come
+
+- Other Psions: the Series 3 family, Siena, Series 5, Revo, Series 7 and netBook
 
 - HP Jornada 690
 - Poqet PC
 - NEC PC-8201A and its relatives
 - NEC MobilePro (Windows CE)
 - OpenPandora
-- Others being considered: Psion Organiser II and Series 3/5/MX, Cambridge Z88, Amstrad NC100 and NC200
+- Others being considered: Psion Organiser II, Cambridge Z88, Amstrad NC100 and NC200
 
 ## Not done yet
 
@@ -72,13 +92,15 @@ printing, save states, and versions for other systems.
 
     cmake -B build && cmake --build build && ctest --test-dir build
 
-`build/headless` runs a 200LX with no window, and `build/jornada` a Jornada 720; their options are at the top of
-`tests/headless.cpp` and `tests/jornada.cpp`. The tests use a stand-in for the Jornada's ROM. The Android app
+`build/headless` runs a 200LX with no window, and `build/jornada` a Jornada 720 and `build/psion` a Series 5mx; their options are at the top of
+`tests/headless.cpp` and `tests/jornada.cpp`. The tests use stand-ins for
+the ROMs. The Android app
 builds with `./gradlew :android:assembleRelease`.
 
 - `core/lx200.*` the hardware, `core/lx200_bios.cpp` and `bios/bios.asm` the BIOS (`tools/makebios.sh`, needs nasm)
 - `core/i8088.*`, `core/pcdisk.*` from Kilobyte: the CPU, and making FAT disks
 - `core/jornada.*` the Jornada 720, `core/arm.*` its CPU (from GPem) and `core/s1d13506.*` its display chip
+- `core/psion5mx.*` the Psion Series 5mx, and `core/cfcard.*` CompactFlash cards
 - `android/` the app
 
 HP's own calls were written from their descriptions in Ralf Brown's Interrupt List.
@@ -86,4 +108,4 @@ HP's own calls were written from their descriptions in Ralf Brown's Interrupt Li
 ## Licence
 
 Copyright (C) 2026 Pete Walton. GNU General Public License, version 3 or later: see `LICENSE`. What's included from
-elsewhere is listed in `assets/NOTICES.txt`. There is no HP, Microsoft or Lotus software in this repository.
+elsewhere is listed in `assets/NOTICES.txt`. There is no HP, Microsoft, Lotus or Psion software in this repository.
