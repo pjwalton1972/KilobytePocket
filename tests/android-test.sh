@@ -37,7 +37,7 @@ import zipfile
 with zipfile.ZipFile('hello.zip', 'w') as z: z.writestr('hello/HELLO.TXT', 'Hello from the card\r\n')"
 adb push hello.zip /sdcard/KilobytePocket/hello.zip
 adb shell input keyevent KEYCODE_BACK; sleep 1
-adb shell input keyevent KEYCODE_DPAD_DOWN; adb shell input keyevent KEYCODE_ENTER; sleep 1
+adb shell input keyevent KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; sleep 1
 adb shell input keyevent KEYCODE_DPAD_DOWN
 shot 6-browser
 adb shell input keyevent KEYCODE_ENTER; sleep 4
