@@ -482,7 +482,7 @@ class MainActivity : Activity() {
             return
         }
         // The LCD as wide as it can be, leaving the keyboard at least half the height.
-        val lcdH = minOf(((right - left) / LcdScreen.SHAPE).toInt(), (h - top) * 47 / 100)
+        val lcdH = minOf(((right - left) / machine.shape).toInt(), (h - top) * 47 / 100)
         // On a tall phone, the pair sit together with the keys within reach of the thumbs.
         val keysH = minOf(h - safe.bottom - top - lcdH, ((right - left) * 0.76f).toInt())
         val split = h - safe.bottom - keysH
