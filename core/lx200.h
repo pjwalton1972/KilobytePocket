@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+// HP 200LX: Intel's "Hornet" (an 80186 at 7.91 MHz with the PC's 8259, 8253 and
+// 8255 around it), 640K, and a 640x200 LCD that works like a CGA in four greys.
+// It runs on our own BIOS (bios/bios.asm and lx200_bios.cpp), so no HP ROM is
+// needed; HP's built-in programs are in that ROM, so they aren't here yet.
+#pragma once
+#include "i8088.h"
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class Lx200 : public Bus8088 {
+public:
+    static constexpr int WIDTH = 640, HEIGHT = 200;
+    static constexpr int CLOCK = 7910000, PIT_CLOCK = 1193182, FPS = 60, RATE = 44100;
+
+    Lx200();
+    void reset();
+
+    // Disks: 0 is the card (A:), 1 the internal drive (C:), 2 a large card (D:).
+    enum { CARD = 0, INTERNAL = 1, BIGCARD = 2 };
+    bool setDisk(int n, std::vector<uint8_t> image);
+    void eject(int n) { disks[n] = Disk(); if (n == CARD) cardChanged = true; }
+    const std::vector<uint8_t>& disk(int n) const { return disks[n].data; }
+    bool dirty(int n) const { return disks[n].dirty; }
+    void setDirty(int n, bool d) { disks[n].dirty = d; }
+    static bool isHardDisk(const std::vector<uint8_t>& image);
+
+    // Runs a sixtieth of a second. audio gets mono samples appended.
+    void runFrame(std::vector<int16_t>& audio);
+    const uint32_t* frame() const { return fb; }     // 0xAARRGGBB
+    void setSpeed(int times) { speed = times < 1 ? 1 : times > 16 ? 16 : times; }
+    // The four shades of the LCD, lightest first, as 0xRRGGBB.
+    void setShades(const uint32_t s[4]) { for (int i = 0; i < 4; i++) shades[i] = 0xFF000000u | s[i]; }
+
+    // PC scan codes (set 1); 0x100 is added for the separate cursor keys.
+    void key(int code, bool down);
+    // Types a character, whatever state the Shift key is in.
+    void type(char c);
+    bool started() const { return !booting; }
+
+    uint8_t read(uint32_t a) override;
+    void write(uint32_t a, uint8_t v) override;
+    uint8_t in(uint16_t port) override;
+    void out(uint16_t port, uint8_t v) override;
+    bool intr() override;
+    uint8_t inta() override;
+
+    // Where the text cursor is, in pixels; false if it can't be seen.
+    bool cursor(int& x, int& y) const;
+
+    // For the tests: the screen's text.
+    std::string text() const;
+
+private:
+    I8088 cpu;
+    uint8_t ram[0xA0000];
+    uint8_t vram[0x4000];
+    uint8_t rom[0x10000];
+    uint8_t* bda = ram + 0x400;                      // the BIOS's data area
+    uint32_t fb[WIDTH * HEIGHT];
+    uint32_t shades[4] = {0xFFA3A67C, 0xFF7E8161, 0xFF575A45, 0xFF23261D};
+    int speed = 1;
+    int frames = 0;
+
+    struct Disk {
+        std::vector<uint8_t> data;
+        int cyls = 0, heads = 0, spt = 0;
+        bool dirty = false;
+    } disks[3];
+    bool cardChanged = false;
+    uint8_t diskStatus = 0;
+
+    struct Pic { uint8_t irr, isr, imr, vector, step, icw1, readIsr, lines; } pic{};
+    void irq(int n, bool level);
+    struct Pit { uint16_t reload, count, latch; uint8_t mode, rw, low; bool high, readHigh, latched, gate, out, on; } pit[3]{};
+    int64_t pitFrac = 0;
+    void pitWrite(int port, uint8_t v);
+    uint8_t pitRead(int ch);
+    void pitTick(int ch, int n);
+    void pitOut(int ch, bool v);
+
+    uint8_t portB = 0, kbLatch = 0;
+    bool kbFull = false;
+    int kbGap = 0;
+    std::vector<uint8_t> kbQueue;
+    bool shiftHeld[2] = {};
+
+    uint8_t crtcIndex = 0, crtc[18] = {}, cgaMode = 0, cgaColour = 0;
+    int64_t frameCycles = 0;                         // into the frame, at the normal speed
+    void render();
+
+    double level = 0, sampleAt = 0, dcIn = 0, dcOut = 0;
+    std::vector<int16_t>* sound = nullptr;
+    void devices(int cycles);
+
+    // ---- the BIOS's services
+    bool booting = true;
+    bool waited = false;                             // a program has asked for a key
+    bool asked = false; int askedFor = 0;            // or kept looking for one, frame after frame
+    int64_t now = 0, waitUntil = -1;                 // cycles at the normal speed
+    void service(int n);
+    void start();
+    void video();
+    void setMode(int mode);
+    void scroll(int lines, uint8_t attr, int top, int left, int bottom, int right);
+    void teletype(uint8_t c, int page, int colour, bool useColour);
+    void moveCursor(int page, int row, int col);
+    void showCursor();
+    void put(int page, int row, int col, uint8_t c, int attr, bool keepAttr);
+    void drawChar(int row, int col, uint8_t c, int colour);
+    void plot(int x, int y, int colour);
+    int pixel(int x, int y) const;
+    void diskService();
+    void keyInterrupt();
+    void keyService();
+    void clockService();
+    bool boot();
+    uint8_t ah() const { return uint8_t(cpu.r[I8088::AX] >> 8); }
+    uint8_t al() const { return uint8_t(cpu.r[I8088::AX]); }
+    void setAh(uint8_t v) { cpu.setR8(4, v); }
+    void setAl(uint8_t v) { cpu.setR8(0, v); }
+    void callerFlag(uint16_t f, bool on);            // in the flags the IRET will restore
+    uint16_t word(uint32_t a) const { return uint16_t(ram[a] | ram[a + 1] << 8); }
+    void setWord(uint32_t a, unsigned v) { ram[a] = uint8_t(v); ram[a + 1] = uint8_t(v >> 8); }
+};

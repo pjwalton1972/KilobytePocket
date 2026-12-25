@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pete Walton
+# The core and its tests. The Android app has its own CMakeLists.txt.
+cmake_minimum_required(VERSION 3.16)
+project(kilobytepocket CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+add_library(core STATIC core/i8088.cpp core/lx200.cpp core/lx200_bios.cpp core/pcdisk.cpp core/drives.cpp)
+target_compile_options(core PRIVATE -Wall -Wextra)
+add_executable(headless tests/headless.cpp)
+target_link_libraries(headless core)
+target_compile_definitions(headless PRIVATE FREEDOS="${CMAKE_SOURCE_DIR}/assets/freedos.img")
+enable_testing()
+add_test(NAME boots COMMAND headless run 60 want "Kilobyte Pocket" want "C:\\>")

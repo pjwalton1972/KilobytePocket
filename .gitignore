@@ -1,0 +1,12 @@
+build/
+.gradle/
+local.properties
+.cxx/
+.idea/
+shots/
+# HP's ROM and software, and users' disks, never belong in this repository
+*.rom
+*.bin
+*.img
+*.zip
+!assets/freedos.img

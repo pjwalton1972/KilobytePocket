@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+// Makes the 200LX's drives: the internal one, with FreeDOS on it, and cards from files.
+#pragma once
+#include "pcdisk.h"
+
+namespace drives {
+// The internal drive as new. freedos: the FreeDOS floppy (assets/freedos.img).
+std::vector<uint8_t> internal(const std::vector<uint8_t>& freedos, std::string& err);
+// The smallest usual card the files fit: a floppy's 1.44 MB, or a disk of 10 MB or more.
+std::vector<uint8_t> card(const std::vector<pcdisk::File>& files, std::string& err);
+}

@@ -1,0 +1,517 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+package uk.kilobyte.pocket
+
+import android.Manifest
+import android.app.Activity
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.Toast
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
+
+@Suppress("DEPRECATION") // the flags work on every version we support
+fun hideSystemUi(w: Window) {
+    w.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
+        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+}
+
+/** The LCD's four shades, lightest first. */
+private enum class Look(val label: String, val shades: IntArray) {
+    LCD("200LX", intArrayOf(0xA3A67C, 0x7E8161, 0x575A45, 0x23261D)),
+    PAPER("black on white", intArrayOf(0xF2F1EA, 0xB0AFAA, 0x6B6A67, 0x141414)),
+    BACKLIT("backlit blue-green", intArrayOf(0x6FE0CF, 0x4FA699, 0x2F665F, 0x08211E)),
+    DARK("white on black", intArrayOf(0x000000, 0x5C5C5C, 0xA6A6A6, 0xF4F4F4)),
+}
+
+class MainActivity : Activity() {
+    private lateinit var prefs: SharedPreferences
+    private lateinit var folders: Folders
+    private lateinit var root: FrameLayout
+    private lateinit var lcd: LcdScreen
+    private lateinit var keyboard: KeyboardView
+    private lateinit var panel: ListPanel
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var second: SecondScreen? = null
+    private var safe = Rect()
+    private var resumed = false
+    private var started = false
+    private var busy = false
+    private var card: File? = null
+    private var drive = ' '
+    private var pendingOpen: Intent? = null
+    private var panelBack: () -> Unit = {}
+    private var browsing: File? = null
+    private var stick = 0
+
+    // ------------------------------------------------------------ life cycle
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        folders = Folders(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        lcd = LcdScreen(this) { if (!keyboardShown()) { prefs.edit().putBoolean("keyboard", true).apply(); arrange() } }
+        keyboard = KeyboardView(this, ::special).apply { haptics = prefs.getBoolean("haptics", true) }
+        panel = ListPanel(this) { panelBack() }.apply { visibility = View.GONE }
+        root = object : FrameLayout(this) {
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { super.onSizeChanged(w, h, oldw, oldh); post { arrange() } }
+        }
+        root.setBackgroundColor(0xFF1B1F1D.toInt())
+        root.addView(lcd)
+        root.addView(keyboard)
+        root.addView(panel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val c = insets.displayCutout
+            safe = if (c == null) Rect() else Rect(c.safeInsetLeft, c.safeInsetTop, c.safeInsetRight, c.safeInsetBottom)
+            panel.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            arrange()
+            insets
+        }
+        root.isFocusable = true
+        root.isFocusableInTouchMode = true
+        root.defaultFocusHighlightEnabled = false
+        setContentView(root)
+        root.requestFocus()
+        hideSystemUi(window)
+        Native.setSpeed(prefs.getInt("speed", 1))
+        Native.setShades(look().shades)
+        Native.setZoom(prefs.getInt("zoom", 0))
+        if (intent?.action == Intent.ACTION_VIEW && savedInstanceState == null) pendingOpen = intent
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_VIEW) { pendingOpen = intent; if (started && resumed) openPending() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        hideSystemUi(window)
+        placeScreens()
+        if (!allowed()) askForStorage() else if (!started) start() else { openPending(); updateRunning() }
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, 5000)
+    }
+
+    override fun onPause() {
+        resumed = false
+        handler.removeCallbacks(tick)
+        keyboard.releaseAll()
+        updateRunning()
+        if (started) save()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        second?.dismiss()
+        second = null
+        super.onDestroy()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemUi(window)
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            handler.postDelayed(this, 5000)
+            // Keep up with what's written to the drives, off the main thread.
+            if (started) thread { Native.save() }
+        }
+    }
+
+    private fun save() { if (!Native.save()) toast("Couldn't save the drives in ${folders.root}: is the storage full?") }
+    private fun updateRunning() = Native.setRunning(resumed && started && !busy && panel.visibility != View.VISIBLE)
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private fun look() = runCatching { Look.valueOf(prefs.getString("look", "")!!) }.getOrDefault(Look.LCD)
+
+    // ------------------------------------------------------------ storage
+
+    private fun allowed() = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        else checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+    private fun askForStorage() {
+        panelBack = { finish() }
+        showPanel("Welcome to Kilobyte Pocket", "It keeps its drives in a KilobytePocket folder on this device, and opens DOS programs and card images from anywhere on it. It needs your permission to do that.", listOf(
+            Row("Allow access to files") {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    try { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))) } catch (e: Exception) {
+                        // Some handhelds only have the general list.
+                        try { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                        catch (e: Exception) { toast("Allow All files access for Kilobyte Pocket in Android's settings") }
+                    }
+                } else requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE), 1)
+            },
+            Row("Close") { finish() },
+        ))
+    }
+
+    private fun start() {
+        folders.make()
+        if (!Native.openInternal(folders.internal.path, assets.open("freedos.img").use { it.readBytes() })) {
+            panelBack = { finish() }
+            showPanel("The internal drive won't open", "Either the storage is full, or this file is damaged. Move it away and a new one will be made:\n${folders.internal.path}", listOf(Row("Close") { finish() }))
+            return
+        }
+        started = true
+        closePanel()
+        val last = prefs.getString("card", null)?.let { File(it) }
+        if (last != null && last.exists()) insert(last, quiet = true) else Native.reset()
+        openPending()
+        updateRunning()
+    }
+
+    private fun openPending() {
+        val uri = pendingOpen?.data ?: return
+        pendingOpen = null
+        if (uri.scheme == "file") { choose(File(uri.path ?: return)); return }
+        work({
+            // Another app's file: take a copy.
+            runCatching {
+                val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "card.img"
+                File(File(cacheDir, "opened").apply { mkdirs() }, Folders.safeName(name)).also { f ->
+                    contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+                }
+            }.getOrNull()
+        }) { f -> if (f == null) toast("Couldn't open that file") else choose(f) }
+    }
+
+    /** Does a job off the main thread with the computer paused, then something with the result. */
+    private fun <T> work(job: () -> T, then: (T) -> Unit) {
+        busy = true
+        updateRunning()
+        thread {
+            val r = job()
+            runOnUiThread { busy = false; then(r); updateRunning() }
+        }
+    }
+
+    // ------------------------------------------------------------ cards
+
+    /** Opens a file or folder as the card. */
+    private fun choose(source: File) {
+        val made = folders.card(source)
+        if (folders.kind(source) == null) { toast("That isn't a DOS program, a zip or a card image"); return }
+        if (!made.exists()) { build(source, made); return }
+        val changed = source.walkTopDown().maxDepth(6).any { it.lastModified() > made.lastModified() }
+        if (!changed) { insert(made); return }
+        panelBack = { openMenu() }
+        showPanel(source.name, "You've used this before, and the original has changed since", listOf(
+            Row("Use the card as you left it", "With anything you've saved on it") { insert(made) },
+            Row("Make the card again", "From the original, without what you saved on it") { build(source, made) },
+        ))
+    }
+
+    private fun build(source: File, made: File) {
+        val tmp = File(made.path + ".new")
+        work({ folders.makeCard(source, tmp) }) { err ->
+            if (err.isNotEmpty() || !tmp.renameTo(made)) {
+                tmp.delete()
+                val why = err.ifEmpty { "Couldn't save the card" }
+                if (panel.visibility == View.VISIBLE) panel.setNote(why) else toast(why)
+            } else insert(made)
+        }
+    }
+
+    private fun insert(made: File, quiet: Boolean = false) = work({ Native.insertCard(made.path) }) { d ->
+        if (d == 0) {
+            toast("${made.name} isn't a card the 200LX can read")
+            if (quiet) Native.reset()
+        } else {
+            card = made
+            drive = d.toChar()
+            prefs.edit().putString("card", made.path).apply()
+            if (quiet || drive == 'D') Native.reset()
+            closePanel()
+            if (!quiet) toast("${made.name} is in drive $drive:")
+        }
+    }
+
+    // ------------------------------------------------------------ menu and browser
+
+    private fun showPanel(title: String, text: String, rows: List<Row>, select: Int = 0) {
+        keyboard.releaseAll()
+        panel.show(title, text, rows, select)
+        updateRunning()
+    }
+
+    private fun closePanel() {
+        panel.visibility = View.GONE
+        updateRunning()
+    }
+
+    private fun openMenu(select: Int = 0) {
+        if (!started) return
+        panelBack = { closePanel() }
+        if (panel.visibility != View.VISIBLE) save()
+        val rows = mutableListOf<Row>()
+        fun again() = openMenu(panel.selection)
+        fun toggle(title: String, key: String, default: Boolean, detail: String = "", changed: () -> Unit) {
+            val on = prefs.getBoolean(key, default)
+            rows += Row("$title: ${if (on) "on" else "off"}", detail) { prefs.edit().putBoolean(key, !on).apply(); changed(); again() }
+        }
+        rows += Row("Resume") { closePanel() }
+        rows += Row("Open a card", "A DOS program, a zip, a folder or a disk image") { browse(browsing ?: folders.root) }
+        card?.let { c -> rows += Row("Take the card out", c.name) { Native.eject(); if (drive == 'D') Native.reset(); card = null; prefs.edit().remove("card").apply(); again() } }
+        rows += Row("Restart the 200LX") { Native.reset(); closePanel() }
+        val speed = prefs.getInt("speed", 1)
+        rows += Row("Speed: " + if (speed == 1) "200LX (7.91 MHz)" else "$speed times a 200LX") {
+            val n = when (speed) { 1 -> 2; 2 -> 4; 4 -> 8; else -> 1 }
+            prefs.edit().putInt("speed", n).apply()
+            Native.setSpeed(n)
+            again()
+        }
+        rows += Row("Zoom: " + ZOOMS[prefs.getInt("zoom", 0)], "Or Fn and the space bar. Drag the screen to look around") { nextZoom(); again() }
+        rows += Row("Screen: ${look().label}") {
+            val l = Look.entries[(look().ordinal + 1) % Look.entries.size]
+            prefs.edit().putString("look", l.name).apply()
+            Native.setShades(l.shades)
+            again()
+        }
+        if (otherDisplay() != null) {
+            toggle("Use both screens", "dual", true) { placeScreens() }
+            if (prefs.getBoolean("dual", true)) toggle("Swap the screens", "swap", false) { placeScreens() }
+        }
+        if (second == null) toggle("Keyboard on screen", "keyboard", true, "Tap the 200LX's screen to bring it back") { arrange() }
+        toggle("Keys buzz", "haptics", true) { keyboard.haptics = prefs.getBoolean("haptics", true) }
+        rows += Row("About and licences") {
+            panelBack = { openMenu(rows.size - 2) }
+            val text = assets.open("NOTICES.txt").use { it.readBytes() }.decodeToString().trim()
+            showPanel("About Kilobyte Pocket", "", text.split("\n\n").map { Row("", it) {} })
+        }
+        rows += Row("Close Kilobyte Pocket") { finish() }
+        val v = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
+        showPanel("Kilobyte Pocket $v", "HP 200LX, with FreeDOS" + (card?.let { "\n${it.name} is in drive $drive:" } ?: ""), rows, select)
+    }
+
+    private fun nextZoom() {
+        val z = (prefs.getInt("zoom", 0) + 1) % ZOOMS.size
+        prefs.edit().putInt("zoom", z).apply()
+        Native.setZoom(z)
+        lcd.requestLayout()
+    }
+
+    /** Our own file browser. */
+    private fun browse(dir: File) {
+        browsing = dir
+        val volumes = folders.volumes()
+        val atTop = volumes.any { it == dir }
+        val rows = mutableListOf<Row>()
+        if (!atTop) dir.parentFile?.let { up -> rows += Row("..  (up a folder)") { browse(up) } }
+        else for (v in volumes) if (v != dir) rows += Row(if (v == volumes[0]) "Internal storage" else "SD card  ${v.name}") { browse(v) }
+        val files = dir.listFiles()?.filter { !it.name.startsWith(".") }.orEmpty().sortedBy { it.name.lowercase() }
+        if (!atTop && dir != folders.root && files.any { it.isFile }) rows += Row("Use this whole folder as a card", "Everything in ${dir.name}") { choose(dir) }
+        for (f in files) if (f.isDirectory) rows += Row("${f.name}/") { browse(f) }
+        for (f in files) if (f.isFile) {
+            val what = when (folders.kind(f)) { Kind.IMAGE -> "Card or disk image"; Kind.PROGRAM -> "DOS program"; Kind.ZIP -> "Zip"; else -> null } ?: continue
+            rows += Row(f.name, what) { choose(f) }
+        }
+        panelBack = { openMenu() }
+        showPanel(dir.path, "Choose a program, a zip of one, or a disk image. If a program needs other files, open their folder and use the whole of it", rows, if (rows.size > 1 && !atTop) 1 else 0)
+    }
+
+    // ------------------------------------------------------------ screens
+
+    private fun otherDisplay() = (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+        .getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull()
+
+    private fun keyboardShown() = prefs.getBoolean("keyboard", true)
+
+    /** The LCD on the main screen and the keyboard on the other, if there is one. */
+    private fun placeScreens() {
+        val display = if (prefs.getBoolean("dual", true)) otherDisplay() else null
+        val away: View = if (prefs.getBoolean("swap", false)) lcd else keyboard
+        if (display != null && second?.isShowing == true && second?.display?.displayId == display.displayId && away.parent !== root) return
+        for (v in listOf(lcd, keyboard)) if (v.parent !== root || display != null) (v.parent as? ViewGroup)?.removeView(v)
+        second?.dismiss()
+        second = null
+        if (display != null) {
+            val holder = FrameLayout(this).apply { setBackgroundColor(0xFF1B1F1D.toInt()); addView(away) }
+            val s = SecondScreen(this, display, holder, ::dispatchKeyEvent, ::dispatchGenericMotionEvent)
+            try { s.show(); second = s } catch (e: WindowManager.InvalidDisplayException) { holder.removeView(away) }
+        }
+        for (v in listOf(lcd, keyboard)) if (v.parent == null) root.addView(v, 0)
+        arrange()
+    }
+
+    private fun arrange() {
+        val w = root.width
+        val h = root.height
+        if (w == 0 || h == 0) return
+        fun place(v: View, l: Int, t: Int, r: Int, b: Int) {
+            v.layoutParams = FrameLayout.LayoutParams(maxOf(1, r - l), maxOf(1, b - t)).apply { leftMargin = l; topMargin = t }
+        }
+        keyboard.visibility = View.VISIBLE
+        if (second != null) {
+            val whole = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            if (lcd.parent === root) { place(lcd, safe.left, safe.top, w - safe.right, h - safe.bottom); keyboard.layoutParams = whole }
+            else { place(keyboard, safe.left, safe.top, w - safe.right, h - safe.bottom); lcd.layoutParams = whole }
+            return
+        }
+        val left = safe.left
+        val right = w - safe.right
+        val top = safe.top
+        if (!keyboardShown()) {
+            keyboard.visibility = View.GONE
+            place(lcd, left, top, right, h - safe.bottom)
+            return
+        }
+        // The LCD as wide as it can be, leaving the keyboard at least half the height.
+        val lcdH = minOf(((right - left) / LcdScreen.SHAPE).toInt(), (h - top) * 47 / 100)
+        // On a tall phone, the pair sit together with the keys within reach of the thumbs.
+        val keysH = minOf(h - safe.bottom - top - lcdH, ((right - left) * 0.76f).toInt())
+        val split = h - safe.bottom - keysH
+        place(lcd, left, if (split - top - lcdH > lcdH / 2) (top + split - lcdH) / 2 else top, right, if (split - top - lcdH > lcdH / 2) (top + split + lcdH) / 2 else split)
+        place(keyboard, left, split, right, h - safe.bottom)
+    }
+
+    // ------------------------------------------------------------ keys
+
+    private fun tap(vararg codes: Int) {
+        for (c in codes) Native.key(c, true)
+        for (c in codes.reversed()) Native.key(c, false)
+    }
+
+    private fun type(s: String) { for (c in s) Native.type(c.code) }
+
+    private fun special(what: Special, name: String) {
+        when (what) {
+            Special.ON -> openMenu()
+            Special.OFF -> finish()
+            Special.APP -> toast("$name is one of HP's built-in programs. They live in the 200LX's ROM, which Kilobyte Pocket can't use yet")
+            Special.ZOOM -> nextZoom()
+            Special.PRINT -> tap(0x2A, 0x37)
+            Special.BREAK -> tap(0x1D, 0x46)
+            Special.DATE -> type(SimpleDateFormat("dd/MM/yy", Locale.UK).format(Date()))
+            Special.TIME -> type(SimpleDateFormat("HH:mm", Locale.UK).format(Date()))
+            Special.PASTE -> paste()
+            else -> {}
+        }
+    }
+
+    private fun paste() {
+        val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+        val s = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty().take(2000)
+        if (s.isEmpty()) { toast("There's nothing to paste"); return }
+        // A little at a time: DOS only remembers fifteen keys.
+        val step = object : Runnable {
+            var i = 0
+            override fun run() { if (i < s.length && resumed) { Native.type(s[i++].code); handler.postDelayed(this, 45) } }
+        }
+        step.run()
+    }
+
+    /** A real keyboard's key, or a gamepad's button, as a PC key; 0 if it's neither. */
+    private fun codeFor(e: KeyEvent): Int {
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> return 0x48
+            KeyEvent.KEYCODE_DPAD_DOWN -> return 0x50
+            KeyEvent.KEYCODE_DPAD_LEFT -> return 0x4B
+            KeyEvent.KEYCODE_DPAD_RIGHT -> return 0x4D
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> return 0x1C
+            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_ESCAPE -> return 0x01
+            KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_SPACE -> return 0x39
+            KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_TAB -> return 0x0F
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_PAGE_UP -> return 0x49
+            KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_PAGE_DOWN -> return 0x51
+            KeyEvent.KEYCODE_DEL -> return 0x0E
+            KeyEvent.KEYCODE_FORWARD_DEL -> return 0x53
+            KeyEvent.KEYCODE_INSERT -> return 0x52
+            KeyEvent.KEYCODE_MOVE_HOME -> return 0x47
+            KeyEvent.KEYCODE_MOVE_END -> return 0x4F
+            KeyEvent.KEYCODE_SHIFT_LEFT -> return 0x2A
+            KeyEvent.KEYCODE_SHIFT_RIGHT -> return 0x36
+            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> return 0x1D
+            KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> return 0x38
+            KeyEvent.KEYCODE_CAPS_LOCK -> return 0x3A
+            KeyEvent.KEYCODE_SCROLL_LOCK, KeyEvent.KEYCODE_BREAK -> return 0x46
+        }
+        if (e.keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F10) return 0x3B + e.keyCode - KeyEvent.KEYCODE_F1
+        if (e.keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) return LETTERS[e.keyCode - KeyEvent.KEYCODE_A]
+        // Digits by position; with Shift, the character depends on the keyboard's country.
+        if (e.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 && !e.isShiftPressed) return if (e.keyCode == KeyEvent.KEYCODE_0) 0x0B else e.keyCode - KeyEvent.KEYCODE_1 + 2
+        return 0
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        val down = e.action == KeyEvent.ACTION_DOWN
+        val first = down && e.repeatCount == 0
+        if (panel.visibility == View.VISIBLE) {
+            when (e.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> if (down) panel.move(-1)
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (down) panel.move(1)
+                KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_PAGE_UP -> if (down) panel.move(-8)
+                KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_PAGE_DOWN -> if (down) panel.move(8)
+                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (first && !busy) panel.choose()
+                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_L2 -> if (first && !busy) panel.back()
+                else -> return super.dispatchKeyEvent(e)
+            }
+            return true
+        }
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_MODE, KeyEvent.KEYCODE_MENU -> { if (first) openMenu(); return true }
+            KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_R2 -> { if (first) nextZoom(); return true }
+        }
+        val code = codeFor(e)
+        if (code != 0) { Native.key(code, down); return true }
+        val c = e.unicodeChar
+        if (c in 32..126) { if (down) Native.type(c); return true }
+        return super.dispatchKeyEvent(e)
+    }
+
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
+        if (e.source and InputDevice.SOURCE_JOYSTICK != InputDevice.SOURCE_JOYSTICK || e.action != MotionEvent.ACTION_MOVE) return super.dispatchGenericMotionEvent(e)
+        var now = 0
+        for ((ax, ay) in listOf(MotionEvent.AXIS_X to MotionEvent.AXIS_Y, MotionEvent.AXIS_HAT_X to MotionEvent.AXIS_HAT_Y)) {
+            if (e.getAxisValue(ay) < -0.5f) now = now or 1
+            if (e.getAxisValue(ay) > 0.5f) now = now or 2
+            if (e.getAxisValue(ax) < -0.5f) now = now or 4
+            if (e.getAxisValue(ax) > 0.5f) now = now or 8
+        }
+        if (now == stick) return true
+        val open = panel.visibility == View.VISIBLE
+        for ((i, code) in ARROWS.withIndex()) {
+            val bit = 1 shl i
+            if (now and bit == stick and bit) continue
+            val pressed = now and bit != 0
+            if (!open) Native.key(code, pressed) else if (pressed) panel.move(intArrayOf(-1, 1, -8, 8)[i])
+        }
+        stick = now
+        return true
+    }
+
+    companion object {
+        private val ZOOMS = listOf("the whole screen", "medium (53 columns)", "large (40 columns)")
+        private val ARROWS = intArrayOf(0x48, 0x50, 0x4B, 0x4D)
+        private val LETTERS = intArrayOf(0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C)
+    }
+}

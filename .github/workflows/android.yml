@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pete Walton
+# Every push: core tests, the APK, and the APK on the "latest" release, to download
+# straight onto a phone or handheld. It is also tried in an Android emulator, with
+# screenshots on the ci-shots branch. It runs on GitHub's machines: never let a public
+# repository use your own.
+name: Android
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: android
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Core tests
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4
+          ctest --test-dir build --output-on-failure
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        if: env.ANDROID_HOME == ''
+        with: { packages: platform-tools }
+      - name: Build
+        run: |
+          ./gradlew :android:assembleRelease --no-daemon
+          cp android/build/outputs/apk/release/android-release.apk KilobytePocket.apk
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Try it in an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: tests/android-test.sh KilobytePocket.apk
+      - name: Screenshots to the ci-shots branch
+        if: always()
+        run: |
+          [ -d shots ] || exit 0
+          cd shots && git init -q -b ci-shots && git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "Run ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-shots
+      - name: Publish latest release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest KilobytePocket.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Latest build 0.1.${{ github.run_number }} ($(git rev-parse --short HEAD))" \
+            --notes "Open KilobytePocket.apk on your phone or handheld to install it. It installs over the last build."
