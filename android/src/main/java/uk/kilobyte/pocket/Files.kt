@@ -29,7 +29,7 @@ class Folders(private val context: Context) {
 
     /** Whether it's a Jornada's ROM, going by its size, or a zip with one in. */
     fun isRom(f: File): Boolean = f.isFile && when (f.extension.lowercase()) {
-        "zip" -> f.length() > 1L shl 20 && runCatching { ZipFile(f).use { z -> usable(z).any(::romEntry) } }.getOrDefault(false)
+        "zip" -> runCatching { ZipFile(f).use { z -> usable(z).any(::romEntry) } }.getOrDefault(false)
         "bin", "rom" -> f.length() == ROM && marked(f)
         else -> false
     }
