@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pete Walton
+"""Makes a stand-in for a Jornada 720's ROM, for testing without HP's: make-test-rom.py OUT
+It draws stripes on the screen, and turns it green when the pen touches it."""
+import struct, sys
+
+# From 0x80, with the display's registers in the table (offset << 16 | value) at the end:
+#   start: mov r0,#0x48000000
+#    adr r1,table
+#   1: ldr r2,[r1],#4
+#    cmp r2,#0
+#    beq 2f
+#    mov r3,r2,lsr #16
+#    strb r2,[r0,r3]
+#    b 1b
+#   2: mov r7,#0
+#   paint: add r1,r0,#0x200000
+#    mov r3,#0x12c00
+#   3: movs r4,r7
+#    moveq r4,r3,lsl #21
+#    orreq r4,r4,r4,lsr #16
+#    str r4,[r1],#4
+#    subs r3,r3,#1
+#    bne 3b
+#    mov r5,#0x90000000
+#    add r5,r5,#0x40000
+#   4: ldr r6,[r5]
+#    tst r6,#0x200
+#    bne 4b
+#    ldr r7,green
+#    b paint
+#   green: .word 0x05e005e0
+#   table: .word 0x01FC0001, 0x00400005, 0x00470002, 0x00460080, 0
+CODE = [
+    0xE3A00312, 0xE28F1058, 0xE4912004, 0xE3520000, 0x0A000002, 0xE1A03822,
+    0xE7C02003, 0xEAFFFFF9, 0xE3A07000, 0xE2801602, 0xE3A03B4B, 0xE1B04007,
+    0x01A04A83, 0x01844824, 0xE4814004, 0xE2533001, 0x1AFFFFF9, 0xE3A05209,
+    0xE2855701, 0xE5956000, 0xE3160C02, 0x1AFFFFFC, 0xE59F7000, 0xEAFFFFF0,
+    0x05E005E0, 0x01FC0001, 0x00400005, 0x00470002, 0x00460080, 0x00000000]
+
+rom = bytearray(32 << 20)
+struct.pack_into("<I", rom, 0, 0xEA00001E)   # b 0x80
+rom[0x40:0x44] = b"ECEC"
+struct.pack_into(f"<{len(CODE)}I", rom, 0x80, *CODE)
+open(sys.argv[1], "wb").write(rom)

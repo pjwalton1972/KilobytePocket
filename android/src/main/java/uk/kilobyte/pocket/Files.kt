@@ -19,7 +19,52 @@ class Folders(private val context: Context) {
     private val cards = File(machine, "cards")
     fun card(source: File) = File(cards, source.name + if (kind(source) == Kind.IMAGE) "" else ".img")
 
-    fun make() { cards.mkdirs() }
+    private val jornada = File(root, "HP Jornada 720")
+    val jornadaRom = File(jornada, "rom.bin")
+    val jornadaSettings = File(jornada, "settings.bin")
+    /** Its memory, as it was left. */
+    val jornadaMemory = File(jornada, "memory.sav")
+
+    fun make() { cards.mkdirs(); jornada.mkdirs() }
+
+    /** Whether it's a Jornada's ROM, going by its size, or a zip with one in. */
+    fun isRom(f: File): Boolean = f.isFile && when (f.extension.lowercase()) {
+        "zip" -> f.length() > 1L shl 20 && runCatching { ZipFile(f).use { z -> usable(z).any(::romEntry) } }.getOrDefault(false)
+        "bin", "rom" -> f.length() == ROM && marked(f)
+        else -> false
+    }
+
+    private fun romEntry(e: ZipEntry) = e.size == ROM && File(e.name).extension.lowercase() in setOf("bin", "rom")
+    private fun marked(f: File) = runCatching {
+        val mark = ByteArray(4)
+        java.io.RandomAccessFile(f, "r").use { it.seek(0x40); it.readFully(mark) }
+        mark.contentEquals("ECEC".toByteArray())
+    }.getOrDefault(false)
+
+    /** Any in the obvious places. */
+    fun findRoms(): List<File> = listOf(root, jornada, Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS))
+        .flatMap { it.listFiles().orEmpty().toList() }.filter { it != jornadaRom && isRom(it) }.take(5)
+
+    /** Copies a ROM, and the settings chip if it's there, to where we keep them. Returns "" or what went wrong. */
+    fun installRom(source: File): String {
+        val tmp = File(jornada, "rom.new")
+        try {
+            jornada.mkdirs()
+            if (source.extension.lowercase() == "zip") ZipFile(source).use { z ->
+                val entries = usable(z)
+                fun take(to: File, wanted: (ZipEntry) -> Boolean) = entries.firstOrNull(wanted)?.let { e -> z.getInputStream(e).use { i -> to.outputStream().use { o -> i.copyTo(o) } } }
+                take(tmp, ::romEntry) ?: return "There's no 32 MB ROM in that zip"
+                take(jornadaSettings) { it.size == SETTINGS }
+            } else {
+                source.copyTo(tmp, overwrite = true)
+                source.parentFile?.listFiles()?.firstOrNull { it.isFile && it.length() == SETTINGS && it.extension.lowercase() == "bin" }?.copyTo(jornadaSettings, overwrite = true)
+            }
+            if (!marked(tmp)) return "That's the right size, but it isn't a Jornada 720's ROM"
+            return if (tmp.renameTo(jornadaRom)) "" else "Couldn't save the ROM: is the storage full?"
+        } catch (e: Exception) {
+            return "Couldn't read that: it may be damaged, or the storage may be full"
+        } finally { tmp.delete() }
+    }
 
     /** Internal storage, then any SD cards. */
     fun volumes(): List<File> {
@@ -93,6 +138,8 @@ class Folders(private val context: Context) {
 
     companion object {
         private const val LIMIT = 64L shl 20
+        private const val ROM = 32L shl 20
+        private const val SETTINGS = 256L
         private val IMAGES = setOf("img", "ima", "dsk", "flp", "vfd")
         /** Just the file's name, so that another app can't have us write outside our folder. */
         fun safeName(path: String): String {

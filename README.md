@@ -1,7 +1,7 @@
 # Kilobyte Pocket
 
 An emulator for pocket-sized computers, from the maker of [Kilobyte](https://github.com/pjwalton1972/Kilobyte).
-It starts with the **HP 200LX** (1994); the HP Jornada 720 is next.
+So far: the **HP 200LX** (1994) and the **HP Jornada 720** (2000).
 
 Download `KilobytePocket.apk` from the [latest build](https://github.com/pjwalton1972/KilobytePocket/releases/tag/latest).
 
@@ -33,9 +33,26 @@ Tap Shift, Ctrl, Alt or Fn to use it with the next key, or hold it.
 A real keyboard works too. On a gamepad: D-pad for the arrows, A Enter, B Esc, X space, Y Tab, L1 and R1 Page Up
 and Page Down, Select zoom, Start the menu.
 
+## The HP Jornada 720
+
+The whole handheld PC: the 206 MHz StrongARM, 32 MB of memory, the 640x240 colour touchscreen, the keyboard and the
+sound. It runs Windows CE (Handheld PC 2000) and the programs in its ROM: Pocket Office, Internet Explorer, Media
+Player and HP's own.
+
+The ROM is HP's and Microsoft's, so it isn't included, and **you need to supply the 32 MB one from a Jornada 720**, as a
+`.bin` or in a zip. If the 256-byte settings chip (EEPROM) is with it, that's used too. Choose *Computer* in the menu,
+then *HP Jornada 720*. It looks in Downloads and `KilobytePocket`, or you can browse for it.
+
+- Your finger is the pen. Tap an icon twice to open it.
+- The row of pictures on the keyboard opens the main programs. The **on/off** key or Android's Back opens our menu.
+- Its memory is kept when you leave, in `KilobytePocket/HP Jornada 720`, so it carries on where it was.
+- On a gamepad, Select is the Windows key; the rest is as above.
+
+Not done yet: memory cards, the network, and the serial and infrared ports.
+
 ## Computers to come
 
-- HP Jornada 720 (next) and Jornada 690
+- HP Jornada 690
 - Poqet PC
 - NEC PC-8201A and its relatives
 - NEC MobilePro (Windows CE)
@@ -44,18 +61,20 @@ and Page Down, Select zoom, Start the menu.
 
 ## Not done yet
 
-HP's ROM and its built-in programs, HP's zoom modes for DOS programs, expanded memory, the serial and infrared ports,
+For the 200LX: HP's ROM and its built-in programs, HP's zoom modes for DOS programs, expanded memory, the serial and infrared ports,
 printing, save states, and versions for other systems.
 
 ## Building
 
     cmake -B build && cmake --build build && ctest --test-dir build
 
-`build/headless` runs a 200LX with no window; its options are at the top of `tests/headless.cpp`. The Android app
+`build/headless` runs a 200LX with no window, and `build/jornada` a Jornada 720; their options are at the top of
+`tests/headless.cpp` and `tests/jornada.cpp`. The tests use a stand-in for the Jornada's ROM. The Android app
 builds with `./gradlew :android:assembleRelease`.
 
 - `core/lx200.*` the hardware, `core/lx200_bios.cpp` and `bios/bios.asm` the BIOS (`tools/makebios.sh`, needs nasm)
 - `core/i8088.*`, `core/pcdisk.*` from Kilobyte: the CPU, and making FAT disks
+- `core/jornada.*` the Jornada 720, `core/arm.*` its CPU (from GPem) and `core/s1d13506.*` its display chip
 - `android/` the app
 
 HP's own calls were written from their descriptions in Ralf Brown's Interrupt List.

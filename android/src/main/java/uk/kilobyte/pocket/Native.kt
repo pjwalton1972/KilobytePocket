@@ -15,6 +15,17 @@ object Native {
     external fun insertCard(path: String): Int
     external fun eject()
     external fun reset()
+    /** False if that isn't its ROM. It carries on from what's in [state], and saves to it. */
+    external fun openJornada(rom: String, settings: String, state: String): Boolean
+    /** Its reset button, or its memory cleared as well. */
+    external fun restartJornada(clear: Boolean)
+    /** One of the Jornada's own key codes. [key] takes a PC's, whichever computer it is. */
+    external fun jornadaKey(code: Int, down: Boolean)
+    external fun jornadaAsleep(): Boolean
+    /** The pen, as a fraction of the screen. */
+    external fun pen(x: Float, y: Float, down: Boolean)
+    /** The fastest it may go, in percent. */
+    external fun setPace(percent: Int)
     external fun save(): Boolean
     external fun key(code: Int, down: Boolean)
     external fun type(c: Int)

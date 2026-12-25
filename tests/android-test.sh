@@ -57,5 +57,27 @@ adb shell input tap $shift_x $shift_y; adb shell input tap $((W * 3 / 28)) $app_
 adb shell input tap $((W * 7 / 28)) $((H - W * 76 / 100 * 59 / 100)); sleep 1
 adb shell input tap $((W * 5 / 28)) $shift_y; adb shell input tap $((W * 9 / 28)) $shift_y; sleep 2
 shot 9-touch-and-zoom
+# the Jornada, with a stand-in for its ROM
+python3 tests/make-test-rom.py testrom.bin && python3 -m zipfile -c testrom.zip testrom.bin
+adb push testrom.zip /sdcard/Download/testrom.zip
+press() { for k in "$@"; do adb shell input keyevent KEYCODE_$k; done; sleep 1; }
+press BACK; press DPAD_DOWN ENTER; shot 10-computers
+press DPAD_DOWN ENTER; sleep 5; shot 11-needs-rom
+press ENTER; sleep 6; shot 12-jornada
+adb shell input swipe $((W / 2)) $((H / 4)) $((W / 2)) $((H / 4)) 300 || true
+for y in 20 25 30 35 40 45; do adb shell input tap $((W / 2)) $((H * y / 100)); done
+sleep 1; shot 13-touched
+press HOME; sleep 4
+adb shell ls -l "/sdcard/KilobytePocket/HP\ Jornada\ 720/"
+adb shell ls "/sdcard/KilobytePocket/HP\ Jornada\ 720/memory.sav"
+adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity; sleep 5; shot 14-still-green
+press BACK; shot 15-jornada-menu; press BACK
+adb shell settings put system user_rotation 1
+adb shell cmd window user-rotation lock 1 || adb shell wm set-user-rotation lock 1 || true
+sleep 4; shot 16-jornada-landscape
+adb shell settings put system user_rotation 0
+adb shell cmd window user-rotation lock 0 || adb shell wm set-user-rotation lock 0 || true
+sleep 3
+press BACK; press DPAD_DOWN ENTER; press DPAD_UP ENTER; sleep 6; shot 17-back-to-200lx
 adb shell pidof $P
 if adb logcat -d | grep -E "FATAL EXCEPTION|Fatal signal"; then exit 1; fi

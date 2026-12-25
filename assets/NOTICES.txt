@@ -10,6 +10,8 @@ CuteMouse 2.1 beta 4, on the FreeDOS disk (GNU GPL v2 or later). Source: https:/
 
 The screen fonts from SeaVGABIOS 1.16.3 (GNU LGPL v3; fonts by Joseph Gil). Source: https://snapshot.debian.org/package/seabios/1.16.3-2/
 
+The HP Jornada 720 was written with the help of MAME's (BSD 3-clause; by Ryan Holtz) and Linux's (GNU GPL v2) descriptions of its hardware. Sources: https://github.com/mamedev/mame and https://github.com/torvalds/linux
+
 If any of these addresses stops working, ask for a copy of the source and it will be supplied, free, for at least three years after the last release that included the program.
 
-No HP, Microsoft or Lotus software is included. Kilobyte Pocket isn't connected with or endorsed by HP. HP and 200LX are its owner's trademarks, used here to say what is emulated.
+No HP, Microsoft or Lotus software is included: the Jornada needs a ROM that you supply. Kilobyte Pocket isn't connected with or endorsed by HP or Microsoft. HP, 200LX, Jornada and Windows are their owners' trademarks, used here to say what is emulated.

@@ -3,6 +3,7 @@
 // JNI bridge: runs the computer on its own thread, paced by the sound card, and
 // draws straight into the app's Surface. (From GPem's.)
 #include "../../../../core/drives.h"
+#include "../../../../core/jornada.h"
 #include "../../../../core/lx200.h"
 #include <aaudio/AAudio.h>
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #include <jni.h>
@@ -20,13 +22,16 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <zlib.h>
 
 using Clock = std::chrono::steady_clock;
 using Bytes = std::vector<uint8_t>;
 
 namespace {
 
-constexpr int W = Lx200::WIDTH, H = Lx200::HEIGHT;
+static_assert(Lx200::RATE == Jornada::RATE);
+
+struct Picture { std::vector<uint32_t> dots; int w, h; };
 
 Bytes slurp(const std::string& p) {
     std::ifstream f(p, std::ios::binary);
@@ -42,6 +47,34 @@ bool spit(const std::string& p, const Bytes& d) {
     ok = std::fclose(f) == 0 && ok;
     return ok && std::rename(tmp.c_str(), p.c_str()) == 0;
 }
+
+// A state's file: a mark, when it's from, its size, and then it's compressed.
+constexpr uint64_t STATE_MARK = 0x3156532D50424BULL;
+
+Bytes pack(const Bytes& d, uint64_t when) {
+    uLongf n = compressBound(uLong(d.size()));
+    Bytes out(24 + n);
+    const uint64_t head[3] = {STATE_MARK, when, d.size()};
+    std::memcpy(out.data(), head, sizeof head);
+    if (compress2(&out[24], &n, d.data(), uLong(d.size()), 1) != Z_OK) return {};
+    out.resize(24 + n);
+    return out;
+}
+
+Bytes unpack(const Bytes& in, uint64_t& when) {
+    uint64_t head[3] = {};
+    if (in.size() < 24) return {};
+    std::memcpy(head, in.data(), sizeof head);
+    if (head[0] != STATE_MARK || head[2] > (128u << 20)) return {};
+    when = head[1];
+    Bytes d(head[2]);
+    uLongf n = uLongf(d.size());
+    if (uncompress(d.data(), &n, &in[24], uLong(in.size() - 24)) != Z_OK || n != d.size()) return {};
+    return d;
+}
+
+uint64_t wallClock() { return uint64_t(std::time(nullptr)); }
+uint32_t since(uint64_t when) { const uint64_t t = wallClock(); return t > when ? uint32_t(std::min<uint64_t>(t - when, 0x7FFFFFFF)) : 0; }
 
 // Single producer (emulator), single consumer (audio callback).
 class Ring {
@@ -67,6 +100,12 @@ struct Engine {
     std::unique_ptr<Lx200> pc = std::make_unique<Lx200>();
     std::mutex machine;                       // guards pc and the paths
     std::string paths[3];
+    std::unique_ptr<Jornada> jornada;         // when it's that, instead of pc
+    std::string jornadaRom, jornadaState;
+    bool jornadaRan = false;                  // since it was last saved
+    uint64_t pausedAt = 0;                    // or 0 when it's running
+    int topPace = 100;
+    double pace = 100;
     std::mutex saving;
 
     std::mutex state;
@@ -76,7 +115,8 @@ struct Engine {
     std::mutex windowLock;
     ANativeWindow* window = nullptr;
     int madeX = 0, madeY = 0, madeZoom = -1;
-    std::atomic<int> scaleX{1}, scaleY{1}, zoom{0};
+    std::atomic<int> scaleX{1}, scaleY{1}, zoom{0}, sizeX{1}, sizeY{1};
+    std::atomic<bool> colour{false};          // the Jornada's screen
     std::atomic<int> panX{0}, panY{0};        // the corner of what's shown, when zoomed
 
     std::atomic<bool> audioLost{false};
@@ -109,14 +149,23 @@ struct Engine {
         stream = nullptr;
     }
 
-    // What's shown: all of it, 53 columns by 16 lines, or 40 by 12.
-    static int shownW(int z) { return z == 0 ? W : z == 1 ? 424 : 320; }
-    static int shownH(int z) { return z == 0 ? H : z == 1 ? 132 : 100; }
+    // What's shown: all of it, or on the 200LX 53 columns by 16 lines, or 40 by 12.
+    int fullW() const { return colour ? int(Jornada::WIDTH) : int(Lx200::WIDTH); }
+    int fullH() const { return colour ? int(Jornada::HEIGHT) : int(Lx200::HEIGHT); }
+    int zoomNow() const { return colour ? 0 : zoom.load(); }
+    int shownW() const { const int z = zoomNow(); return z == 0 ? fullW() : z == 1 ? 424 : 320; }
+    int shownH() const { const int z = zoomNow(); return z == 0 ? fullH() : z == 1 ? 132 : 100; }
+    void rescale() {
+        auto times = [](int a, int b) { return std::clamp((a + b - 1) / b, 1, 8); };
+        scaleX = times(sizeX, shownW());
+        scaleY = times(sizeY, shownH());
+    }
 
-    void present(const std::vector<uint32_t>& frame) {
+    void present(const Picture& frame) {
         std::lock_guard<std::mutex> l(windowLock);
-        if (!window) return;
-        const int z = zoom, kx = scaleX, ky = scaleY, w = shownW(z), h = shownH(z);
+        const int W = fullW(), H = fullH();
+        if (!window || frame.w != W || frame.h != H) return;
+        const int z = zoomNow() + (colour ? 10 : 0), kx = scaleX, ky = scaleY, w = shownW(), h = shownH();
         if (kx != madeX || ky != madeY || z != madeZoom) {
             ANativeWindow_setBuffersGeometry(window, w * kx, h * ky, WINDOW_FORMAT_RGBX_8888);
             madeX = kx; madeY = ky; madeZoom = z;
@@ -128,7 +177,7 @@ struct Engine {
             uint32_t* out = static_cast<uint32_t*>(b.bits);
             for (int y = 0; y < h; y++) {
                 uint32_t* o = out;
-                const uint32_t* in = &frame[size_t(y0 + y) * W + size_t(x0)];
+                const uint32_t* in = &frame.dots[size_t(y0 + y) * W + size_t(x0)];
                 for (int x = 0; x < w; x++) {
                     const uint32_t c = in[x], v = (c & 0xFF00FF00u) | (c & 0xFF) << 16 | (c >> 16 & 0xFF);
                     for (int i = 0; i < kx; i++) *o++ = v;
@@ -144,10 +193,11 @@ struct Engine {
     int lastX = -1, lastY = -1;
     void follow() {
         int x, y;
-        if (!pc->cursor(x, y) || (x == lastX && y == lastY)) return;
+        const int W = fullW(), H = fullH();
+        if (jornada || !pc->cursor(x, y) || (x == lastX && y == lastY)) return;
         lastX = x; lastY = y;
-        const int z = zoom, w = shownW(z), h = shownH(z);
-        if (!z) return;
+        const int w = shownW(), h = shownH();
+        if (!zoomNow()) return;
         int px = std::clamp(panX.load(), 0, W - w), py = std::clamp(panY.load(), 0, H - h);
         if (x < px + 16) px = x - 64; else if (x + 24 > px + w) px = x + 64 - w;
         if (x + 24 <= w) px = 0;              // back to the margin when the line starts again
@@ -155,20 +205,64 @@ struct Engine {
         panX = std::clamp(px, 0, W - w); panY = std::clamp(py, 0, H - h);
     }
 
-    std::vector<uint32_t> copy() { return {pc->frame(), pc->frame() + W * H}; }
+    Picture copy() {
+        const uint32_t* f = jornada ? jornada->frame() : pc->frame();
+        const int w = fullW(), h = fullH();
+        return {{f, f + w * h}, w, h};
+    }
+
+    // A PC keyboard's key, as the Jornada's.
+    void pcKey(int code, bool down) {
+        static const uint8_t KEYS[0x54] = {
+            0, 0x01, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x2C, 0x51,
+            0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0, 0, 0x4C, 0x72, 0x31, 0x32,
+            0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x4B, 0, 0x53, 0x2B, 0x41, 0x42, 0x43, 0x44,
+            0x45, 0x46, 0x47, 0x48, 0x49, 0x78, 0x5C, 0, 0x65, 0x74, 0, 0x02, 0x03, 0x04, 0x05, 0x06,
+            0x07, 0x08, 0x09, 0x0A, 0x0B, 0, 0, 0x69, 0x5A, 0x5A, 0, 0x69, 0, 0x6B, 0, 0x6B,
+            0x6A, 0x6A, 0, 0x79};
+        if (code < 0 || code >= int(sizeof KEYS) || !KEYS[code]) return;
+        // Home, End, Page Up and Page Down are Alt and an arrow.
+        const bool alt = code == 0x47 || code == 0x49 || code == 0x4F || code == 0x51;
+        if (alt && down) jornada->key(0x65, true);
+        jornada->key(KEYS[code], down);
+        if (alt && !down) jornada->key(0x65, false);
+    }
+
+    // A frame of the Jornada. Its processor runs as fast as this device can manage, up to the
+    // real one's speed; its clocks keep time whatever happens.
+    void runJornada(std::vector<int16_t>& audio) {
+        jornada->setPace(int(pace));
+        const auto t = Clock::now();
+        jornada->runFrame(audio);
+        jornadaRan = true;
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t).count();
+        if (ms > 13) pace *= std::max(0.8, 12.5 / ms);
+        else if (!jornada->idle() && ms < 11) pace *= 1.02;
+        pace = std::clamp(pace, 20.0, double(topPace));
+    }
 
     void loop() {
         const auto period = std::chrono::nanoseconds(16666667);
         auto due = Clock::now();
         std::vector<int16_t> audio;
-        std::vector<uint32_t> picture;
+        Picture picture;
         for (;;) {
             {
                 std::unique_lock<std::mutex> l(state);
                 if (!running) {
                     l.unlock(); closeAudio(); l.lock();
+                    if (!running) {
+                        l.unlock();
+                        { std::lock_guard<std::mutex> m(machine); if (!pausedAt) pausedAt = wallClock(); }
+                        l.lock();
+                    }
                     wake.wait(l, [this] { return running; });
                     l.unlock();
+                    {
+                        std::lock_guard<std::mutex> m(machine);
+                        if (jornada && pausedAt) jornada->passTime(since(pausedAt));
+                        pausedAt = 0;
+                    }
                     openAudio();
                     due = Clock::now();
                 }
@@ -186,7 +280,7 @@ struct Engine {
             {
                 std::lock_guard<std::mutex> l(machine);
                 audio.clear();
-                pc->runFrame(audio);
+                if (jornada) runJornada(audio); else pc->runFrame(audio);
                 follow();
                 picture = copy();
             }
@@ -199,6 +293,17 @@ struct Engine {
     bool save() {
         std::lock_guard<std::mutex> s(saving);
         bool ok = true;
+        Bytes d;
+        std::string to;
+        uint64_t when = 0;
+        {
+            std::lock_guard<std::mutex> l(machine);
+            if (jornada && jornadaRan) { d = jornada->save(); to = jornadaState; when = pausedAt ? pausedAt : wallClock(); jornadaRan = false; }
+        }
+        if (!d.empty()) {
+            d = pack(d, when);
+            if (d.empty() || !spit(to, d)) { ok = false; std::lock_guard<std::mutex> l(machine); jornadaRan = true; }
+        }
         for (int n = 0; n < 3; n++) {
             Bytes d;
             std::string p;
@@ -234,6 +339,7 @@ std::string text(JNIEnv* env, jstring s) {
 // The internal drive: made new from the FreeDOS disk if there isn't one at path.
 JNI(jboolean, openInternal)(JNIEnv* env, jobject, jstring path, jbyteArray freedos) {
     Engine& e = engine();
+    e.save();
     const std::string p = text(env, path);
     Bytes d = slurp(p);
     if (d.empty()) {
@@ -244,8 +350,55 @@ JNI(jboolean, openInternal)(JNIEnv* env, jobject, jstring path, jbyteArray freed
         if (d.empty() || !spit(p, d)) return false;
     }
     std::lock_guard<std::mutex> l(e.machine);
+    e.jornada.reset();
+    e.colour = false;
+    e.rescale();
     e.paths[Lx200::INTERNAL] = p;
     return e.pc->setDisk(Lx200::INTERNAL, std::move(d));
+}
+
+// Switches to the Jornada, where it was left. False if that isn't its ROM.
+JNI(jboolean, openJornada)(JNIEnv* env, jobject, jstring rom, jstring settings, jstring state) {
+    Engine& e = engine();
+    const std::string r = text(env, rom), st = text(env, state);
+    e.save();
+    {
+        std::lock_guard<std::mutex> l(e.machine);
+        if (e.jornada && e.jornadaRom == r && e.jornadaState == st) return true;
+    }
+    auto j = std::make_unique<Jornada>();
+    if (!j->setRom(slurp(r), slurp(text(env, settings)))) return false;
+    const Bytes kept = slurp(st);
+    if (!kept.empty()) {
+        uint64_t when = 0;
+        const Bytes d = unpack(kept, when);
+        // One that won't load is put aside, not written over.
+        if (d.empty() || !j->load(d, since(when))) { std::rename(st.c_str(), (st + ".unreadable").c_str()); j->reset(); }
+    }
+    std::lock_guard<std::mutex> l(e.machine);
+    e.jornada = std::move(j);
+    e.jornadaRom = r;
+    e.jornadaState = st;
+    e.jornadaRan = false;
+    e.pausedAt = wallClock();
+    e.colour = true;
+    e.rescale();
+    return true;
+}
+
+// The reset button, or its memory cleared as well.
+JNI(void, restartJornada)(JNIEnv*, jobject, jboolean clear) {
+    Engine& e = engine();
+    std::lock_guard<std::mutex> l(e.machine);
+    if (!e.jornada) return;
+    if (clear) e.jornada->reset(); else e.jornada->restart();
+}
+JNI(void, jornadaKey)(JNIEnv*, jobject, jint code, jboolean down) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); if (e.jornada) e.jornada->key(code, down); }
+JNI(jboolean, jornadaAsleep)(JNIEnv*, jobject) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); return e.jornada && e.jornada->asleep(); }
+JNI(void, pen)(JNIEnv*, jobject, jfloat x, jfloat y, jboolean down) {
+    Engine& e = engine();
+    std::lock_guard<std::mutex> l(e.machine);
+    if (e.jornada) e.jornada->pen(int(x * float(Jornada::WIDTH)), int(y * float(Jornada::HEIGHT)), down);
 }
 
 // Makes a card from files; names[i] is where files[i] goes. "" if it worked, or what went wrong.
@@ -288,9 +441,10 @@ JNI(void, eject)(JNIEnv*, jobject) {
 
 JNI(void, reset)(JNIEnv*, jobject) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); e.pc->reset(); }
 JNI(jboolean, save)(JNIEnv*, jobject) { return engine().save(); }
-JNI(void, key)(JNIEnv*, jobject, jint code, jboolean down) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); e.pc->key(code, down); }
-JNI(void, type)(JNIEnv*, jobject, jint c) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); if (c > 0 && c < 128) e.pc->type(char(c)); }
+JNI(void, key)(JNIEnv*, jobject, jint code, jboolean down) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); if (e.jornada) e.pcKey(code, down); else e.pc->key(code, down); }
+JNI(void, type)(JNIEnv*, jobject, jint c) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); if (c > 0 && c < 128) { if (e.jornada) e.jornada->type(char(c)); else e.pc->type(char(c)); } }
 JNI(void, setSpeed)(JNIEnv*, jobject, jint n) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); e.pc->setSpeed(n); }
+JNI(void, setPace)(JNIEnv*, jobject, jint percent) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); e.topPace = percent; e.pace = percent; }
 
 JNI(void, setShades)(JNIEnv* env, jobject, jintArray shades) {
     Engine& e = engine();
@@ -308,7 +462,7 @@ JNI(void, setRunning)(JNIEnv*, jobject, jboolean on) {
 
 JNI(void, setSurface)(JNIEnv* env, jobject, jobject surface) {
     Engine& e = engine();
-    std::vector<uint32_t> picture;
+    Picture picture;
     { std::lock_guard<std::mutex> l(e.machine); picture = e.copy(); }
     {
         std::lock_guard<std::mutex> l(e.windowLock);
@@ -320,17 +474,11 @@ JNI(void, setSurface)(JNIEnv* env, jobject, jobject surface) {
 }
 
 // How big the picture is on the display, so that it's drawn at whole multiples and barely softened.
-JNI(void, setSize)(JNIEnv*, jobject, jint w, jint h) {
-    Engine& e = engine();
-    const int z = e.zoom;
-    auto times = [](int a, int b) { return std::clamp((a + b - 1) / b, 1, 8); };
-    e.scaleX = times(w, Engine::shownW(z));
-    e.scaleY = times(h, Engine::shownH(z));
-}
-JNI(void, setZoom)(JNIEnv*, jobject, jint z) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); e.zoom = z; e.lastX = -1; }
+JNI(void, setSize)(JNIEnv*, jobject, jint w, jint h) { Engine& e = engine(); e.sizeX = w; e.sizeY = h; e.rescale(); }
+JNI(void, setZoom)(JNIEnv*, jobject, jint z) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); e.zoom = z; e.lastX = -1; e.rescale(); }
 JNI(void, pan)(JNIEnv*, jobject, jfloat dx, jfloat dy) {
     Engine& e = engine();
-    const int z = e.zoom, w = Engine::shownW(z), h = Engine::shownH(z);
-    e.panX = std::clamp(int(e.panX + dx * float(w)), 0, W - w);
-    e.panY = std::clamp(int(e.panY + dy * float(h)), 0, H - h);
+    const int w = e.shownW(), h = e.shownH();
+    e.panX = std::clamp(int(e.panX + dx * float(w)), 0, e.fullW() - w);
+    e.panY = std::clamp(int(e.panY + dy * float(h)), 0, e.fullH() - h);
 }

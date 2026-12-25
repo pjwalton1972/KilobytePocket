@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+// Runs a Jornada 720 with no window: jornada ROM SETTINGS, then in order:
+//   log (reports what it doesn't know), run FRAMES, tap X Y, hold X Y FRAMES, key CODE, type TEXT, restart,
+//   swap (saves it and loads that into another), load FILE, colour X Y RRGGBB (checks a dot), wav FILE, ppm FILE, where, speed
+#include "../core/jornada.h"
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <memory>
+
+static std::vector<uint8_t> slurp(const char* p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
+
+int main(int argc, char** argv) {
+    auto j = std::make_unique<Jornada>();
+    if (argc < 3 || !j->setRom(slurp(argv[1]), slurp(argv[2]))) { puts("That isn't a Jornada 720 ROM"); return 1; }
+    std::vector<int16_t> audio;
+    int frames = 0;
+    std::vector<int16_t> heard;
+    auto run = [&](int n) { while (n-- > 0) { audio.clear(); j->runFrame(audio); heard.insert(heard.end(), audio.begin(), audio.end()); frames++; } };
+    for (int i = 3; i < argc; i++) {
+        const std::string c = argv[i];
+        auto next = [&] { return i + 1 < argc ? argv[++i] : "0"; };
+        if (c == "log") j->log = [&](const std::string& s) { printf("[%d] %s\n", frames, s.c_str()); };
+        else if (c == "run") run(atoi(next()));
+        else if (c == "tap") { const int x = atoi(next()), y = atoi(next()); j->pen(x, y, true); run(8); j->pen(x, y, false); run(8); }
+        else if (c == "type") for (const char* t = next(); *t; t++) { j->type(*t); run(7); }
+        else if (c == "restart") j->restart();
+        else if (c == "swap") { // saves it, and carries on in another
+            const auto t = std::chrono::steady_clock::now();
+            const auto d = j->save();
+            printf("saved %zu bytes in %.2f s\n", d.size(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count());
+            FILE* f = fopen("jornada.state", "wb"); fwrite(d.data(), 1, d.size(), f); fclose(f);
+            j = std::make_unique<Jornada>();
+            j->setRom(slurp(argv[1]), slurp(argv[2]));
+            if (!j->load(d, 3600)) { puts("wouldn't load"); return 1; }
+        }
+        else if (c == "load") { if (!j->load(slurp(next()), 0)) { puts("wouldn't load"); return 1; } }
+        else if (c == "colour") { // X Y RRGGBB: fails if that dot isn't
+            const int x = atoi(next()), y = atoi(next()); const uint32_t want = uint32_t(strtoul(next(), nullptr, 16)), got = j->frame()[y * Jornada::WIDTH + x] & 0xFFFFFF;
+            if (got != want) { printf("the dot at %d, %d is %06X, not %06X\n", x, y, got, want); return 1; }
+        }
+        else if (c == "quiet") heard.clear();
+        else if (c == "wav") {
+            FILE* f = fopen(next(), "wb");
+            const uint32_t n = uint32_t(heard.size() * 2), h[] = {0x46464952, n + 36, 0x45564157, 0x20746D66, 16, 0x10001, 44100, 88200, 0x100002, 0x61746164, n};
+            fwrite(h, 4, 11, f); fwrite(heard.data(), 2, heard.size(), f); fclose(f);
+            int peak = 0; size_t loud = 0; for (int16_t v : heard) { peak = std::max(peak, abs(v)); loud += abs(v) > 200; }
+            printf("sound: peak %d, %zu loud samples of %zu\n", peak, loud, heard.size());
+        }
+        else if (c == "hold") { const int x = atoi(next()), y = atoi(next()), n = atoi(next()); j->pen(x, y, true); run(n); j->pen(x, y, false); run(30); }
+        else if (c == "key") { const int k = int(strtol(next(), nullptr, 0)); j->key(k, true); run(4); j->key(k, false); run(4); }
+        else if (c == "where") printf("[%d] pc=%08X cpsr=%08X halted=%d idle=%d asleep=%d\n", frames, j->cpu.reg(15), j->cpu.cpsr(), j->cpu.halted(), j->idle(), j->asleep());
+        else if (c == "speed") {
+            const auto t = std::chrono::steady_clock::now(); const auto c0 = j->cpu.cycles();
+            run(300);
+            printf("5 seconds in %.2f, %.0f million clocks\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(), double(j->cpu.cycles() - c0) / 1e6);
+        }
+        else if (c == "ppm") {
+            FILE* f = fopen(next(), "wb");
+            fprintf(f, "P6 640 240 255\n");
+            for (int p = 0; p < 640 * 240; p++) { const uint32_t v = j->frame()[p]; fputc(int(v >> 16 & 255), f); fputc(int(v >> 8 & 255), f); fputc(int(v & 255), f); }
+            fclose(f);
+        }
+    }
+    return 0;
+}
