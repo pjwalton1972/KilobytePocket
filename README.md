@@ -32,6 +32,14 @@ Tap Shift, Ctrl, Alt or Fn to use it with the next key, or hold it.
 A real keyboard works too. On a gamepad: D-pad for the arrows, A Enter, B Esc, X space, Y Tab, L1 and R1 Page Up
 and Page Down, Select zoom, Start the menu.
 
+## Computers to come
+
+- HP Jornada 720 (next) and Jornada 690
+- Poqet PC
+- NEC's pocket computers
+- OpenPandora
+- Others being considered: Psion Organiser II and Series 3/5/MX, Cambridge Z88, Amstrad NC100 and NC200
+
 ## Not done yet
 
 HP's ROM and its built-in programs, HP's graphics calls (INT 5Fh), expanded memory, the serial and infrared ports,
