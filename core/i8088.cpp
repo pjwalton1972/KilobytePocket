@@ -210,6 +210,70 @@ void I8088::divideError() {
 
 // ------------------------------------------------------------------ main loop
 
+#ifdef I8088_FLAT
+// The common instructions are done by the ARM code that dos5mx/makecore.py makes; the rest are done here.
+extern "C" int core86_run(I8088* cpu, int jumps);      // 1: the next one is for us, 2: look for interrupts
+extern "C" int core86_one(I8088* cpu, int jumps);
+
+void I8088::toFast() {
+    uint8_t* const f = bus->flat;
+    fast.flat = f;
+    fast.irq = &bus->attention;
+    fast.es = f + (sr[ES] << 4); fast.cs = f + (sr[CS] << 4); fast.ss = f + (sr[SS] << 4); fast.ds = f + (sr[DS] << 4);
+    const uint32_t v = flags;
+    fast.nzcv = (v & (SF | ZF)) << 24 | (~v & CF) << 29 | (v & OF) << 17;
+    fast.last = (~v & PF) << 14 | (v & AF);
+}
+
+void I8088::fromFast() {
+    const uint32_t f = fast.nzcv, l = fast.last;
+    uint32_t p = l >> 16;
+    p ^= p >> 4; p ^= p >> 2; p ^= p >> 1;
+    flags = uint16_t((flags & ~(CF | PF | AF | ZF | SF | OF)) | (f >> 24 & (SF | ZF)) | (~f >> 29 & CF) | (f >> 17 & OF)
+                     | (~p & 1) << 2 | ((l ^ l >> 16) & AF));
+}
+
+void I8088::plain() {
+    startIp = ip;
+    segOverride = -1;
+    rep = 0;
+    uint8_t op;
+    for (;;) {
+        op = fetch();
+        if (op >= 0x26) {
+            if (op <= 0x3E && (op & 0xE7) == 0x26) { segOverride = (op >> 3) & 3; continue; }
+            if ((op & 0xFC) == 0xF0) { if (op & 2) rep = op - 0xF1; continue; }
+        }
+        break;
+    }
+    const uint16_t after = ip;
+    execute(op);
+    if (rep && ip == startIp && ((op >= 0xA4 && op <= 0xA7) || (op >= 0xAA && op <= 0xAF))) {      // a few more while we're here
+        bool more = true;
+        for (int i = 0; i < 100 && more; i++) more = stringOp(op);
+        if (!more) ip = after;
+    }
+}
+
+void I8088::run(int n) {
+    while (n-- > 0) {
+        if (halted || (bus->attention && (flags & IF)) || inhibitIrq || nmiPending || (flags & TF)) { step(); if (halted) return; continue; }
+        toFast();
+        const int more = core86_run(this, n);
+        fromFast();
+        if (!more) return;
+        n = fast.left;
+        if (more == 1) plain();
+    }
+}
+
+int I8088::compare(bool quick) {
+    if (quick) { toFast(); const int more = core86_one(this, 1); fromFast(); if (more != 1) return 1; }
+    plain();
+    return 0;
+}
+#endif
+
 int I8088::step() {
     cyc = 0;
     if (nmiPending) {

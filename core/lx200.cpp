@@ -10,7 +10,11 @@
 Lx200::Lx200() : cpu(this) {
     cpu.i186 = true;
     cpu.wordPenalty = 0;                             // a 16-bit bus
+    memset(space, 0xFF, sizeof space);
     memset(rom, 0, sizeof rom);
+#ifdef I8088_FLAT
+    flat = space;
+#endif
     for (const BiosRun& r : BIOS_RUNS) memcpy(rom + r.at, r.data, r.len);
     memcpy(rom + 0xFA6E, FONT8, 1024);
     memcpy(rom + 0xE000, FONT8 + 1024, 1024);
@@ -54,6 +58,7 @@ void Lx200::irq(int n, bool on) {
     const uint8_t bit = uint8_t(1 << n);
     if (on && !(pic.lines & bit)) pic.irr |= bit;    // edge triggered
     if (on) pic.lines |= bit; else pic.lines &= uint8_t(~bit);
+    noticed();
 }
 
 bool Lx200::intr() {
@@ -68,6 +73,7 @@ uint8_t Lx200::inta() {
     for (int i = 0; i < 8; i++) if (want & (1 << i)) {
         pic.irr &= uint8_t(~(1 << i));
         pic.isr |= uint8_t(1 << i);
+        noticed();
         return uint8_t(pic.vector + i);
     }
     return uint8_t(pic.vector + 7);
@@ -204,8 +210,7 @@ uint8_t Lx200::in(uint16_t port) {
     return 0xFF;
 }
 
-void Lx200::out(uint16_t port, uint8_t v) {
-    if (port >= 0xE0 && port <= 0xEE) { if (cpu.sr[I8088::CS] == 0xF000) service(port - 0xE0); return; }
+void Lx200::picWrite(uint16_t port, uint8_t v) {
     switch (port) {
         case 0x20:
             if (v & 0x10) { pic.icw1 = v; pic.step = 1; pic.imr = pic.isr = pic.irr = pic.readIsr = 0; }
@@ -219,6 +224,13 @@ void Lx200::out(uint16_t port, uint8_t v) {
             else if (pic.step == 3) pic.step = 0;
             else pic.imr = v;
             return;
+    }
+}
+
+void Lx200::out(uint16_t port, uint8_t v) {
+    if (port >= 0xE0 && port <= 0xEE) { if (cpu.sr[I8088::CS] == 0xF000) service(port - 0xE0); return; }
+    if (port == 0x20 || port == 0x21) { picWrite(port, v); noticed(); return; }
+    switch (port) {
         case 0x40: case 0x41: case 0x42: case 0x43: pitWrite(port & 3, v); return;
         case 0x61:
             if ((v & 0x80) && !(portB & 0x80)) { kbFull = false; irq(1, false); }

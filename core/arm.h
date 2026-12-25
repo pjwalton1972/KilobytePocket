@@ -70,6 +70,7 @@ public:
     void setPageTables(u32 ttb) { ttb_ = ttb; dacr_ = 1; control_ |= 0x1005; flushTlb(); }
     void spend(u32 clocks) { cycles_ += clocks; }
     u64 cycles() const { return cycles_; }
+    u64 rested() const { return rested_; }           // of those, how many were spent halted
     bool halted() const { return halted_; }
     u32 faultStatus() const { return dfsr_; }
     u32 faultAddress() const { return far_; }
@@ -161,7 +162,7 @@ private:
     bool thumb_ = false, intr_ = false, halted_ = false, irqLine_ = false, fiqLine_ = false;
     u32 ifMask_ = 0xC0, mode_ = SVC;
     int bank_ = 0;
-    u64 cycles_ = 0, stopAt_ = 0;
+    u64 cycles_ = 0, stopAt_ = 0, rested_ = 0;
 
     // Banks: 0 usr/sys, 1 fiq, 2 irq, 3 svc, 4 abt, 5 und
     u32 bank13_[6] = {}, bank14_[6] = {}, spsr_[6] = {};
@@ -185,6 +186,17 @@ private:
     int victims_[2][8][64];
     u8 next_way_[2][8] = {};
     u32 fetchLine_ = ~0u, ratio_ = 1;
+
+    // The ARM710T's own timings: three clocks for a load and two for a store, one 8 KB cache for
+    // code and data (128 sets of four 16-byte lines), and a write buffer. Memory's part of it comes
+    // from Bus::timing: fill for a line, read and write for a word.
+    const bool arm7_;
+    u32 small_[128][4];
+    u32 smallNext_ = 0;
+    u64 writesDone_ = 0;
+    void smallAccess(u32 va, bool cached, u32 read, u32 fill);
+    void smallWrite(u32 write);
+    bool fetchBack_ = false;
     int fetchCached_ = -1;
     u8 fetchRead_ = 1, fetchFill_ = 1;
 };

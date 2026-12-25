@@ -82,6 +82,15 @@ void Psion5mx::restart() {
     draw();
 }
 
+bool Psion5mx::startImage(const std::vector<uint8_t>& image, uint32_t offset) {
+    if (image.empty() || offset > RAM_SIZE || image.size() > RAM_SIZE - offset) return false;
+    if (rom.empty()) rom.assign(16u << 20, 0xFF);
+    reset();
+    memcpy(&ram[offset], image.data(), image.size());
+    cpu.setReg(15, 0xC0000000u + offset);
+    return true;
+}
+
 void Psion5mx::setClock(uint32_t t) { today = t - EPOCH_2000; todayAt = now; }
 
 void Psion5mx::passTime(uint32_t seconds) {

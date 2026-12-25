@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+#include "hardware.h"
+#include <cstring>
+
+namespace hw {
+namespace {
+// The palette and then the dots, as Windermere's screen wants them.
+alignas(16) uint8_t shown[32 + LINE * HEIGHT];
+uint32_t total = 0, last = 0;
+
+enum { INTRSR = 0x504, INTENS = 0x508, INTENC = 0x50C, TINT = 1 << 11 };
+
+volatile uint8_t& etna(int r) { return *reinterpret_cast<volatile uint8_t*>(0x20000000u + uint32_t(r)); }
+volatile uint8_t& port(int p) { return *reinterpret_cast<volatile uint8_t*>(0x48000000u + uint32_t(p)); }
+volatile uint16_t& data() { return *reinterpret_cast<volatile uint16_t*>(0x4C000000u); }
+volatile uint8_t& attribute(uint32_t a) { return *reinterpret_cast<volatile uint8_t*>(0x40000000u + a); }
+
+void pause(uint32_t ms) { const uint32_t t = ticks(); while (ticks() - t < ms * (TIMER / 1000)) {} }
+uint32_t sectors = 0;
+
+bool ready(uint8_t want, uint32_t ms) {
+    const uint32_t t = ticks();
+    for (;;) {
+        const uint8_t s = port(7);
+        if (!(s & 0x80)) { if (s & 1) return false; if ((s & want) == want) return true; }
+        if (ticks() - t > ms * (TIMER / 1000)) return false;
+    }
+}
+}
+
+uint8_t* screen = shown + 32;
+
+void start() {
+    reg(INTENC) = 0xFFFF;
+    reg(0x404) = reg(0x404) | 4;                 // full speed
+    memset(shown, 0, sizeof shown);
+    static const uint8_t GREYS[4] = {0, 5, 10, 15};
+    for (int i = 0; i < 4; i++) shown[i * 2] = GREYS[i];
+    shown[1] = 0x10;                             // two bits a dot
+    reg(0x210) = reinterpret_cast<uint32_t>(shown);
+    reg(0x200) = reg(0x200) | 1;
+    reg8(0xE0C) = reg8(0xE0C) | 0x64;            // power for the screen and the card
+    reg(0xC20) = 0xFFFF;                         // timer 2 runs freely
+    reg(0xC28) = 0xC8;
+    last = reg(0xC24) & 0xFFFF;
+    reg(0x418) = 1;
+    reg(INTENS) = TINT;
+}
+
+uint32_t ticks() {
+    const uint32_t v = reg(0xC24) & 0xFFFF;
+    total += last >= v ? last - v : last + 0xFFFF - v;
+    last = v;
+    return total;
+}
+
+void rest() { reg(0x408) = 0; asm volatile("nop\nnop\nnop"); }
+bool tick() { if (!(reg(INTRSR) & TINT)) return false; reg(0x418) = 0; return true; }
+uint32_t clock() {
+    for (;;) { const uint32_t h = reg(0xD04) & 0xFFFF, l = reg(0xD00) & 0xFFFF; if ((reg(0xD04) & 0xFFFF) == h) return h << 16 | l; }
+}
+bool charging() { return reg(0x400) & 0x80; }
+
+void keys(uint8_t columns[8]) {
+    // All of them at once first: usually nothing's down.
+    reg8(0xE28) = 0;
+    if (!(reg8(0xE00) & 0x7F)) { memset(columns, 0, 8); return; }
+    for (int c = 0; c < 8; c++) {
+        reg8(0xE28) = uint8_t(8 | c);
+        for (int i = 0; i < 4; i++) { const uint8_t wait = reg8(0xE28); (void)wait; }           // for the wires to settle
+        columns[c] = reg8(0xE00) & 0x7F;
+    }
+    reg8(0xE28) = 0;
+}
+
+void off() {
+    beep(0);
+    cardRest();
+    uint8_t k[8];
+    auto any = [&] { keys(k); for (uint8_t c : k) if (c) return true; return false; };
+    while (any()) rest(), tick();
+    const uint8_t power = reg8(0xE0C);
+    reg8(0xE0C) = power & ~4;                    // the screen first
+    reg(0x200) = reg(0x200) & ~1u;
+    reg(INTENC) = 0xFFFF;
+    reg(0x40C) = 0;
+    asm volatile("nop\nnop\nnop\nnop");
+    reg(0x41C) = 0;
+    reg(INTENS) = TINT;
+    reg(0x200) = reg(0x200) | 1;
+    reg8(0xE0C) = power;
+    last = reg(0xC24) & 0xFFFF;
+    while (any()) rest(), tick();                // the key that woke it isn't for DOS
+    if (sectors) cardStart();
+}
+
+void beep(uint32_t hertz) {
+    if (hertz < 20 || hertz > 12000) { reg(0xC40) = 0; reg(0xC08) = 0; return; }
+    reg(0xC00) = TIMER / 2 / hertz;
+    reg(0xC08) = 0xC8;
+    reg(0xC40) = 2;
+}
+
+// ------------------------------------------------------------ the CompactFlash card, as EPOC starts it
+
+bool cardStart() {
+    sectors = 0;
+    etna(15) = 0x10; etna(12) = 0x80; etna(8) = 0x3F; etna(7) = 0;
+    if (etna(9) & 3) return false;               // nothing in the slot
+    reg8(0xE04) = reg8(0xE04) & 0x7F;            // power
+    pause(20);
+    etna(11) = 1; etna(11) = 3; pause(1); etna(11) = 1;          // reset
+    pause(20);
+    for (uint32_t t = ticks(); !(etna(9) & 0x80);) if (ticks() - t > TIMER * 2) return false;
+    etna(13) = 0x68; etna(11) = 0x61;
+    attribute(0x200) = 0x41;                     // sixteen ports
+    etna(11) = 0x41;
+    pause(2);
+    port(14) = 2;                                // no interrupts: we wait for it
+    port(6) = 0xE0;
+    if (!ready(0x40, 3000)) return false;
+    port(7) = 0xEC;
+    if (!ready(0x48, 1000)) return false;
+    uint16_t id[256];
+    for (uint16_t& w : id) w = data();
+    sectors = id[60] | uint32_t(id[61]) << 16;
+    return sectors != 0;
+}
+
+uint32_t cardSectors() { return sectors; }
+
+bool cardSector(uint32_t n, uint8_t* p, bool write) {
+    if (n >= sectors || !ready(0x40, 1000)) return false;
+    port(2) = 1;
+    port(3) = uint8_t(n); port(4) = uint8_t(n >> 8); port(5) = uint8_t(n >> 16);
+    port(6) = uint8_t(0xE0 | (n >> 24 & 15));
+    port(7) = write ? 0x30 : 0x20;
+    if (!ready(0x48, 3000)) return false;
+    if (write) {
+        for (int i = 0; i < 512; i += 2) data() = uint16_t(p[i] | p[i + 1] << 8);
+        return ready(0x40, 3000);
+    }
+    for (int i = 0; i < 512; i += 2) { const uint16_t v = data(); p[i] = uint8_t(v); p[i + 1] = uint8_t(v >> 8); }
+    return true;
+}
+
+void cardRest() { if (sectors && ready(0x40, 100)) port(7) = 0xE0; }
+}

@@ -79,7 +79,7 @@ void Lx200::start() {
     setWord(0x410, 0x0021);                          // one floppy drive, 80 column CGA
     setWord(0x413, 640);
     setWord(0x41A, 0x1E); setWord(0x41C, 0x1E); setWord(0x480, 0x1E); setWord(0x482, 0x3E);
-    ram[0x475] = uint8_t(!disks[INTERNAL].data.empty() + (!disks[INTERNAL].data.empty() && !disks[BIGCARD].data.empty()));
+    ram[0x475] = uint8_t(disks[INTERNAL].there() + (disks[INTERNAL].there() && disks[BIGCARD].there()));
     const std::time_t clock = std::time(nullptr);
     std::tm tm{};
     localtime_r(&clock, &tm);
@@ -90,6 +90,7 @@ void Lx200::start() {
     pitWrite(3, 0xB6); pitWrite(2, 0x33); pitWrite(2, 0x05);
     out(0x20, 0x13); out(0x21, 0x08); out(0x21, 0x09);
     pic.imr = 0xBC;                                  // the timer, the keyboard and the disk
+    noticed();
     portB = 0x48;
     setMode(3);
 }
@@ -314,14 +315,24 @@ bool Lx200::setDisk(int n, std::vector<uint8_t> image) {
         cardChanged = true;
     } else {
         if (!isHardDisk(d.data)) return false;
-        for (int i = 0; i < 4 && !d.spt; i++) {
-            const uint8_t* e = &d.data[size_t(0x1BE + i * 16)];
-            if (e[4] && (e[6] & 63)) { d.heads = e[5] + 1; d.spt = e[6] & 63; }
-        }
-        if (!d.spt) return false;
-        d.cyls = int(std::min<size_t>(1024, size / (size_t(d.heads) * size_t(d.spt) * 512)));
+        disks[n] = Disk();
+        if (!geometry(n, d.data.data(), size)) return false;
+        d.cyls = disks[n].cyls; d.heads = disks[n].heads; d.spt = disks[n].spt;
     }
     disks[n] = std::move(d);
+    return true;
+}
+
+// The shape that a hard disk's partitions were made for.
+bool Lx200::geometry(int n, const uint8_t* mbr, size_t size) {
+    Disk& d = disks[n];
+    d.spt = 0;
+    for (int i = 0; i < 4 && !d.spt; i++) {
+        const uint8_t* e = mbr + 0x1BE + i * 16;
+        if (e[4] && (e[6] & 63)) { d.heads = e[5] + 1; d.spt = e[6] & 63; }
+    }
+    if (!d.spt) return false;
+    d.cyls = int(std::min<size_t>(1024, size / (size_t(d.heads) * size_t(d.spt) * 512)));
     return true;
 }
 
@@ -337,7 +348,7 @@ void Lx200::diskService() {
     if (fn == 0x01) { const uint8_t s = diskStatus; setAh(s); callerFlag(I8088::CF, s != 0); return; }
     if (n < 0) { done(fn == 0x08 || fn == 0x15 ? 0x01 : 0x80); if (fn == 0x15) setAh(0); return; }
     Disk& d = disks[n];
-    const bool there = !d.data.empty();
+    const bool there = d.there();
     uint16_t* r = cpu.r;
     switch (fn) {
         case 0x00: case 0x0D: done(0); return;
@@ -348,7 +359,14 @@ void Lx200::diskService() {
             if (!sector || sector > d.spt || head >= d.heads || cyl >= d.cyls) { setAl(0); done(0x04); return; }
             size_t at = size_t((cyl * d.heads + head) * d.spt + sector - 1) * 512;
             int k = 0;
-            for (; k < count && at + 512 <= d.data.size(); k++, at += 512) for (int i = 0; i < 512; i++) {
+            if (d.outside) {
+                for (; k < count && at + 512 <= d.size(); k++, at += 512) {
+                    uint8_t b[512];
+                    if (fn == 3) for (int i = 0; i < 512; i++) b[i] = read(cpu.linear(I8088::ES, uint16_t(r[I8088::BX] + k * 512 + i)));
+                    if (fn != 4 && !driveSector(n, uint32_t(at / 512), b, fn == 3)) break;
+                    if (fn == 2) for (int i = 0; i < 512; i++) write(cpu.linear(I8088::ES, uint16_t(r[I8088::BX] + k * 512 + i)), b[i]);
+                }
+            } else for (; k < count && at + 512 <= d.data.size(); k++, at += 512) for (int i = 0; i < 512; i++) {
                 const uint32_t a = cpu.linear(I8088::ES, uint16_t(r[I8088::BX] + k * 512 + i));
                 if (fn == 2) write(a, d.data[at + size_t(i)]);
                 else if (fn == 3) d.data[at + size_t(i)] = read(a);
@@ -360,6 +378,7 @@ void Lx200::diskService() {
         }
         case 0x05: {                                 // format a track: the sectors are always there, so blank them
             if (!there) { done(0x80); return; }
+            if (d.outside) { done(0x01); return; }
             const int cyl = cpu.r8(5) | (cpu.r8(1) & 0xC0) << 2, head = cpu.r8(6);
             if (head >= d.heads || cyl >= d.cyls) { done(0x04); return; }
             memset(&d.data[size_t((cyl * d.heads + head) * d.spt) * 512], 0xF6, size_t(d.spt) * 512);
@@ -400,11 +419,13 @@ void Lx200::diskService() {
 bool Lx200::boot() {
     int n = INTERNAL;
     uint8_t dl = 0x80;
-    if (disks[n].data.empty()) { n = CARD; dl = 0; }
-    const auto& d = disks[n].data;
-    if (d.size() < 512 || d[510] != 0x55 || d[511] != 0xAA) return false;
+    if (!disks[n].there()) { n = CARD; dl = 0; }
+    uint8_t d[512];
+    if (disks[n].outside) { if (!driveSector(n, 0, d, false)) return false; }
+    else { if (disks[n].data.size() < 512) return false; memcpy(d, disks[n].data.data(), 512); }
+    if (d[510] != 0x55 || d[511] != 0xAA) return false;
     cardChanged = false;
-    memcpy(ram + 0x7C00, d.data(), 512);
+    memcpy(ram + 0x7C00, d, 512);
     for (int i = 0; i < 4; i++) cpu.sr[i] = 0;
     cpu.r[I8088::SP] = 0x7C00;
     cpu.r[I8088::DX] = dl;

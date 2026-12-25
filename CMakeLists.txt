@@ -34,3 +34,13 @@ add_test(NAME makepsionrom COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tes
 add_test(NAME psion COMMAND psion psionrom.bin run 30 colour 300 100 353C30 tap 300 100 colour 300 100 3E4638 swap colour 300 100 3E4638 run 10 colour 300 100 3E4638)
 set_tests_properties(makerom makepsionrom PROPERTIES FIXTURES_SETUP rom)
 set_tests_properties(jornada psion PROPERTIES FIXTURES_REQUIRED rom)
+
+# The Series 5mx's own DOS (dos5mx) has a PC processor in ARM code: checked against ours, if there's an assembler.
+find_program(ARM_GCC arm-none-eabi-gcc)
+if(ARM_GCC AND UNIX)
+    add_executable(core86 tests/core86.cpp core/arm.cpp)
+    add_test(NAME makecore86 COMMAND sh ${CMAKE_SOURCE_DIR}/dos5mx/core.sh ${CMAKE_BINARY_DIR}/core86.bin)
+    add_test(NAME core86 COMMAND core86 core86.bin 3000000)
+    set_tests_properties(makecore86 PROPERTIES FIXTURES_SETUP core86)
+    set_tests_properties(core86 PROPERTIES FIXTURES_REQUIRED core86)
+endif()

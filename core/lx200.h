@@ -53,11 +53,19 @@ public:
     // For the tests: the screen's text.
     std::string text() const;
 
-private:
+protected:
+    // For a machine with real drives: a sector to or from disk n, if its Disk says it's outside.
+    virtual bool driveSector(int n, uint32_t at, uint8_t* p, bool write) { (void)n; (void)at; (void)p; (void)write; return false; }
+    bool geometry(int n, const uint8_t* mbr, size_t size);
     I8088 cpu;
-    uint8_t ram[0xA0000];
-    uint8_t vram[0x4000];
-    uint8_t rom[0x10000];
+#ifdef I8088_FLAT
+    alignas(4096) uint8_t space[0x110000];           // and what's past the end, which there's no time to check for
+#else
+    uint8_t space[0x100000];                         // all that the processor can see
+#endif
+    uint8_t (&ram)[0xA0000] = reinterpret_cast<uint8_t (&)[0xA0000]>(space[0]);
+    uint8_t (&vram)[0x4000] = reinterpret_cast<uint8_t (&)[0x4000]>(space[0xB8000]);
+    uint8_t (&rom)[0x10000] = reinterpret_cast<uint8_t (&)[0x10000]>(space[0xF0000]);
     uint8_t* bda = ram + 0x400;                      // the BIOS's data area
     uint32_t fb[WIDTH * HEIGHT];
     uint32_t shades[4] = {0xFFA3A67C, 0xFF7E8161, 0xFF575A45, 0xFF23261D};
@@ -66,6 +74,9 @@ private:
 
     struct Disk {
         std::vector<uint8_t> data;
+        uint32_t outside = 0;                        // or it's elsewhere, and has this many sectors
+        bool there() const { return outside || !data.empty(); }
+        size_t size() const { return outside ? size_t(outside) * 512 : data.size(); }
         int cyls = 0, heads = 0, spt = 0;
         bool dirty = false;
     } disks[3];
@@ -74,6 +85,12 @@ private:
 
     struct Pic { uint8_t irr, isr, imr, vector, step, icw1, readIsr, lines; } pic{};
     void irq(int n, bool level);
+    void picWrite(uint16_t port, uint8_t v);
+#ifdef I8088_FLAT
+    void noticed() { attention = intr(); }
+#else
+    void noticed() {}
+#endif
     struct Pit { uint16_t reload, count, latch; uint8_t mode, rw, low; bool high, readHigh, latched, gate, out, on; } pit[3]{};
     int64_t pitFrac = 0;
     void pitWrite(int port, uint8_t v);

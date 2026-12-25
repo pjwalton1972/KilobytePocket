@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+// A DOS PC on a bare Psion Series 5mx: Kilobyte Pocket's 200LX, with real hardware under it. Everything
+// is arranged round the batteries: the processor is stopped whenever DOS is waiting, the screen is only
+// drawn where it has changed, and it switches itself off when it's left alone.
+#include "../core/lx200.h"
+#include "../core/font8x8.inc"
+#include "hardware.h"
+#include <cstring>
+#include <sys/time.h>
+
+extern "C" {
+extern char end, __heap_end;
+void* __dso_handle = nullptr;
+void _init() {}
+void _fini() {}
+void* _sbrk(int n) { static char* at = &end; char* r = at; if (at + n > &__heap_end) return reinterpret_cast<void*>(-1); at += n; return r; }
+int _gettimeofday(timeval* t, void*) { t->tv_sec = time_t(hw::clock()) + 946684800; t->tv_usec = 0; return 0; }
+void _exit(int) { for (;;) hw::rest(); }
+int _kill(int, int) { return -1; }
+int _getpid() { return 1; }
+int _write(int, const char*, int n) { return n; }
+int _read(int, char*, int) { return 0; }
+int _close(int) { return -1; }
+int _lseek(int, int, int) { return 0; }
+int _fstat(int, void*) { return -1; }
+int _isatty(int) { return 1; }
+}
+
+// For the tests: how many batches of instructions there have been, and how often it has rested.
+extern "C" { volatile uint32_t batches, rests; }
+
+namespace {
+constexpr int OFF_AFTER = 3 * 60 * 64;           // ticks: three minutes
+
+class Dos : public Lx200 {
+public:
+    void begin() {
+        if (hw::cardStart()) {
+            uint8_t mbr[512];
+            const uint32_t n = hw::cardSectors();
+            if (hw::cardSector(0, mbr, false) && geometry(INTERNAL, mbr, size_t(n) * 512)) disks[INTERNAL].outside = n;
+        }
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t two = 0, one = 0;
+            for (int b = 0; b < 8; b++) if (i >> (7 - b) & 1) two |= 3u << (b * 2);
+            for (int b = 0; b < 4; b++) { const uint32_t c = i >> (6 - b * 2) & 3; one |= (c | c << 2) << (b * 4); }
+            fine[i] = uint16_t(two); wide[i] = uint16_t(one);
+        }
+        memset(was, 0xFF, sizeof was);
+        last = hw::ticks();
+    }
+
+    [[noreturn]] void go() {
+        for (;;) {
+            cpu.run(150);
+            batches = batches + 1;
+            passed();
+            if (hw::tick()) sixtyFourth();
+            if (cpu.halted && !attention) { hw::rest(); rests = rests + 1; }
+            else if (askedFor > 40 && asked) doze();
+        }
+    }
+
+protected:
+    bool driveSector(int, uint32_t at, uint8_t* p, bool write) override { quiet = 0; return hw::cardSector(at, p, write); }
+
+    uint8_t in(uint16_t port) override {
+        if (port == 0x3DA) { beam++; return uint8_t(0xF0 | (beam & 1) | (beam & 32 ? 9 : 0)); }
+        return Lx200::in(port);
+    }
+    void out(uint16_t port, uint8_t v) override {
+        Lx200::out(port, v);
+        if (port == 0x61 || port == 0x42) sound();
+    }
+
+private:
+    uint16_t fine[256], wide[256];
+    uint8_t was[0x4000];
+    uint32_t last = 0, fraction = 0, tone = 0;
+    uint32_t moves = 0;                          // of the keys
+    int beam = 0, ticksOn = 0, quiet = 0, askedFor = 0, notAsked = 0;
+    uint8_t held[8] = {};
+    int again = 0, againWait = 0;                // the key that's repeating
+    unsigned wasStart = 0; uint8_t wasMode = 0; int wasCursor = -1; bool wasBlink = false;
+
+    void sound() {
+        const uint32_t t = (portB & 3) == 3 && pit[2].on ? uint32_t(PIT_CLOCK) / (pit[2].reload ? pit[2].reload : 65536u) : 0;
+        if (t != tone) { tone = t; hw::beep(t); }
+    }
+
+    // Some programs never wait: they ask for a key over and over. If that's all this one has been
+    // doing, and nothing on the screen has changed, it can wait till a key is pressed, or a quarter of
+    // a second in case there's something else it does now and then. Interrupts are still seen to, and
+    // it's left as it was found.
+    void doze() {
+        const uint32_t held0 = moves;
+        for (int n = 0; n < 16 && moves == held0;) {
+            if (attention) {
+                if (!(cpu.flags & I8088::IF)) return;
+                const uint16_t cs = cpu.sr[I8088::CS], ip = cpu.ip, sp = cpu.r[I8088::SP];
+                int left = 5000;
+                do cpu.step(); while (--left && !(cpu.ip == ip && cpu.sr[I8088::CS] == cs && cpu.r[I8088::SP] == sp));
+                if (!left) return;
+                continue;
+            }
+            hw::rest();
+            rests = rests + 1;
+            passed();
+            if (hw::tick()) { sixtyFourth(true); n++; }
+        }
+    }
+
+    // Real time, for the PC's timers.
+    void passed() {
+        const uint32_t t = hw::ticks(), d = t - last;
+        last = t;
+        // 1193182 to 512000 is very nearly 2.33043.
+        fraction += d * 9545;
+        const uint32_t n = fraction >> 12;
+        fraction &= 4095;
+        now += int64_t(d) * CLOCK / int64_t(hw::TIMER);
+        while (true) { pitTick(0, int(n)); break; }
+        pitTick(2, int(n));
+        if (kbGap > 0) kbGap--;
+        else if (!kbFull && !kbQueue.empty() && !(portB & 0x80)) {
+            kbLatch = kbQueue.front();
+            kbQueue.erase(kbQueue.begin());
+            kbFull = true;
+            kbGap = 4;
+            irq(1, true);
+        }
+    }
+
+    void sixtyFourth(bool dozing = false) {
+        ticksOn++;
+        frames++;
+        booting = false;
+        if (asked) notAsked = 0;
+        if (!dozing) { askedFor = ++notAsked < 6 ? askedFor + 1 : 0; asked = false; }
+        if (!(ticksOn & 1)) keyboard();
+        if (!(ticksOn & 3)) if (show()) askedFor = 0;
+        if (++quiet > OFF_AFTER && !hw::charging() && (cpu.halted || askedFor)) sleep();
+    }
+
+    void sleep() {
+        hw::off();
+        quiet = 0;
+        last = hw::ticks();
+        // The time of day has gone on without us.
+        const uint32_t s = hw::clock() % 86400, t = uint32_t(uint64_t(s) * PIT_CLOCK / 65536);
+        setWord(0x46C, t & 0xFFFF); setWord(0x46E, t >> 16);
+    }
+
+    // ---- the keyboard: what each does as a PC's, by column and bit
+    void pressed(int code, bool down) {
+        // Scan codes; or characters that a PC's keyboard has elsewhere, from 0x100.
+        static const uint8_t PLAIN[64] = {
+            0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0, 0,   0x28, 0x0E, 0x0B, 0x0A, 0x09, 0x08, 0, 0,
+            0x15, 0x14, 0x13, 0x12, 0x11, 0x10, 0x01, 0,   0x1C, 0x26, 0x19, 0x18, 0x17, 0x16, 0x38, 0,
+            0x22, 0x21, 0x20, 0x1F, 0x1E, 0x0F, 0x1D, 0,   0x50, 0x34, 0x32, 0x25, 0x24, 0x23, 0, 0,
+            0x31, 0x30, 0x2F, 0x2E, 0x2D, 0x2C, 0x36, 0,   0x4D, 0x4B, 0x33, 0x48, 0x39, 0, 0x2A, 0};
+        static const char SHIFT[] = "^%$\x9C\"!  ~ )(*&  ";
+        static const char FN[64] = {'>', '<', '@', '\\', '#', '_', 0, 0, ':', 0, '}', '{', ']', '[', 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, ';', '=', '-', '+', 0, 0, 0};
+        const bool shift = held[7] & 0x40 || held[6] & 0x40, fnDown = held[5] & 0x40, menu = held[3] & 0x40;
+        const int c = code >> 4, b = code & 7, at = c * 8 + b;
+        if (code == 0x56) return;                // Fn itself
+        if (!down) { if (sent[at]) key(sent[at], false); sent[at] = 0; return; }
+        if (fnDown) {
+            if (code == 0x26) { sleep(); return; }
+            if (code == 0x45) { key(0x3A, true); key(0x3A, false); return; }
+            const uint8_t move = code == 0x73 ? 0x49 : code == 0x50 ? 0x51 : code == 0x71 ? 0x47 : code == 0x70 ? 0x4F : code == 0x11 ? 0x53 : 0;
+            if (move) { key(move, true); sent[at] = move; return; }
+            if (FN[at]) { type(FN[at]); return; }
+        }
+        if (menu && c < 2 && PLAIN[at] >= 2 && PLAIN[at] <= 0x0B) {                  // Menu and a number: F1 to F10
+            key(0x38, false);
+            const uint8_t f = uint8_t(PLAIN[at] + 0x39);
+            key(f, true); sent[at] = f;
+            return;
+        }
+        if (shift && c < 2 && SHIFT[at] != ' ') { type(SHIFT[at]); return; }
+        if (shift && code == 0x51) { type('?'); return; }
+        if (shift && code == 0x72) { type('/'); return; }
+        if (PLAIN[at]) { key(PLAIN[at], true); sent[at] = PLAIN[at]; }
+    }
+    uint8_t sent[64] = {};
+
+    void keyboard() {
+        uint8_t k[8];
+        hw::keys(k);
+        for (int c = 0; c < 8; c++) {
+            const uint8_t changed = k[c] ^ held[c];
+            if (!changed) continue;
+            quiet = 0;
+            askedFor = 0;
+            moves++;
+            const uint8_t before = held[c];
+            held[c] = k[c];
+            for (int b = 0; b < 7; b++) if (changed >> b & 1) {
+                const bool down = !(before >> b & 1);
+                pressed(c << 4 | b, down);
+                const bool shifts = b == 6;
+                if (down && !shifts) { again = c << 4 | b | 0x100; againWait = 16; }
+                else if (again == (c << 4 | b | 0x100)) again = 0;
+            }
+        }
+        if (again && !--againWait) { againWait = 2; quiet = 0; const int c = again & 0xFF, at = (c >> 4) * 8 + (c & 7); if (sent[at]) key(sent[at], true); else pressed(c, true); }
+    }
+
+    // ---- the screen: only what has changed. True if anything had.
+    bool show() {
+        const unsigned start = unsigned(crtc[12] << 8 | crtc[13]);
+        const bool all = cgaMode != wasMode || start != wasStart;
+        wasMode = cgaMode; wasStart = start;
+        bool any = all;
+        if (!(cgaMode & 8)) { if (all) memset(hw::screen, 0, size_t(hw::LINE * HEIGHT)); return any; }
+        if (cgaMode & 2) {
+            const uint16_t* t = cgaMode & 0x10 ? fine : wide;
+            const unsigned base = start * 2;
+            for (int y = 0; y < HEIGHT; y++) {
+                const unsigned line = ((base + unsigned(y >> 1) * 80) & 0x1FFF) | (y & 1 ? 0x2000u : 0u);
+                if (line % 0x2000 + 80 > 0x2000) continue;
+                if (!all && !memcmp(vram + line, was + line, 80)) continue;
+                any = true;
+                memcpy(was + line, vram + line, 80);
+                uint16_t* o = reinterpret_cast<uint16_t*>(hw::screen + y * hw::LINE);
+                for (int x = 0; x < 80; x++) *o++ = t[vram[line + unsigned(x)]];
+            }
+            return any;
+        }
+        static const uint8_t SHADE[16] = {0, 1, 2, 2, 1, 2, 2, 3, 1, 2, 3, 3, 2, 3, 3, 3};
+        const int columns = cgaMode & 1 ? 80 : 40;
+        const bool seen = (crtc[10] & 0x60) != 0x20;
+        const bool blink = seen && ticksOn & 32;
+        const int cursor = blink ? int(crtc[14] << 8 | crtc[15]) : -1;
+        const int from = crtc[10] & 31, to = crtc[11] & 31;
+        for (int row = 0; row < 25; row++) {
+            const unsigned line = (start + unsigned(row * columns)) * 2 & 0x3FFF;
+            const bool here = cursor >= 0 || wasCursor >= 0;
+            if (!all && !here && line + unsigned(columns * 2) <= 0x4000 && !memcmp(vram + line, was + line, size_t(columns * 2))) continue;
+            for (int col = 0; col < columns; col++) {
+                const int at = int(start) + row * columns + col;
+                const unsigned v = unsigned(at) * 2 & 0x3FFF;
+                const uint16_t now16 = uint16_t(vram[v] | vram[v + 1] << 8);
+                if (!all && now16 == uint16_t(was[v] | was[v + 1] << 8) && (at == cursor) == (at == wasCursor)) continue;
+                if (at != cursor && at != wasCursor) any = true;
+                was[v] = vram[v]; was[v + 1] = vram[v + 1];
+                const int a = vram[v + 1], fg = a & 15, bg = a >> 4 & (cgaMode & 0x20 ? 7 : 15);
+                int f = SHADE[fg], b = SHADE[bg];
+                if (f == b && fg != bg) f = b >= 2 ? 0 : 3;
+                const uint16_t F = uint16_t(f * 0x5555), B = uint16_t(b * 0x5555);
+                const uint8_t* glyph = FONT8 + vram[v] * 8;
+                uint8_t* o = hw::screen + row * 8 * hw::LINE + col * (columns == 80 ? 2 : 4);
+                for (int y = 0; y < 8; y++, o += hw::LINE) {
+                    const uint8_t bits = at == cursor && y >= from && y <= to ? 0xFF : glyph[y];
+                    if (columns == 80) { const uint16_t m = fine[bits]; *reinterpret_cast<uint16_t*>(o) = uint16_t((F & m) | (B & ~m)); }
+                    else {
+                        static const uint8_t TWICE[16] = {0, 3, 12, 15, 48, 51, 60, 63, 192, 195, 204, 207, 240, 243, 252, 255};
+                        for (int h = 0; h < 2; h++) { const uint16_t m = fine[TWICE[h ? bits & 15 : bits >> 4]]; reinterpret_cast<uint16_t*>(o)[h] = uint16_t((F & m) | (B & ~m)); }
+                    }
+                }
+            }
+        }
+        wasCursor = cursor;
+        return any;
+    }
+};
+}
+
+static Dos dos;
+
+int main() {
+    hw::start();
+    dos.begin();
+    dos.go();
+}

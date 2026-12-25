@@ -11,7 +11,7 @@ static inline u32 ror(u32 v, u32 n) { n &= 31; return n ? (v >> n) | (v << (32 -
 
 // ---------------------------------------------------------------- state
 
-Arm::Arm(Bus& bus, Model model) : bus_(bus), model_(model) { reset(); }
+Arm::Arm(Bus& bus, Model model) : bus_(bus), model_(model), arm7_(model == Model::ARM710T) { for (auto& set : small_) for (u32& t : set) t = ~0u; reset(); }
 
 void Arm::reset() {
     for (u32& r : r_) r = 0;
@@ -223,7 +223,7 @@ void Arm::describe(TlbEntry& e, u32 va, u32 pa, Access kind, u32 cb) {
     const Bus::Timing t = bus_.timing(e.pa);
     const bool cached = (cb & 2) && t.page >= 0 && (control_ & (kind == EXEC ? 0x1000 : 4));
     e.line = cached ? t.page * 32 : -1;
-    e.back = cb & 1;
+    e.back = arm7_ ? (cb & 2) && (control_ & 4) : cb & 1;
     e.read = t.read;
     e.next = t.next;
     e.write = t.write;
@@ -244,7 +244,26 @@ void Arm::cacheMiss(int line, bool data, u32 fill) {
     lines_[line] |= data ? IN_DATA : IN_CODE;
 }
 
+void Arm::smallAccess(u32 va, bool cached, u32 read, u32 fill) {
+    if (cached) {
+        u32 (&set)[4] = small_[va >> 4 & 127];
+        const u32 tag = va >> 4;
+        if (set[0] == tag || set[1] == tag || set[2] == tag || set[3] == tag) return;
+        set[smallNext_++ & 3] = tag;
+    }
+    // The bus has to finish with anything still being written.
+    if (writesDone_ > cycles_) cycles_ = writesDone_;
+    cycles_ += cached ? fill : read;
+}
+
+void Arm::smallWrite(u32 write) {
+    cycles_++;
+    writesDone_ = (writesDone_ > cycles_ ? writesDone_ : cycles_) + write;
+    if (writesDone_ > cycles_ + 8 * u64(write)) cycles_ = writesDone_ - 8 * u64(write);        // eight words wait their turn
+}
+
 void Arm::emptyCaches(bool code, bool data) {
+    if (arm7_) for (auto& set : small_) for (u32& t : set) t = ~0u;
     for (int c = 0; c < 2; c++) {
         if (!(c ? data : code)) continue;
         for (auto& set : victims_[c]) for (int& v : set) {
@@ -257,6 +276,7 @@ void Arm::emptyCaches(bool code, bool data) {
 
 // A register just loaded isn't ready for the next instruction: that waits if it needs it.
 inline void Arm::loadUse(u32 rd, u32 stall) {
+    if (arm7_) { cycles_ += 2; return; }             // it always waits
     const u32 at = next_ & 0x3FF;
     if (!fetchHost_ || next_ >> 10 != fetchTag_) return;
     bool uses;
@@ -299,7 +319,8 @@ template <int B, bool Burst> inline bool Arm::load(u32 va, u32& out, bool priv) 
         const int l = e.line + int(va >> 5 & 31);
         if (!(lines_[l] & IN_DATA)) cacheMiss(l, true, e.fill);
     } else {
-        cycles_ += u64(Burst ? e.next : e.read) * ratio_;
+        if (arm7_) smallAccess(va, e.back, e.read, e.fill);
+        else cycles_ += u64(Burst ? e.next : e.read) * ratio_;
     }
     if (e.host) {
         if (B == 4) std::memcpy(&out, e.host + (va & 0x3FF), 4);
@@ -319,6 +340,7 @@ template <int B> inline bool Arm::store(u32 va, u32 v, bool priv) {
     TlbEntry& e = tlb_[priv][WRITE][va >> 10 & (TLB_SIZE - 1)];
     if (e.tag != tagOf(va) && !fill(e, va, WRITE, priv)) return false;
     if (e.line >= 0 && e.back && (lines_[e.line + int(va >> 5 & 31)] & IN_DATA)) lines_[e.line + int(va >> 5 & 31)] |= DIRTY;
+    else if (arm7_) smallWrite(e.write);
     else cycles_ += u64(B == 4 ? e.write : (e.write + 1) / 2) * ratio_; // through the write buffer
     if (e.host) std::memcpy(e.host + (va & 0x3FF), &v, B); // little-endian hosts only
     else bus_.write(e.pa | (va & 0x3FF), B == 4 ? v : v & ((1u << (B * 8 % 32)) - 1), B);
@@ -337,6 +359,7 @@ bool Arm::refillFetch(u32 va) {
         describe(e, va, pa, EXEC, cb);
     }
     fetchCached_ = e.line;
+    fetchBack_ = e.back;
     fetchRead_ = e.read;
     fetchFill_ = e.fill;
     fetchLine_ = ~0u;
@@ -655,7 +678,7 @@ struct Ops {
         const u32 moved = U ? base + count * 4 : base - count * 4;
         u32 a = U ? base + (P ? 4 : 0) : moved + (P ? 0 : 4);
         const bool user = S && !(L && (list & 0x8000));
-        c.cycles_ += count > 1 ? count - 1 : 1;
+        c.cycles_ += c.arm7_ ? (L ? count + 1 : 0) : count > 1 ? count - 1 : 1;
         if (L) {
             u32 tmp[16];
             bool burst = false;
@@ -885,7 +908,7 @@ void Arm::run(u64 count) {
     stopAt_ = cycles_ + count;
     while (cycles_ < stopAt_) {
         if (halted_) {
-            if (!irqLine_ && !fiqLine_) { cycles_ = stopAt_; return; }
+            if (!irqLine_ && !fiqLine_) { rested_ += stopAt_ - cycles_; cycles_ = stopAt_; return; }
             halted_ = false;
         }
         if (intr_) {
@@ -896,11 +919,14 @@ void Arm::run(u64 count) {
         cur_ = next_;
         if (cur_ >> 10 != fetchTag_ && !refillFetch(cur_)) continue;
         const u32 at = cur_ & 0x3FF;
-        if (cur_ >> 5 != fetchLine_) {
+        if (!arm7_ && cur_ >> 5 != fetchLine_) {
             fetchLine_ = cur_ >> 5;
             if (fetchCached_ >= 0 && !(lines_[fetchCached_ + (at >> 5)] & IN_CODE)) cacheMiss(fetchCached_ + int(at >> 5), false, fetchFill_);
         }
-        if (fetchCached_ < 0) cycles_ += u64(fetchRead_) * ratio_;
+        if (arm7_) {
+            // Straight on through a line that's there costs nothing more.
+            if (cur_ >> 4 != fetchLine_ || !fetchBack_) { fetchLine_ = cur_ >> 4; smallAccess(cur_, fetchBack_, fetchRead_, fetchFill_); }
+        } else if (fetchCached_ < 0) cycles_ += u64(fetchRead_) * ratio_;
         if (thumb_) {
             u32 op;
             if (fetchHost_) { u16 t; std::memcpy(&t, fetchHost_ + at, 2); op = t; }

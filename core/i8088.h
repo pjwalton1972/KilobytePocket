@@ -21,6 +21,11 @@ public:
     // Interrupt controller: is INTR asserted, and the vector on acknowledge.
     virtual bool intr() = 0;
     virtual uint8_t inta() = 0;
+#ifdef I8088_FLAT
+    // For slow machines: memory is one flat megabyte, and attention says there may be an interrupt.
+    uint8_t* flat = nullptr;
+    bool attention = false;
+#endif
 };
 
 class I8088 {
@@ -30,6 +35,10 @@ public:
     // Execute one instruction (one iteration of a REP string op), or take an
     // interrupt; returns the cycles used.
     int step();
+#ifdef I8088_FLAT
+    void run(int jumps);               // or thereabouts: stops early when it halts
+    int compare(bool quick);           // for the tests: does one, without looking for interrupts
+#endif
     void nmi() { nmiPending = true; }
 
     enum { AX, CX, DX, BX, SP, BP, SI, DI };
@@ -40,6 +49,10 @@ public:
     uint16_t r[8] = {};
     uint16_t sr[4] = {};
     uint16_t ip = 0, flags = 0xF002;
+#ifdef I8088_FLAT
+    // What dos5mx/makecore.py's processor works with. It expects this here, straight after the registers.
+    struct Fast { uint8_t *flat, *es, *cs, *ss, *ds; const void* table; uint8_t* start; uint32_t nzcv, last; const bool* irq; int32_t left; } fast = {};
+#endif
     bool halted = false;
     bool nmiPending = false;
     bool testAsserted = true;          // the TEST pin (WAIT waits while it isn't)
@@ -77,8 +90,13 @@ private:
     int eaSeg = DS;
     uint16_t eaOff = 0;
 
+#ifdef I8088_FLAT
+    uint8_t rd8(int seg, uint16_t off) { return bus->flat[linear(seg, off)]; }
+    void wr8(int seg, uint16_t off, uint8_t v) { const uint32_t a = linear(seg, off); if (a < 0xA0000 || a >> 15 == 0x17) bus->flat[a] = v; }
+#else
     uint8_t rd8(int seg, uint16_t off) { return bus->read(linear(seg, off)); }
     void wr8(int seg, uint16_t off, uint8_t v) { bus->write(linear(seg, off), v); }
+#endif
     uint16_t rd16(int seg, uint16_t off) { return uint16_t(rd8(seg, off) | (rd8(seg, uint16_t(off + 1)) << 8)); }
     void wr16(int seg, uint16_t off, uint16_t v) { wr8(seg, off, uint8_t(v)); wr8(seg, uint16_t(off + 1), uint8_t(v >> 8)); }
     uint8_t fetch() { return rd8(CS, ip++); }
@@ -113,5 +131,10 @@ private:
     void divideError();
     void doInterrupt(uint8_t vector);
     int execute(uint8_t op);
+#ifdef I8088_FLAT
+    void toFast();
+    void fromFast();
+    void plain();
+#endif
     int execute186(uint8_t op);
 };

@@ -72,6 +72,17 @@ about half a minute.
 
 Not done yet: the microphone, and the serial and infrared ports.
 
+## DOS on a real Series 5mx: an experiment
+
+`dos5mx` is the other way round: a DOS PC that runs on a bare 5mx, with no EPOC under it. It's the 200LX's hardware and
+BIOS from here, a PC processor written in ARM code, and FreeDOS on a CompactFlash card. In the emulator it starts to a
+`C:\>` prompt, runs a small test program about one and a half times as fast as a 200LX, stops the 5mx's processor for
+about 90% of the time at the prompt, and switches itself off after three minutes alone. **It hasn't been tried on a real 5mx yet**, and
+there's no loader for starting it from EPOC.
+
+`dos5mx/build.sh OUT` makes it (with `arm-none-eabi-g++`), and `build/psion - image CARD.img run 100 start OUT 0x20000 run 600 ppm OUT.ppm`
+runs it. `build/core86` compares its processor with the one the 200LX uses, a random instruction at a time.
+
 ## Computers to come
 
 - Other Psions: the Series 3 family, Siena, Series 5, Revo, Series 7 and netBook

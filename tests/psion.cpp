@@ -17,7 +17,8 @@ static std::vector<uint8_t> slurp(const char* p) { std::ifstream f(p, std::ios::
 
 int main(int argc, char** argv) {
     auto j = std::make_unique<Psion5mx>();
-    if (argc < 2 || !j->setRom(slurp(argv[1]))) { puts("That isn't a Series 5mx ROM"); return 1; }
+    // "-" instead of a ROM: then use start FILE OFFSET.
+    if (argc < 2 || (std::string(argv[1]) != "-" && !j->setRom(slurp(argv[1])))) { puts("That isn't a Series 5mx ROM"); return 1; }
     std::vector<int16_t> audio;
     int frames = 0;
     std::vector<int16_t> heard;
@@ -30,6 +31,7 @@ int main(int argc, char** argv) {
         else if (c == "tap") { const int x = atoi(next()), y = atoi(next()); j->pen(x, y, true); run(8); j->pen(x, y, false); run(8); }
         else if (c == "type") for (const char* t = next(); *t; t++) { j->type(*t); run(7); }
         else if (c == "slotlog") j->slotLog = [&](uint32_t a, uint32_t v, bool w) { printf("[%d] %s %08X %X (%08X, lr %08X)\n", frames, w ? "W" : "r", a, v, j->cpu.current(), j->cpu.reg(14)); };
+        else if (c == "start") { const char* f = next(); if (!j->startImage(slurp(f), uint32_t(strtoul(next(), nullptr, 0)))) { puts("can't start that"); return 1; } }
         else if (c == "card") { // FILES..., ending with "end": a card made of them
             std::vector<pcdisk::File> files; std::string err;
             for (std::string n = next(); n != "end" && n != "0"; n = next()) files.push_back({n.substr(n.find_first_not_of('/')), slurp(n.c_str())});
@@ -51,6 +53,14 @@ int main(int argc, char** argv) {
         }
         else if (c == "clock") j->setClock(uint32_t(atoll(next())));
         else if (c == "reset") j->reset();
+        else if (c == "peek") { const uint32_t a = uint32_t(strtoul(next(), nullptr, 16)); uint32_t v; memcpy(&v, &j->ram[a & (Psion5mx::RAM_SIZE - 4)], 4); printf("[%d] %08X = %u\n", frames, a, v); }
+        else if (c == "rest") { // how much of the time the processor is stopped
+            const auto c0 = j->cpu.cycles(), r0 = j->cpu.rested();
+            run(atoi(next()));
+            printf("[%d] stopped for %.1f%% of the time\n", frames, 100.0 * double(j->cpu.rested() - r0) / double(j->cpu.cycles() - c0));
+        }
+        else if (c == "battery") j->unplug();
+        else if (c == "prof") for (int n = atoi(next()); n > 0; n--) { run(1); fprintf(stderr, "%08X\n", j->cpu.current()); }
         else if (c == "restart") j->restart();
         else if (c == "swap") { // saves it, and carries on in another
             const auto t = std::chrono::steady_clock::now();

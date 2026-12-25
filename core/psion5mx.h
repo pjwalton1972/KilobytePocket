@@ -28,6 +28,7 @@ public:
     const uint32_t* frame() const { return fb; }
     void setShades(uint32_t light, uint32_t dark);
     void setPace(int percent) { pace = percent < 5 ? 5 : percent > 800 ? 800 : percent; }
+    void unplug() { power &= ~(1u << 7); }            // from the mains
     bool idle() const { return idleShare > 60; }
     bool asleep() const { return sleeping; }
 
@@ -47,7 +48,17 @@ public:
     uint32_t read(uint32_t pa, int bytes) override;
     void write(uint32_t pa, uint32_t v, int bytes) override;
     uint8_t* hostPage(uint32_t pa, bool forWrite) override;
-    Timing timing(uint32_t) override { Timing t; t.read = t.next = 1; t.write = t.fill = 0; return t; }
+    // In clocks at 36 MHz; the bus is half that. The manuals for the chip aren't public, so these are
+    // what its kind of memory usually managed: a word, a word written, and a line of four.
+    Timing timing(uint32_t pa) override {
+        Timing t;
+        if (pa >> 28 >= 12) { t.read = t.next = 8; t.write = 6; t.fill = 18; }
+        else if (pa >> 28 < 2) { t.read = t.next = 10; t.write = 10; t.fill = 28; }
+        else { t.read = t.next = 4; t.write = 4; t.fill = 16; }
+        return t;
+    }
+    // Starts something of our own instead of EPOC: it's put in memory, and begun with the MMU off.
+    bool startImage(const std::vector<uint8_t>& image, uint32_t offset);
 
     std::function<void(const std::string&)> log;
     std::function<void(uint32_t, uint32_t, bool)> slotLog;
