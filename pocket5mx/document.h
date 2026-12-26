@@ -3,6 +3,7 @@
 // A document for Words, and reading and writing it as Word does (.docx), as OpenOffice and LibreOffice do (.odt), or as plain text.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,7 @@ struct Document {
         uint8_t font = 0;                            // in fonts. 0: the style's
         uint16_t size = 0;                           // in half points. 0: the style's
         int32_t colour = SAME, behind = SAME;
+        uint8_t link = 0;                            // in links
         bool operator==(const Ink&) const = default;
     };
     struct Tab { int16_t at = 0; uint8_t way = LEFT; char leader = 0; bool operator==(const Tab&) const = default; };          // BOTH: lines up decimal points
@@ -39,14 +41,27 @@ struct Document {
         Looks own, all;                              // all: with what it's based on
         bool operator==(const Style& s) const { return name == s.name && based == s.based && outline == s.outline && own == s.own; }
     };
+    struct Object;
     struct Para {
         std::string text;                            // UTF-8, where a new line is one inside the paragraph
         std::u16string marks;                        // for each byte of it: its marks, which change what the style has, and above those which of inks
         uint8_t kind = BODY, list = NONE, level = 0;
         bool page = false;                           // it starts a new page
         Shape own;
+        std::shared_ptr<const Object> object;        // a table or a picture just above it. It's never changed, only swapped for another
         bool operator==(const Para&) const = default;
     };
+    struct Cell {
+        std::vector<Para> paras;                     // always at least one
+        uint8_t span = 1;                            // how many columns
+        bool joined = false;                         // it's more of the one above
+        int32_t shade = AUTO;
+    };
+    struct Table { std::vector<uint16_t> widths; std::vector<std::vector<Cell>> rows; bool lines = true; };           // widths: in 20ths of a point
+    struct Picture { std::string data, kind; int w = 0, h = 0; };                    // the file as it came, and "png" or the like; 20ths of a point
+    struct Object { Table table; Picture picture; bool isTable() const { return !table.rows.empty(); } };
+    // In the words at the top and bottom of pages, these are the page's number, how many there are, and the date.
+    static constexpr char32_t PAGE = 0xE000, PAGES = 0xE001, DATE = 0xE002;
     struct Page { int w = 11906, h = 16838, top = 1440, right = 1440, bottom = 1440, left = 1440; bool operator==(const Page&) const = default; };
 
     static constexpr size_t MOST = 200000;           // bytes of text
@@ -57,6 +72,8 @@ struct Document {
     std::vector<std::string> fonts;                  // so are the first of these three
     std::vector<std::vector<Tab>> tabs;
     std::vector<Border> borders;
+    std::vector<std::string> links;                  // and of these
+    std::vector<Para> header, footer;                // none, if there isn't one
     Page page;
     std::string lost;                                // what was in the file that can't be here: "pictures, tables"
 
@@ -66,6 +83,7 @@ struct Document {
     uint8_t addFont(const std::string& name);
     uint8_t addTabs(const std::vector<Tab>& t);
     uint8_t addBorder(const Border& b);
+    uint8_t addLink(const std::string& to);
     uint16_t addInk(const Ink& i);                   // ready to go with marks
     const Ink& inkOf(uint16_t mark) const { return inks[mark >> 6]; }
     Ink inkIn(int kind, uint16_t mark) const { return over(styles[size_t(kind)].all.ink, inkOf(mark)); }        // with nothing left to the style
@@ -78,6 +96,7 @@ struct Document {
     enum Type { DOCX, ODT, TXT, OTHER };
     static Type typeOf(const std::string& name);
     size_t size() const;
+    static size_t sizeOf(const std::vector<Para>& l);
     // Why not, or nullptr if it's fine.
     const char* read(const std::string& file, Type type);
     std::string write(Type type, uint32_t when) const;

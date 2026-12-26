@@ -39,7 +39,7 @@ static void some(Words& w) {
     static const char* const FONTS[] = {"Arial", "Times New Roman", "Courier New", "Calibri"};
     static const int32_t COLOURS[] = {D::AUTO, 0xFF0000, 0xFFFFFF, 0xFFFF00, 0x000000, 0x808080, 0xD9D9D9};
     const int16_t n = int16_t(rnd() % 1200);
-    switch (rnd() % 16) {
+    switch (rnd() % 19) {
         case 0: { const uint8_t f = w.doc.addFont(FONTS[rnd() % 4]); w.ink([&](D::Ink& k) { k.font = f; }); break; }
         case 1: w.ink([&](D::Ink& k) { k.size = uint16_t(16 + rnd() % (rnd() % 8 ? 30 : 128)); }); break;
         case 2: { const int32_t c = COLOURS[rnd() % 7]; const bool b = rnd() % 2; w.ink([&](D::Ink& k) { (b ? k.behind : k.colour) = c; }); break; }
@@ -51,6 +51,27 @@ static void some(Words& w) {
         case 8: { const uint8_t t = w.doc.addTabs(n % 5 ? std::vector<D::Tab>{{int16_t(n + 500), uint8_t(rnd() % 4), n % 2 ? '.' : char(0)}, {int16_t(n + 2500), uint8_t(rnd() % 4), 0}} : std::vector<D::Tab>{}); w.shape([&](D::Para& p) { p.own.tabs = t; }); break; }
         case 9: { D::Border b; for (auto& s : b.side) if (rnd() % 3) s = {uint8_t(1 + rnd() % 4), uint8_t(4 + rnd() % 20), 1, D::AUTO}; const uint8_t k = w.doc.addBorder(b); w.shape([&](D::Para& p) { p.own.border = k; }); break; }
         case 10: { const int32_t c = COLOURS[rnd() % 7]; w.shape([&](D::Para& p) { p.own.shade = c; }); break; }
+        case 16: case 17: {                          // a table or a picture
+            auto o = std::make_shared<D::Object>();
+            if (rnd() % 2) {
+                const int c = int(1 + rnd() % 4), rows = int(1 + rnd() % (rnd() % 4 ? 5 : 40));
+                for (int i = 0; i < c; i++) o->table.widths.push_back(uint16_t(400 + rnd() % 3000));
+                D::Cell e; e.paras.emplace_back();
+                if (w.paras() < 40 && rnd() % 2) e.paras = {w.para(int(rnd()) & 0 ? 0 : 0)};
+                e.paras[0].object = nullptr; if (e.paras[0].text.size() > 200) { e.paras[0].text.clear(); e.paras[0].marks.clear(); }
+                o->table.rows.assign(size_t(rows), std::vector<D::Cell>(size_t(c), e));
+                o->table.lines = rnd() % 3;
+                for (int i = 0; i < 6; i++) { if (rnd() % 3 == 0) Words::addColumn(o->table, int(rnd() % (o->table.widths.size() + 1))); else if (rnd() % 2) Words::addRow(o->table, int(rnd() % o->table.rows.size())); else if (o->table.widths.size() > 1) Words::dropColumn(o->table, int(rnd() % o->table.widths.size())); }
+                for (auto& row : o->table.rows) { size_t k = 0; for (auto& q : row) k += q.span; if (k != o->table.widths.size()) { puts("a table's come apart"); exit(1); } }
+            } else {
+                const int a = int(4 + rnd() % 300), b = int(1 + rnd() % 300);
+                std::vector<uint8_t> d(size_t((a + 3) / 4 * b), 0x1B);
+                o->picture = {rnd() % 5 ? picture::png(d.data(), a, b, (a + 3) / 4) : "no", "png", int(100 + rnd() % 9000), int(100 + rnd() % 9000)};
+            }
+            w.place(o, w.para(w.at.p).object && rnd() % 2);
+            break;
+        }
+        case 18: if (w.para(w.at.p).object) w.openObject(); break;
         case 13: {                                   // changing some words everywhere
             static const char* const W[] = {"word", "a", "quick", "WW", "colour"};
             w.sought = W[rnd() % 5]; w.instead = rnd() % 3 ? W[rnd() % 5] : ""; w.whole = rnd() % 2; w.same = rnd() % 2;

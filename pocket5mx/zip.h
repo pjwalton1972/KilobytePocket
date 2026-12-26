@@ -10,6 +10,8 @@
 uint32_t crc32(const uint8_t* p, size_t n);
 // Undoes zlib's "raw" packing. False if it's damaged, or not exactly this big.
 bool inflate(const uint8_t* p, size_t n, uint8_t* out, size_t size);
+// The same, but a piece at a time to whatever's taking it, which can say that it's had enough.
+bool inflate(const uint8_t* p, size_t n, bool (*sink)(void*, const uint8_t*, size_t), void* to);
 
 class Unzip {
 public:
@@ -45,6 +47,7 @@ public:
     bool is(std::string_view n) const { return name == n; }
     std::string at(std::string_view attribute) const;                       // "" if it isn't there
     bool has(std::string_view attribute) const;
+    const char* place() const { return p; }
     void skip();                                     // to the end of what's just opened
     static void plain(std::string_view s, std::string& out);                // with &amp; and the like put right
     static void put(std::string& out, std::string_view s);                  // and the other way

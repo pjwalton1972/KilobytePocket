@@ -6,8 +6,13 @@
 #include "document.h"
 #include "fat.h"
 #include "files.h"
+#include "hardware.h"
 #include "forms.h"
 #include "outlines.h"
+#include "pages.h"
+#include "passwords.h"
+#include "picture.h"
+#include "preview.h"
 #include "spell.h"
 #include "ui.h"
 #include <algorithm>
@@ -21,6 +26,8 @@ constexpr int INDENT = 24, MOST_ROWS = 16;
 constexpr size_t UNDO_MOST = 500000;
 const FileUse USE = {"Words", "WORDS", "New document", {{".docx", "Word"}, {".odt", "OpenOffice"}, {".txt", "Plain text"}}, GO_WORDS};
 
+constexpr uint16_t SLICE = 0xFFFF;                    // a Line that's part of a table or a picture, above the paragraph's own
+
 struct Pos { int p = 0; uint32_t i = 0; auto operator<=>(const Pos&) const = default; };
 
 class Words {
@@ -30,7 +37,7 @@ public:
     int run() {
         self = this;
         leaving = [] { if (self->editing) self->save(); };
-        D::breathe = poll;
+        D::breathe = picture::breathe = poll;
         int go = 0;
         std::string note;
         spell::load(card);
@@ -52,7 +59,7 @@ public:
             if (!saved && changed) { note = "The last changes couldn't be saved"; }
             past.clear(); future.clear(); pastSize = 0;
             doc = Document();
-            set.clear(); refit(); letters::forget();
+            set.clear(); seen.clear(); refit(); letters::forget();
             if (then) { go = then; break; }
         }
         leaving = nullptr;
@@ -65,7 +72,8 @@ private:
     Fat& card;
     Document doc;
     FilePlace file;                                  // its name's empty until it's saved
-    struct Line { uint32_t at; uint16_t h, up; bool operator==(const Line&) const = default; };         // where it starts, how tall it is, and how far down its letters stand
+    Lock lock;
+    struct Line { uint32_t at; uint16_t h, up; bool operator==(const Line&) const = default; bool slice() const { return up == SLICE; } };         // where it starts, how tall it is, and how far down its letters stand
     std::vector<std::vector<Line>> set;              // each paragraph's
     bool editing = false, done = false;
     int then = 0;
@@ -89,6 +97,7 @@ private:
         doc = Document(); doc.paras.emplace_back(); refit();
         at = from = first = Pos(); goal = marks = -1; then = 0;
         changed = failed = done = asked = full = counted = false; since = 0; says.clear();
+        lock.forget();
         if (fresh) {
             file.name.clear();
             std::string raw;
@@ -105,6 +114,7 @@ private:
             const char* why = nullptr;
             if (!card.read(file.folder, file.name, raw)) why = "It can't be read from the card";
             else if (raw.size() >= Fat::BIGGEST) why = "It's too big to open here";
+            else if (!unlock(raw, lock, file.name, why)) { if (!why) return false; }
             else why = doc.read(raw, D::typeOf(file.name));
             if (why) { note = "\u201C" + file.name + "\u201D didn't open. " + why; return false; }
             if (!doc.lost.empty()) says = "Not shown here: " + doc.lost;
@@ -114,8 +124,38 @@ private:
         return true;
     }
 
+    // What's being changed instead of the document: a cell of a table in it, or the words at the top or bottom of its pages.
+    struct Inside {
+        Inside* outer;
+        std::vector<D::Para> paras;                  // what it's in
+        int what = 0, row = 0, cell = 0;             // which of those has the table; or -1 for the top and -2 for the bottom
+        std::string title = {};
+        const D::Table* table = nullptr;             // the table as it is now, which the paragraph's isn't yet
+    };
+    Inside* inside = nullptr;
+    // The table that k's paragraph has, with now in the cell.
+    static std::shared_ptr<const D::Object> with(const Inside& k, std::vector<D::Para> now) {
+        auto o = std::make_shared<D::Object>();
+        o->table = *k.table;
+        o->table.rows[size_t(k.row)][size_t(k.cell)].paras = std::move(now);
+        return o;
+    }
+    // The document with everything where it belongs, for as long as f takes.
+    template <class F> void together_(F f) {
+        std::vector<D::Para> was = doc.paras, head = doc.header, bottom = doc.footer;
+        for (Inside* k = inside; k; k = k->outer) {
+            if (k->what == -1) doc.header = doc.paras; else if (k->what == -2) doc.footer = doc.paras;
+            std::vector<D::Para> out = k->paras;
+            if (k->what >= 0) out[size_t(k->what)].object = with(*k, doc.paras);
+            doc.paras = std::move(out);
+        }
+        f();
+        doc.paras = std::move(was); doc.header = std::move(head); doc.footer = std::move(bottom);
+    }
+
     bool save() {
         if (!changed) return true;
+        if (inside) { Inside* const in = inside; bool good = false; together_([&] { inside = nullptr; good = save(); }); inside = in; return good; }
         const Now t = now();
         if (file.name.empty()) {
             std::string title;
@@ -124,7 +164,7 @@ private:
             card.makeFolder(USE.folder, t.dos);      // if there isn't one
             file = {USE.folder, freshName(card, USE.folder, title.substr(0, title.find('\n')), ".docx")};
         }
-        if (!card.write(file.folder, file.name, doc.write(D::typeOf(file.name), t.dos), t.dos)) { failed = true; since = -30; status(); return false; }
+        if (!card.write(file.folder, file.name, lockUp(doc.write(D::typeOf(file.name), t.dos), lock), t.dos)) { failed = true; since = -30; status(); return false; }
         changed = failed = false;
         status();
         return true;
@@ -134,7 +174,7 @@ private:
         FilePlace p = file;
         if (p.name.empty()) { const std::string t = para(0).text; p.name = freshName(card, USE.folder, t.substr(0, t.find('\n')), ".docx"); }
         card.makeFolder(USE.folder, now().dos);
-        if (askName(card, USE, p)) { file = p; changed = asked = true; says.clear(); save(); }
+        if (askName(card, USE, p)) { file = p; if (D::typeOf(p.name) != D::DOCX) lock.forget(); changed = asked = true; says.clear(); save(); }
         draw();
     }
 
@@ -237,14 +277,16 @@ private:
         return r;
     }
 
+    mutable int boxL = LEFT_EDGE, boxR = RIGHT_EDGE;               // what paragraphs are set out between: a table's cell is narrower
     struct Geo { int left, first, right, before, after, line, rule, align, shade; const std::vector<D::Tab>* tabs; const D::Border* border; };
     static constexpr int PAD = 5;                    // inside a border
     Geo geo(const D::Para& p) const {
         const D::Shape s = doc.shapeOf(p);
         Geo g{};
-        g.left = LEFT_EDGE + (p.list ? INDENT * (p.level + 1) : std::clamp(dots(s.left), -8, 300));
-        g.first = p.list ? g.left : std::clamp(g.left + dots(s.first), 6, g.left + 250);
-        g.right = std::max(g.left + 150, RIGHT_EDGE - std::clamp(dots(s.right), 0, 300));
+        const int wide = boxR - boxL;
+        g.left = boxL + (p.list ? std::min(INDENT * (p.level + 1), wide / 2) : std::clamp(dots(s.left), -8, wide / 2));
+        g.first = p.list ? g.left : std::clamp(g.left + dots(s.first), boxL - 8, g.left + wide * 2 / 5);
+        g.right = std::max(g.left + std::min(150, wide / 3), boxR - std::clamp(dots(s.right), 0, wide / 2));
         g.before = gap(s.before); g.after = gap(s.after);
         g.line = s.line; g.rule = s.rule; g.align = s.align & 3;
         g.shade = s.shade >= 0 ? shadeOf(s.shade) : 0;
@@ -255,18 +297,23 @@ private:
     // Whether a paragraph's inside the same border as the one before it.
     bool joined(int n) const { if (n < 1 || n >= paras()) return false; const D::Para &a = para(n - 1), &b = para(n); const int x = doc.shapeOf(a).border; return x && x == doc.shapeOf(b).border && geo(a).left == geo(b).left && geo(a).right == geo(b).right; }
     // What there is above and below a paragraph's own lines.
-    int lead(int n, const Geo& g) const { return g.before + (g.border && g.border->side[0].line && !joined(n) ? thick(g.border->side[0]) + PAD : 0); }
+    int lead(int n, int l, const Geo& g) const {
+        const int own = heads(n), border = g.border && g.border->side[0].line && !joined(n) ? thick(g.border->side[0]) + PAD : 0;
+        return (l ? 0 : g.before) + (l == own ? border : 0);
+    }
+    // How many of a paragraph's lines are really a table or a picture.
+    int heads(int n) const { if (!para(n).object) return 0; int k = 0; for (auto& l : set[size_t(n)]) { if (!l.slice()) break; k++; } return k; }
     int trail(int n, const Geo& g) const { return std::max(1, g.after) + (g.border && g.border->side[2].line && !joined(n + 1) ? thick(g.border->side[2]) + PAD - 1 : 0); }
-    int tall(Pos q) const { const Geo g = geo(para(q.p)); return (q.i ? 0 : lead(q.p, g)) + set[size_t(q.p)][q.i].h + (int(q.i) + 1 >= lines(q.p) ? trail(q.p, g) : 0); }
+    int tall(Pos q) const { const Geo g = geo(para(q.p)); return lead(q.p, int(q.i), g) + set[size_t(q.p)][q.i].h + (int(q.i) + 1 >= lines(q.p) ? trail(q.p, g) : 0); }
 
     static int advance(uint32_t c, const Font& f) { return glyph(c < 32 ? 0xFFFD : c, f).advance; }
     // How far a tab at x goes, with k just after it. leader's what fills it.
     int tab(const D::Para& p, const Geo& g, size_t k, int x, char* leader = nullptr) const {
         const D::Tab* t = nullptr;
         int to = 0;
-        for (auto& o : *g.tabs) if (const int at = LEFT_EDGE + dots(o.at); at > x) { t = &o; to = at; break; }
+        for (auto& o : *g.tabs) if (const int at = boxL + dots(o.at); at > x) { t = &o; to = at; break; }
         if (g.first < g.left && x < g.left && (!t || to > g.left)) return g.left - x;             // the edge that the first line hangs over
-        if (!t || to > g.right) { const int each = std::max(20, dots(720)); to = LEFT_EDGE + ((x - LEFT_EDGE) / each + 1) * each; return x < LEFT_EDGE ? LEFT_EDGE - x : to - x; }
+        if (!t || to > g.right) { const int each = std::max(20, dots(720)); to = boxL + ((x - boxL) / each + 1) * each; return x < boxL ? boxL - x : to - x; }
         if (leader) *leader = t->leader;
         if (t->way != D::LEFT) {                     // what's after it goes before the place, or either side of it
             int w = 0, was = -1;
@@ -313,7 +360,127 @@ private:
         const Geo g = geo(p);
         auto& l = set[size_t(n)];
         l.clear();
-        for (uint32_t i = 0;;) { l.push_back({i, 0, 0}); i = wrap(p, g, l.back()); if (over(p, i)) break; }
+        if (p.object) slices(*p.object, l);
+        lay(p, g, l);
+    }
+    void lay(const D::Para& p, const Geo& g, std::vector<Line>& l) const { for (uint32_t i = 0;;) { l.push_back({i, 0, 0}); i = wrap(p, g, l.back()); if (over(p, i)) break; } }
+
+    // ------------------------------------------------ tables and pictures
+
+    static constexpr int EACH = 20;                  // how much of a picture is on each line of the screen
+    static constexpr int CELL = 4;                   // inside a cell's edges
+    // Where a table's columns start, and where the last one ends.
+    std::vector<int> columnsOf(const D::Table& t) const {
+        int all = 0;
+        for (uint16_t w : t.widths) all += std::max(16, dots(w));
+        const int room = RIGHT_EDGE - LEFT_EDGE;
+        std::vector<int> x{LEFT_EDGE};
+        int at = 0;
+        for (uint16_t w : t.widths) { at += std::max(16, dots(w)); x.push_back(LEFT_EDGE + (all > room ? at * room / all : at)); }
+        return x;
+    }
+    // Calls f for each cell of a row, with where it starts and ends.
+    template <class F> static void cells(const D::Table& t, const std::vector<int>& x, int row, F f) {
+        size_t k = 0;
+        int i = 0;
+        for (auto& c : t.rows[size_t(row)]) { const size_t e = std::min(k + c.span, x.size() - 1); f(c, i++, x[std::min(k, x.size() - 1)], x[e]); k = e; }
+    }
+    // Goes through a cell's lines: how tall it is, and f to draw each.
+    template <class F> int inCell(const D::Cell& c, int x0, int x1, F f) const {
+        const int l = boxL, r = boxR;
+        boxL = x0 + CELL; boxR = std::max(x1 - CELL, x0 + CELL + 8);
+        int y = 2;
+        std::vector<Line> lines;
+        for (size_t n = 0; n < c.paras.size(); n++) {
+            const D::Para& p = c.paras[n];
+            const Geo g = geo(p);
+            lines.clear();
+            lay(p, g, lines);
+            if (n) y += g.before;
+            for (size_t k = 0; k < lines.size(); k++) { f(c.paras, int(n), g, lines, k, y); y += lines[k].h; }
+            if (n + 1 < c.paras.size()) y += g.after / 2;
+        }
+        boxL = l; boxR = r;
+        return y + 2;
+    }
+    int rowTall(const D::Table& t, const std::vector<int>& x, int row) const {
+        int h = 12;
+        cells(t, x, row, [&](const D::Cell& c, int, int x0, int x1) { if (!c.joined) h = std::max(h, inCell(c, x0, x1, [](auto&&...) {})); });
+        return std::min(h, TALL - 8);
+    }
+    void drawRow(const D::Table& t, const std::vector<int>& x, int row, int y, int h) const {
+        const int a = above, b = below;
+        cells(t, x, row, [&](const D::Cell& c, int, int x0, int x1) {
+            const int shade = c.shade >= 0 ? shadeOf(c.shade) : 0;
+            if (shade) fill(x0, y, x1 - x0, h, shade);
+            if (!c.joined) { above = std::max(a, y); below = std::min(b, y + h); inCell(c, x0, x1, [&](const std::vector<D::Para>& v, int n, const Geo& g, const std::vector<Line>& l, size_t k, int at) { if (at < h) { if (!k) bullet(v, n, g, l[k], y + at); const uint32_t e = k + 1 < l.size() ? l[k + 1].at : uint32_t(v[size_t(n)].text.size()); inkLine(v[size_t(n)], g, l[k], l[k].at, e && k + 1 < l.size() && v[size_t(n)].text[e - 1] == '\n' ? e - 1 : e, k + 1 < l.size(), y + at, shade); } }); above = a; below = b; }
+            if (t.lines) {
+                const int ink = shade > 1 ? 3 : 2;
+                fill(x0, y, 1, h, ink); fill(x1, y, 1, h, ink);
+                if (!c.joined) fill(x0, y, x1 - x0 + 1, 1, ink);
+                if (row + 1 == int(t.rows.size())) fill(x0, y + h - 1, x1 - x0 + 1, 1, ink);
+            }
+        });
+    }
+    // How big a picture is here.
+    static void sizeHere(const D::Picture& p, int& w, int& h) {
+        w = std::max(4, dots(p.w)); h = std::max(4, dots(p.h));
+        const int room = RIGHT_EDGE - LEFT_EDGE;
+        if (w > room) { h = std::max(4, h * room / w); w = room; }
+        if (h > 1200) { w = std::max(4, w * 1200 / h); h = 1200; }
+    }
+    void slices(const D::Object& o, std::vector<Line>& l) const {
+        if (o.isTable()) {
+            const auto x = columnsOf(o.table);
+            for (int i = 0; i < int(o.table.rows.size()); i++) l.push_back({0, uint16_t(rowTall(o.table, x, i)), SLICE});
+            l.back().h = uint16_t(l.back().h + 6);
+        } else {
+            int w, h;
+            sizeHere(o.picture, w, h);
+            h += 4;
+            for (int y = 0; y < h; y += EACH) l.push_back({0, uint16_t(std::min(EACH, h - y)), SLICE});
+        }
+    }
+    // What pictures look like, for as many as there's room for.
+    struct Seen { std::shared_ptr<const D::Object> o; int w, h; std::vector<uint8_t> dots; uint32_t used; };
+    std::vector<Seen> seen;
+    uint32_t looks = 0;
+    const std::vector<uint8_t>& look(const std::shared_ptr<const D::Object>& o, int w, int h) {
+        for (auto& k : seen) if (k.o == o && k.w == w && k.h == h) { k.used = ++looks; return k.dots; }
+        size_t all = 0;
+        for (auto& k : seen) all += k.dots.size();
+        while (!seen.empty() && all + size_t(w * h / 4) > 300000) { const auto i = std::min_element(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.used < b.used; }); all -= i->dots.size(); seen.erase(i); }
+        picture::Grey g;
+        std::vector<uint8_t> d;
+        if (picture::read(o->picture.data, w, h, g)) d = picture::shown(g, w, h);
+        seen.push_back({o, w, h, std::move(d), ++looks});
+        return seen.back().dots;
+    }
+    // Rows from to from + tall of a picture, at x, y.
+    static void dab(const std::vector<uint8_t>& d, int w, int from, int tall, int x, int y) {
+        const int row = (w + 3) / 4;
+        x &= ~3;                                     // on a whole byte of the screen, which is where the edge is anyway, near enough
+        for (int j = 0; j < tall; j++) {
+            if (y + j < above || y + j >= below) continue;
+            memcpy(hw::screen + (y + j) * hw::LINE + x / 4, &d[size_t((from + j) * row)], size_t(std::min(row, W / 4 - x / 4)));
+        }
+    }
+    void slice(int n, int l, int y) {
+        const D::Object& o = *para(n).object;
+        const Line& li = set[size_t(n)][size_t(l)];
+        const bool last = l + 1 >= heads(n);
+        if (o.isTable()) { drawRow(o.table, columnsOf(o.table), l, y, li.h - (last ? 6 : 0)); return; }
+        int w, h;
+        sizeHere(o.picture, w, h);
+        const int align = doc.shapeOf(para(n)).align & 3, room = RIGHT_EDGE - LEFT_EDGE - w, x = LEFT_EDGE + (align == D::CENTRE ? room / 2 : align == D::RIGHT ? room : 0);
+        const int from = l * EACH, tall = std::min<int>(li.h, h - from);
+        if (tall <= 0) return;
+        const auto& d = look(para(n).object, w, h);
+        if (!d.empty()) { dab(d, w, from, tall, x, y); return; }
+        // One that can't be shown: a box where it is.
+        fill(x, y, 1, tall, 2); fill(x + w - 1, y, 1, tall, 2);
+        if (!l) { fill(x, y, w, 1, 2); const std::string s = fitted("A picture (." + o.picture.kind + ")", w - 8, SMALL); if (h > 20) ui::text(x + 6, y + 1, s, SMALL, 2); }
+        if (from + tall >= h) fill(x, y + tall - 1, w, 1, 2);
     }
     void setAll() { set.resize(doc.paras.size()); for (int n = 0; n < paras(); n++) { if (!(n & 31)) poll(); setOne(n); } forget(); }
     void forget() { for (auto& d : drawn) d = Drawn(); }
@@ -324,7 +491,7 @@ private:
         const D::Para& p = para(n);
         if (l.size() < 6) { setOne(n); return; }
         const Geo g = geo(p);
-        const int line = std::max(0, lineAt(n, i) - 2);
+        const int line = std::max(heads(n), lineAt(n, i) - 2);
         std::vector<Line> made{l[size_t(line)]};
         size_t old = size_t(line) + 1;
         for (;;) {
@@ -343,6 +510,7 @@ private:
     int lines(int p) const { return int(set[size_t(p)].size()); }
     uint32_t startOf(int p, int l) const { return set[size_t(p)][size_t(l)].at; }
     uint32_t endOf(int p, int l) const {             // of what can be seen
+        if (set[size_t(p)][size_t(l)].slice()) return 0;
         if (l + 1 >= lines(p)) return uint32_t(para(p).text.size());
         const uint32_t e = startOf(p, l + 1);
         return para(p).text[e - 1] == '\n' ? e - 1 : e;
@@ -351,10 +519,12 @@ private:
 
     // Goes along a line. f has each character, where it is and how wide, and says whether to go on.
     template <class F> void along(int n, int l, F f) const {
-        const D::Para& p = para(n);
-        const Geo g = geo(p);
-        const uint32_t s = startOf(n, l), e = endOf(n, l);
-        const int start = l ? g.left : g.first;
+        const uint32_t e = endOf(n, l);
+        alongIn(para(n), geo(para(n)), startOf(n, l), e, l + 1 < lines(n) && e == startOf(n, l + 1), f);
+    }
+    // more: there's more of the paragraph after it, that isn't on a line of its own by choice.
+    template <class F> void alongIn(const D::Para& p, const Geo& g, uint32_t s, uint32_t e, bool more, F f) const {
+        const int start = s ? g.left : g.first;
         int x = start, spaces = 0, seen = 0, spare = 0;
         uint32_t tail = e;                           // spaces at the end hang over the edge, or aren't there for the middle and the right
         if (g.align) {
@@ -371,7 +541,7 @@ private:
             for (uint32_t k = e; k > tail && k > s; k--) spaces--;
             const int room = std::max(0, g.right - upTo);
             if (g.align == D::CENTRE) x += room / 2; else if (g.align == D::RIGHT) x += room;
-            else if (l + 1 < lines(n) && e == startOf(n, l + 1) && !tabs) spare = room;
+            else if (more && !tabs) spare = room;
             if (g.align != D::BOTH) spaces = 0;
         }
         const Font* font = nullptr;
@@ -390,6 +560,7 @@ private:
     }
     int xOf(int n, int l, uint32_t i) const { int r = 0; along(n, l, [&](uint32_t, uint32_t k, uint32_t, int x, int) { r = x; return k < i; }); return r; }
     uint32_t nearest(int n, int l, int want) const {
+        if (set[size_t(n)][size_t(l)].slice()) return 0;
         uint32_t r = startOf(n, l);
         const uint32_t e = lastOn(n, l);
         along(n, l, [&](uint32_t c, uint32_t k, uint32_t after, int x, int w) { r = std::min(k, e); if (!c || k >= e) return false; if (x + w / 2 >= want) return false; r = std::min(after, e); return true; });
@@ -468,9 +639,10 @@ private:
     // Everything from a to b goes, which begin has to have been told about.
     void cut(Pos a, Pos b) {
         D::Para& p = para(a.p);
+        if (a == Pos() && b == Pos{paras() - 1, uint32_t(doc.paras.back().text.size())}) p.object = nullptr;          // everything's everything
         if (a.p == b.p) {
             p.text.erase(a.i, b.i - a.i); p.marks.erase(a.i, b.i - a.i);
-            setAgain(a.p, a.i, a.i, -int(b.i - a.i));
+            if (!p.object && set[size_t(a.p)][0].slice()) setOne(a.p); else setAgain(a.p, a.i, a.i, -int(b.i - a.i));
         } else {
             const D::Para& q = para(b.p);
             p.text.erase(a.i); p.marks.erase(a.i);
@@ -509,7 +681,7 @@ private:
         if (a != b) cut(a, b);
         D::Para& p = para(at.p);
         // "* " or "1. " at the start of a line begins a list.
-        if (c == ' ' && !p.list && !heads(p.kind) && at.i <= 2 && at.i == p.text.size() && (p.text == "*" || p.text == "-" || p.text == "1.")) {
+        if (c == ' ' && !p.list && !heading(p.kind) && at.i <= 2 && at.i == p.text.size() && (p.text == "*" || p.text == "-" || p.text == "1.")) {
             ended(1);
             together = false;
             begin(at.p, 1);
@@ -538,9 +710,9 @@ private:
         if (p.list && p.text.empty()) { if (p.level) p.level--; else p.list = D::NONE; setOne(at.p); ended(1); return; }        // that's the end of the list
         D::Para q = p;
         q.text.erase(0, at.i); q.marks.erase(0, at.i);
-        q.page = false;
-        if (q.text.empty() && heads(q.kind)) { q.kind = D::BODY; q.own = {}; }
-        if (!at.i && !p.text.empty() && heads(p.kind)) { p.kind = D::BODY; p.own = {}; }       // a line above a heading isn't one
+        q.page = false; q.object = nullptr;
+        if (q.text.empty() && heading(q.kind)) { q.kind = D::BODY; q.own = {}; }
+        if (!at.i && !p.text.empty() && heading(p.kind)) { p.kind = D::BODY; p.own = {}; }       // a line above a heading isn't one
         p.text.erase(at.i); p.marks.erase(at.i);
         doc.paras.insert(doc.paras.begin() + at.p + 1, std::move(q));
         set.insert(set.begin() + at.p + 1, std::vector<Line>());
@@ -561,6 +733,7 @@ private:
             D::Para q = para(p);
             const uint32_t s = p == a.p ? a.i : 0, e = p == b.p ? b.i : uint32_t(q.text.size());
             q.text = q.text.substr(s, e - s); q.marks = q.marks.substr(s, e - s);
+            if (p == a.p && (a.i || a.p == b.p)) q.object = nullptr;
             if (p > a.p) keptAs += '\n';
             keptAs += q.text;
             kept.paras.push_back(std::move(q));
@@ -579,7 +752,7 @@ private:
                 D::Para q;
                 for (size_t k = i; k < e; k++) if (uint8_t(s[k]) >= 32 || s[k] == '\t') q.text += s[k];
                 q.marks.assign(q.text.size(), char16_t(m));
-                if (!with.empty() && !heads(para(low().p).kind)) { q.kind = para(low().p).kind; q.own = para(low().p).own; q.list = para(low().p).list; q.level = para(low().p).level; }
+                if (!with.empty() && !heading(para(low().p).kind)) { q.kind = para(low().p).kind; q.own = para(low().p).own; q.list = para(low().p).list; q.level = para(low().p).level; }
                 with.push_back(std::move(q));
                 i = e + 1;
             }
@@ -593,7 +766,7 @@ private:
         else {
             const std::string t = p.text.substr(at.i); const std::u16string k = p.marks.substr(at.i);
             p.text.erase(at.i); p.marks.erase(at.i);
-            if (p.text.empty()) { const bool page = p.page; p = with[0]; p.page |= page; } else { p.text += with[0].text; p.marks += with[0].marks; }
+            if (p.text.empty()) { const bool page = p.page; const auto object = p.object; p = with[0]; p.page |= page; if (!p.object) p.object = object; } else { p.text += with[0].text; p.marks += with[0].marks; }
             const uint32_t end = uint32_t(with.back().text.size());
             with.back().text += t; with.back().marks += k;
             doc.paras.insert(doc.paras.begin() + at.p + 1, std::make_move_iterator(with.begin() + 1), std::make_move_iterator(with.end()));
@@ -606,7 +779,7 @@ private:
         ended(n);
     }
 
-    bool heads(int kind) const { return kind == D::TITLE || doc.styles[size_t(kind)].outline; }
+    bool heading(int kind) const { return kind == D::TITLE || doc.styles[size_t(kind)].outline; }
     template <class F> void letters_(F f) {          // f: what each of the marks that are chosen changes to
         if (!allowed()) return;
         const Pos a = low(), b = high();
@@ -642,8 +815,8 @@ private:
         for (int p = a; p <= b; p++) { f(para(p)); setOne(p); }
         ended(b - a + 1);
     }
-    void kind(int k) { shape([&](D::Para& p) { p.kind = uint8_t(k); p.own = {}; if (heads(k)) { p.list = D::NONE; p.level = 0; } }); }
-    void list(int l) { const bool off = para(low().p).list == l; shape([&](D::Para& p) { p.list = uint8_t(off ? 0 : l); if (off) p.level = 0; else if (heads(p.kind)) p.kind = D::BODY; }); }
+    void kind(int k) { shape([&](D::Para& p) { p.kind = uint8_t(k); p.own = {}; if (heading(k)) { p.list = D::NONE; p.level = 0; } }); }
+    void list(int l) { const bool off = para(low().p).list == l; shape([&](D::Para& p) { p.list = uint8_t(off ? 0 : l); if (off) p.level = 0; else if (heading(p.kind)) p.kind = D::BODY; }); }
     void align(int a) { shape([&](D::Para& p) { p.own.align = uint8_t(a); }); }
 
     // ------------------------------------------------ getting about
@@ -655,8 +828,8 @@ private:
     Pos wordRight(Pos p) const { const std::string& t = para(p.p).text; if (p.i == t.size()) return right(p); while (p.i < t.size() && letter(t[p.i])) p.i++; while (p.i < t.size() && !letter(t[p.i])) p.i++; return p; }
     Pos lineUp(Pos p, int by) const {                // by lines, up or down
         int n = p.p, l = lineAt(p.p, p.i);
-        for (; by < 0; by++) { if (l) l--; else if (n) l = lines(--n) - 1; else return {0, 0}; }
-        for (; by > 0; by--) { if (l + 1 < lines(n)) l++; else if (n + 1 < paras()) { n++; l = 0; } else return {n, uint32_t(para(n).text.size())}; }
+        for (; by < 0; by++) { if (l > heads(n)) l--; else if (n) l = lines(--n) - 1; else return {0, 0}; }
+        for (; by > 0; by--) { if (l + 1 < lines(n)) l++; else if (n + 1 < paras()) { n++; l = heads(n); } else return {n, uint32_t(para(n).text.size())}; }
         return {n, nearest(n, l, goal)};
     }
     int shownLines() const { int n = 0; for (auto& d : drawn) n += d.y > 0; return std::max(2, n); }
@@ -920,6 +1093,490 @@ private:
         draw();
     }
 
+    // ------------------------------------------------ things to put in
+
+    // Changes l as if it were a document, and says whether it did.
+    bool nest(std::vector<D::Para>& l, Inside in) {
+        in.outer = inside; in.paras = std::move(doc.paras);
+        auto set_ = std::move(set); auto past_ = std::move(past), future_ = std::move(future);
+        const Pos at_ = at, from_ = from, first_ = first;
+        const size_t size_ = pastSize;
+        const bool was = changed;
+        changed = false;
+        doc.paras = l; set.clear(); past.clear(); future.clear(); pastSize = 0;
+        at = from = first = Pos(); goal = marks = -1; together = false; done = false;
+        inside = &in; counted = false; since = 0;
+        setAll(); draw();
+        while (!done) {
+            const Event e = wait();
+            if (e.kind == Event::TICK) tick(); else if (e.kind == Event::KEY) key(e); else if (e.kind != Event::DATA) pen(e);
+        }
+        const bool did = changed;
+        l = std::move(doc.paras);
+        inside = in.outer;
+        doc.paras = std::move(in.paras); set = std::move(set_); past = std::move(past_); future = std::move(future_);
+        at = at_; from = from_; first = first_; pastSize = size_; goal = marks = -1; together = false;
+        changed = was || did;
+        done = then != 0;                            // somewhere else was asked for
+        if (did) { since = 0; counted = false; }
+        // (The size of the letters or a style may have changed in there.)
+        setAll();
+        return did;
+    }
+    void edges(bool top) {                           // the words at the top or bottom of every page
+        if (inside) { says = "Not inside something else"; status(); return; }
+        if (!allowed()) return;
+        auto l = top ? doc.header : doc.footer;
+        if (l.empty()) { l.emplace_back(); l[0].own.tabs = doc.addTabs({{int16_t((doc.page.w - doc.page.left - doc.page.right) / 2), D::CENTRE, 0}, {int16_t(doc.page.w - doc.page.left - doc.page.right), D::RIGHT, 0}}); }
+        nest(l, {nullptr, {}, top ? -1 : -2, 0, 0, top ? "The top of pages" : "The bottom of pages"});
+        if (std::all_of(l.begin(), l.end(), [](const D::Para& p) { return p.text.empty() && !p.object; })) l.clear();
+        (top ? doc.header : doc.footer) = std::move(l);
+        draw();
+    }
+
+    // Puts an object above where the cursor is, or in the place of what's above it now.
+    void place(std::shared_ptr<const D::Object> o, bool instead) {
+        if (!allowed()) return;
+        const int p = at.p;
+        if (instead) { begin(p, 1); para(p).object = std::move(o); setOne(p); ended(1); show(); return; }
+        // Between what's before the cursor and what's after it.
+        begin(p, 1);
+        D::Para& a = para(p);
+        if (at.i) {
+            D::Para b = a;
+            b.text.erase(0, at.i); b.marks.erase(0, at.i); b.page = false; b.object = std::move(o);
+            if (b.text.empty() && heading(b.kind)) { b.kind = D::BODY; b.own = {}; }
+            a.text.erase(at.i); a.marks.erase(at.i);
+            doc.paras.insert(doc.paras.begin() + p + 1, std::move(b));
+            set.insert(set.begin() + p + 1, std::vector<Line>());
+            setOne(p); setOne(p + 1);
+            at = from = {p + 1, 0};
+            ended(2);
+        } else if (a.object) {
+            D::Para b;
+            b.object = std::move(o);
+            doc.paras.insert(doc.paras.begin() + p, std::move(b));
+            set.insert(set.begin() + p, std::vector<Line>());
+            setOne(p); setOne(p + 1);
+            at = from = {p, 0};
+            ended(2);
+        } else { a.object = std::move(o); setOne(p); ended(1); }
+        marks = goal = -1;
+        show();
+    }
+    int pageWide() const { return std::max(1000, doc.page.w - doc.page.left - doc.page.right); }
+
+    void newTable() {
+        std::vector<FormRow> f;
+        f.push_back({"Rows", 3, 1, 100, 1}); f.push_back({"Columns", 3, 1, 12, 1});
+        f.push_back({"Lines", 1, 0, 0, 1, nullptr, YES}); f.push_back({"The top row in bold", 1, 0, 0, 1, nullptr, YES});
+        const bool yes = form("A new table", f);
+        draw();
+        if (!yes) return;
+        auto o = std::make_shared<D::Object>();
+        o->table.lines = f[2].value;
+        o->table.widths.assign(size_t(f[1].value), uint16_t(pageWide() / f[1].value));
+        D::Cell c;
+        c.paras.emplace_back(); c.paras[0].own.after = 0;
+        o->table.rows.assign(size_t(f[0].value), std::vector<D::Cell>(size_t(f[1].value), c));
+        if (f[3].value) {                            // in a style of its own, so that whatever's typed there is
+            size_t k = 0;
+            for (size_t i = D::OWN; i < doc.styles.size(); i++) if (doc.styles[i].name == "Table heading") k = i;
+            if (!k && doc.styles.size() < D::STYLES) { D::Style s; s.name = "Table heading"; s.own.on = D::BOLD; s.own.shape.after = 0; doc.styles.push_back(s); doc.settle(); refit(); k = doc.styles.size() - 1; }
+            for (auto& e : o->table.rows[0]) e.paras[0].kind = uint8_t(k);
+        }
+        place(o, false);
+        if (para(at.p).object == o) editTable();
+    }
+
+    void editTable() {
+        const int p = at.p;
+        if (!para(p).object || !para(p).object->isTable()) return;
+        if (!allowed()) return;
+        D::Table t = para(p).object->table;
+        bool did = false;
+        int r = 0, c = 0, top = 0;
+        Field f;
+        bool typing = false;
+        f.most = 1000;
+        auto row = [&]() -> std::vector<D::Cell>& { return t.rows[size_t(r)]; };
+        auto cell = [&]() -> D::Cell& { return row()[size_t(c)]; };
+        auto simple = [&] { const auto& l = cell().paras; return l.size() == 1 && !l[0].object && l[0].text.find('\n') == std::string::npos && l[0].text.find('\t') == std::string::npos; };
+        auto page = [&] {
+            const auto x = columnsOf(t);
+            const int n = int(t.rows.size());
+            r = std::clamp(r, 0, n - 1); c = std::clamp(c, 0, int(row().size()) - 1);
+            // From far enough down that this one can be seen.
+            std::vector<int> h;
+            for (int i = 0; i < n; i++) h.push_back(rowTall(t, x, i));
+            top = std::min(top, r);
+            for (int need = 0, i = r; i >= top; i--) if ((need += h[size_t(i)]) > FOOT - VIEW - 2) { top = i + 1; break; }
+            fill(0, 0, W, FOOT, 0);
+            if (typing) f.draw(8, 0, W - 16, true, "", TOP - 1);
+            else {
+                ui::text(10, 0, "Table: row " + std::to_string(r + 1) + " of " + std::to_string(n), ::BOLD);
+                const char* s = "Type, or Enter changes it";
+                ui::text(W - 14 - width(s, SMALL), 2, s, SMALL);
+                invert(0, 0, W, TOP - 1);
+            }
+            int y = VIEW;
+            above = VIEW; below = FOOT;
+            for (int i = top; i < n && y < FOOT; i++) {
+                drawRow(t, x, i, y, h[size_t(i)]);
+                if (i == r) cells(t, x, i, [&](const D::Cell&, int k, int x0, int x1) { if (k == c) { const int e = std::min(h[size_t(i)], FOOT - y); fill(x0, y, x1 - x0 + 1, 2, 3); fill(x0, y + e - 2, x1 - x0 + 1, 2, 3); fill(x0, y, 2, e, 3); fill(x1 - 1, y, 2, e, 3); } });
+                y += h[size_t(i)];
+            }
+            above = 0; below = H;
+            fill(0, FOOT, W, 1, 2); fill(0, FOOT + 1, W, H - FOOT - 1, 0);
+            ui::text(10, FOOT + 1, typing ? "Enter puts it in    Tab goes on to the next    Esc doesn't" : "Done", SMALL, typing ? 2 : 3);
+            if (!typing) ui::text(66, FOOT + 1, "Menu: rows, columns and looks    Tab goes along", SMALL, 2);
+        };
+        auto onlyBar = [&] { f.draw(8, 0, W - 16, true, "", TOP - 1); };
+        auto put_ = [&] {                            // what's been typed goes in, with the looks that were there
+            typing = false;
+            D::Para& q = cell().paras[0];
+            if (q.text == f.text) return;
+            const std::string was = q.text, &now = f.text;
+            const std::u16string m = q.marks;
+            size_t a = 0, b = 0;
+            while (a < was.size() && a < now.size() && was[a] == now[a]) a++;
+            while (b < was.size() - a && b < now.size() - a && was[was.size() - 1 - b] == now[now.size() - 1 - b]) b++;
+            const char16_t like = m.empty() ? char16_t(0) : m[a ? a - 1 : 0];
+            q.text = now;
+            q.marks = m.substr(0, a) + std::u16string(now.size() - a - b, like) + m.substr(m.size() - b);
+            did = true;
+        };
+        auto along = [&](int by) {                   // to the next cell that isn't more of the one above. A new row, after the last
+            for (int k = 0; k < 2000; k++) {
+                c += by;
+                if (c < 0) { if (!r) { c = 0; return; } r--; c = int(row().size()) - 1; }
+                else if (c >= int(row().size())) { if (r + 1 == int(t.rows.size())) { if (by > 0) { addRow(t, r); did = true; r++; c = 0; } return; } r++; c = 0; }
+                if (!cell().joined) return;
+            }
+        };
+        auto into = [&] {                            // all of a cell, as if it were a document
+            auto l = cell().paras;
+            const int depth = inside ? inside->outer ? 2 : 1 : 0;
+            if (depth > 1) return;
+            if (nest(l, {nullptr, {}, p, r, c, "A cell of the table", &t})) { cell().paras = std::move(l); did = true; }
+        };
+        page();
+        for (bool out = false; !out;) {
+            Event e = wait();
+            if (e.kind == Event::PEN) {
+                if (e.y >= FOOT) { if (typing) put_(); break; }
+                if (e.y < VIEW) continue;
+                if (typing) put_();
+                const auto x = columnsOf(t);
+                int y = VIEW;
+                for (int i = top; i < int(t.rows.size()) && y < FOOT; i++) {
+                    const int h = rowTall(t, x, i);
+                    if (e.y < y + h) { int to = -1; cells(t, x, i, [&](const D::Cell& q, int k, int x0, int x1) { if (e.x >= x0 && e.x < x1 && !q.joined) to = k; }); if (to >= 0) { if (i == r && to == c) e = {Event::KEY, ENTER}; r = i; c = to; } break; }
+                    y += h;
+                }
+                if (e.kind == Event::PEN) { page(); continue; }
+            }
+            if (e.kind != Event::KEY) continue;
+            if (typing) {
+                if (e.key == DO_CLIP || e.key == DO_MENU) e = clipMenu();
+                if (!e.key) continue;
+                if (e.key == ESC) { typing = false; page(); }
+                else if (e.key == ENTER || e.key == TAB || e.key == UP || e.key == DOWN) { put_(); if (e.key == TAB) along(e.shift ? -1 : 1); else if (e.key == UP) r = std::max(0, r - 1); else if (r + 1 < int(t.rows.size())) r++; page(); }
+                else if (isGo(e.key)) { put_(); then = e.key; done = true; break; }
+                else { f.key(e); onlyBar(); }
+                continue;
+            }
+            enum { OPEN = 1, ROW, ROW_OUT, COLUMN, COLUMN_OUT, WIDER, NARROWER, BOLD_, LINED, SHADE, LINES_, GONE };
+            if (e.key == DO_MENU) {
+                const Item I[] = {{"Open the cell", OPEN}, {"Put a row in", ROW}, {"Take this row out", ROW_OUT}, {"Put a column in", COLUMN}, {"Take this column out", COLUMN_OUT}, {"Wider", WIDER}, {"Narrower", NARROWER}, {"Bold", BOLD_}, {"Left, centre or right", LINED}, {"Shade it", SHADE}, {t.lines ? "No lines" : "Lines", LINES_}};
+                e = menu(I, 11);
+                if (!isGo(e.key)) switch (e.key) {
+                    case OPEN: into(); if (then) { out = true; } break;
+                    case ROW: addRow(t, r); r++; c = 0; did = true; break;
+                    case ROW_OUT: if (t.rows.size() > 1) { t.rows.erase(t.rows.begin() + r); if (r < int(t.rows.size())) for (auto& q : t.rows[size_t(r)]) q.joined = q.joined && r; did = true; } break;
+                    case COLUMN: did |= addColumn(t, columnAt(t, r, c) + cell().span); break;
+                    case COLUMN_OUT: did |= dropColumn(t, columnAt(t, r, c)); break;
+                    case WIDER: case NARROWER: { uint16_t& w = t.widths[size_t(columnAt(t, r, c))]; w = uint16_t(std::clamp(w + (e.key == WIDER ? 284 : -284), 284, 15000)); did = true; break; }
+                    case BOLD_: { bool all_ = true; auto each = [&](auto fn) { for (auto& q : cell().paras) for (char16_t& m : q.marks) fn(q, m); }; each([&](D::Para& q, char16_t& m) { all_ &= (doc.marksIn(q.kind, uint16_t(m)) & D::BOLD) != 0; }); each([&](D::Para& q, char16_t& m) { if (((doc.marksIn(q.kind, uint16_t(m)) & D::BOLD) != 0) == all_) m ^= D::BOLD; }); did = true; break; }
+                    case LINED: { const int a = (doc.shapeOf(cell().paras[0]).align + 1) % 3; for (auto& q : cell().paras) q.own.align = uint8_t(a); did = true; break; }
+                    case SHADE: { int on; const auto v = colours(BEHIND, cell().shade, on); const int n = pick("What's behind it", v, on); if (n >= 0 && n < int(std::size(BEHIND))) { cell().shade = BEHIND[n].colour; did = true; } break; }
+                    case LINES_: t.lines = !t.lines; did = true; break;
+                    default: break;
+                }
+                if (!isGo(e.key)) { if (!out) page(); continue; }
+            }
+            if (!e.key) continue;
+            if (isGo(e.key)) { then = e.key; done = true; break; }
+            switch (e.key) {
+                case ESC: out = true; continue;
+                case UP: r--; break;
+                case DOWN: r++; break;
+                case LEFT: c--; if (c < 0) { c = 0; along(-1); } break;
+                case RIGHT: if (c + 1 < int(row().size())) c++; else if (r + 1 < int(t.rows.size())) { r++; c = 0; } break;
+                case TAB: along(e.shift ? -1 : 1); break;
+                case HOME: c = 0; if (e.ctrl) r = 0; break;
+                case END: c = 1000; if (e.ctrl) r = 1000; break;
+                case PAGEUP: r -= 6; break;
+                case PAGEDOWN: r += 6; break;
+                case BACK: case FORWARD: { D::Para q = cell().paras[0]; q.text.clear(); q.marks.clear(); q.object = nullptr; cell().paras.assign(1, q); did = true; break; }
+                case ENTER: if (cell().joined) break; if (!simple() || e.ctrl) { into(); if (then) { out = true; continue; } } else { f.set(cell().paras[0].text); typing = true; } break;
+                default:
+                    if (e.ctrl && (e.key | 32) == 'z') { t = para(p).object->table; did = false; break; }
+                    if (e.ctrl || e.key < ' ' || e.key >= UP || cell().joined) continue;
+                    if (!simple()) { into(); break; }
+                    f.set(utf8(uint32_t(e.key))); typing = true;
+            }
+            page();
+        }
+        if (did) {
+            auto o = std::make_shared<D::Object>();
+            o->table = std::move(t);
+            begin(p, 1); para(p).object = std::move(o); setOne(p); ended(1);
+        }
+        draw();
+    }
+    static int columnAt(const D::Table& t, int r, int c) { int k = 0; for (int i = 0; i < c; i++) k += t.rows[size_t(r)][size_t(i)].span; return std::min(k, int(t.widths.size()) - 1); }
+    static void addRow(D::Table& t, int after) {     // like the one it goes under
+        auto n = t.rows[size_t(after)];
+        for (auto& c : n) { D::Para p; p.own = c.paras[0].own; if (after || c.joined) p.kind = c.paras[0].kind; else p.own.after = 0; c.paras.assign(1, p); c.joined = false; if (!after) c.shade = D::AUTO; }
+        t.rows.insert(t.rows.begin() + after + 1, std::move(n));
+        // Whatever ran on down past it still does.
+        if (after + 2 < int(t.rows.size())) for (auto& c : t.rows[size_t(after + 2)]) if (c.joined) { int k = 0; for (auto& q : t.rows[size_t(after + 2)]) { if (&q == &c) break; k += q.span; } int m = 0; for (auto& q : t.rows[size_t(after + 1)]) { if (m == k && q.span == c.span) q.joined = true; m += q.span; } }
+    }
+    static bool addColumn(D::Table& t, int k) {      // before the one that's k-th now
+        if (t.widths.size() > 30) return false;
+        const uint16_t w = t.widths[size_t(std::max(0, k - 1))];
+        t.widths.insert(t.widths.begin() + k, w);
+        for (auto& row : t.rows) {
+            int at = 0;
+            size_t i = 0;
+            while (i < row.size() && at + row[i].span <= k) at += row[i++].span;
+            if (i < row.size() && at < k) { row[i].span++; continue; }
+            D::Cell c;
+            D::Para p;
+            const D::Cell& like = row[i ? i - 1 : 0];
+            p.kind = like.paras[0].kind; p.own = like.paras[0].own;
+            c.paras.push_back(p); c.shade = like.shade;
+            row.insert(row.begin() + long(i), std::move(c));
+        }
+        return true;
+    }
+    static bool dropColumn(D::Table& t, int k) {
+        if (t.widths.size() < 2) return false;
+        t.widths.erase(t.widths.begin() + k);
+        for (auto& row : t.rows) {
+            int at = 0;
+            size_t i = 0;
+            while (i < row.size() && at + row[i].span <= k) at += row[i++].span;
+            if (i >= row.size()) continue;
+            if (row[i].span > 1) row[i].span--; else row.erase(row.begin() + long(i));
+        }
+        std::erase_if(t.rows, [](auto& row) { return row.empty(); });
+        if (t.rows.empty()) { D::Cell c; c.paras.emplace_back(); t.rows.push_back({c}); t.widths.resize(1); }
+        return true;
+    }
+
+    // One that's on the card.
+    void newPicture() {
+        struct One { std::string folder, name; };
+        std::vector<One> l;
+        std::vector<std::string> v;
+        for (const char* folder : {"PICTURES", "DOWNLOAD", "WORDS", ""}) {
+            std::vector<Fat::Entry> e;
+            if (!card.list(folder, e)) continue;
+            for (auto& f : e) { std::string end = f.name.substr(std::min(f.name.size(), f.name.rfind('.'))); for (char& c : end) c = lower(c); if (!f.folder && (end == ".png" || end == ".jpg" || end == ".jpeg")) { l.push_back({folder, f.name}); v.push_back(f.name + (*folder ? std::string("    in ") + folder : "")); } }
+        }
+        if (l.empty()) { says = "There are no .jpg or .png files on the card: PICTURES is a good place for them"; status(); return; }
+        const int n = pick("Which picture", v);
+        draw();
+        if (n < 0) return;
+        auto o = std::make_shared<D::Object>();
+        int w = 0, h = 0;
+        const std::string& name = l[size_t(n)].name;
+        if (!card.read(l[size_t(n)].folder, name, o->picture.data) || !picture::size(o->picture.data, w, h)) { says = "\u201C" + name + "\u201D can't be shown"; status(); return; }
+        if (o->picture.data.size() > 700000) { says = "That one's too big to keep in a document here"; status(); return; }
+        o->picture.kind = name.substr(name.rfind('.') + 1);
+        for (char& c : o->picture.kind) c = lower(c);
+        const int wide = std::min(pageWide(), w * 15);          // 96 dots to an inch, if it fits
+        o->picture.w = wide; o->picture.h = std::max(20, int(int64_t(wide) * h / w));
+        place(o, false);
+    }
+
+    // Draws on a page the size of the screen. from: a drawing to start with.
+    void sketch(std::shared_ptr<const D::Object> from) {
+        constexpr int AW = 600, AH = 192, AX = 20, AY = TOP + 2, ROW = AW / 4;
+        std::vector<uint8_t> art(size_t(ROW * AH), 0);
+        if (from) {
+            picture::Grey g;
+            int w = 0, h = 0;
+            if (!picture::size(from->picture.data, w, h) || !picture::read(from->picture.data, AW, AH, g)) return;
+            const auto d = picture::shown(g, g.w, g.h);
+            for (int y = 0; y < g.h; y++) memcpy(&art[size_t(y * ROW)], &d[size_t(y * ((g.w + 3) / 4))], size_t((g.w + 3) / 4));
+        }
+        struct Pen_ { const char* name; int wide, shade; };
+        static constexpr Pen_ PENS[] = {{"Fine", 1, 3}, {"Pen", 2, 3}, {"Thick", 5, 3}, {"Grey", 7, 2}, {"Pale", 12, 1}, {"Rubber", 14, 0}};
+        int on = 1, lx = -1, ly = -1;
+        bool did = false;
+        auto bar = [&] {
+            fill(0, 0, W, TOP - 1, 0);
+            for (int i = 0; i < 6; i++) { const int x = 20 + i * 72; frame(x, 1, 66, TOP - 3, 2); ui::text(x + (66 - width(PENS[i].name, SMALL)) / 2, 2, PENS[i].name, SMALL); if (i == on) invert(x, 1, 66, TOP - 3); }
+            ui::text(W - 150, 2, "Clear it", SMALL); ui::text(W - 60, 2, "Done", SMALL);
+        };
+        auto show_ = [&](int y0, int y1) { for (int y = std::max(0, y0); y < std::min(AH, y1); y++) memcpy(hw::screen + (AY + y) * hw::LINE + AX / 4, &art[size_t(y * ROW)], ROW); };
+        auto dot = [&](int x, int y) {
+            const int r = PENS[on].wide, a = r / 2;
+            for (int j = y - a; j < y - a + r; j++) for (int i = x - a; i < x - a + r; i++) {
+                if (i < 0 || j < 0 || i >= AW || j >= AH) continue;
+                if (r > 3 && (2 * (i - x) + 1) * (2 * (i - x) + 1) + (2 * (j - y) + 1) * (2 * (j - y) + 1) > r * r + 1) continue;
+                uint8_t& b = art[size_t(j * ROW + i / 4)];
+                const int s = (i & 3) * 2, v = PENS[on].shade, was = b >> s & 3;
+                b = uint8_t((b & ~(3 << s)) | (v ? std::max(v, was) : 0) << s);
+            }
+        };
+        fill(0, 0, W, H, 0);
+        bar();
+        frame(AX - 2, AY - 2, AW + 4, AH + 4, 2);
+        ui::text(10, FOOT + 1, "Draw with the pen    1 to 6 choose    Enter when it's done    Esc doesn't keep it", SMALL, 2);
+        show_(0, AH);
+        bool keep_ = false;
+        for (;;) {
+            Event e = wait();
+            if (e.kind == Event::PEN && e.y < TOP) {
+                if (e.x >= W - 70) { keep_ = true; break; }
+                if (e.x >= W - 160) { std::fill(art.begin(), art.end(), 0); show_(0, AH); did = true; continue; }
+                if (e.x >= 20 && e.x < 20 + 6 * 72) { on = (e.x - 20) / 72; bar(); }
+                lx = -1;
+                continue;
+            }
+            if (e.kind == Event::PEN || (e.kind == Event::MOVE && lx >= 0)) {
+                const int x = e.x - AX, y = e.y - AY;
+                if (e.kind == Event::PEN) { lx = x; ly = y; }
+                const int n = std::max({1, std::abs(x - lx), std::abs(y - ly)});
+                for (int k = 0; k <= n; k++) dot(lx + (x - lx) * k / n, ly + (y - ly) * k / n);
+                show_(std::min(y, ly) - 8, std::max(y, ly) + 9);
+                lx = x; ly = y; did = true;
+                continue;
+            }
+            if (e.kind == Event::UP) lx = -1;
+            if (e.kind != Event::KEY || !e.key) continue;
+            if (e.key >= '1' && e.key <= '6') { on = e.key - '1'; bar(); }
+            if (e.key == ENTER) { keep_ = true; break; }
+            if (e.key == ESC) break;
+            if (isGo(e.key)) { keep_ = true; then = e.key; done = true; break; }
+        }
+        if (keep_ && did) {
+            // Only as much of it as has been drawn on.
+            int x0 = ROW, x1 = 0, y0 = AH, y1 = 0;
+            for (int y = 0; y < AH; y++) for (int x = 0; x < ROW; x++) if (art[size_t(y * ROW + x)]) { x0 = std::min(x0, x); x1 = std::max(x1, x + 1); y0 = std::min(y0, y); y1 = std::max(y1, y + 1); }
+            if (x1 > x0) {
+                auto o = std::make_shared<D::Object>();
+                const int w = (x1 - x0) * 4, h = y1 - y0;
+                o->picture.data = picture::png(&art[size_t(y0 * ROW + x0)], w, h, ROW);
+                o->picture.kind = "png"; o->picture.w = (w * 220 + 16) / 17; o->picture.h = (h * 220 + 16) / 17;
+                place(o, from != nullptr);
+            }
+        }
+        draw();
+    }
+
+    void openObject() {
+        const auto o = para(at.p).object;
+        if (!o) return;
+        if (o->isTable()) { editTable(); return; }
+        int w = 0, h = 0;
+        const bool drawn = o->picture.kind == "png" && picture::size(o->picture.data, w, h) && w <= 600 && h <= 192;
+        const Item I[] = {{"Smaller", 1}, {"Bigger", 2}, {"As wide as the page", 3}, {"Take it out", 4}, {"Draw on it", 5}};
+        const Event e = menu(I, drawn ? 5 : 4);
+        if (isGo(e.key)) { key(e); return; }
+        if (e.key == 4) { if (!allowed()) return; begin(at.p, 1); para(at.p).object = nullptr; setOne(at.p); ended(1); show(); return; }
+        if (e.key == 5) { sketch(o); return; }
+        if (e.key < 1 || e.key > 3) return;
+        auto n = std::make_shared<D::Object>(*o);
+        D::Picture& q = n->picture;
+        const int64_t wide = e.key == 3 ? pageWide() : std::clamp<int64_t>(int64_t(q.w) * (e.key == 1 ? 4 : 5) / (e.key == 1 ? 5 : 4), 200, pageWide());
+        q.h = int(std::clamp<int64_t>(q.h * wide / q.w, 20, 20000)); q.w = int(wide);
+        place(n, true);
+    }
+
+    void symbols() {
+        static const uint16_t MORE[] = {0x20AC, 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026};
+        std::vector<uint32_t> l;
+        for (uint32_t c : MORE) l.push_back(c);
+        for (uint32_t c = 0xA1; c < 0x100; c++) if (c != 0xAD) l.push_back(c);
+        constexpr int ACROSS = 18, CW = 34, CH = 30, X = 14, Y = 34;
+        const int n = int(l.size());
+        int on = 0;
+        fill(0, 0, W, H, 0);
+        ui::text(10, 0, "Which character", ::BOLD); invert(0, 0, W, TOP - 1);
+        fill(0, FOOT, W, 1, 2);
+        ui::text(10, FOOT + 1, "Enter puts it in    Esc doesn't", SMALL, 2);
+        const Font& f = letters::font(1, 0, 22);
+        auto one = [&](int i) { const int x = X + i % ACROSS * CW, y = Y + i / ACROSS * CH; fill(x, y, CW, CH, 0); const std::string s = utf8(l[size_t(i)]); ui::text(x + (CW - width(s, f)) / 2, y + 2, s, f); if (i == on) frame(x, y, CW, CH, 3); };
+        for (int i = 0; i < n; i++) one(i);
+        for (;;) {
+            Event e = wait();
+            if (e.kind == Event::PEN) { const int i = (e.y - Y) / CH * ACROSS + (e.x - X) / CW; if (e.y < Y || e.x < X || e.x >= X + ACROSS * CW || i >= n) { if (e.y >= FOOT) break; continue; } on = i; e = {Event::KEY, ENTER}; }
+            if (e.kind != Event::KEY || !e.key) continue;
+            if (e.key == ESC || isGo(e.key)) break;
+            if (e.key == ENTER || e.key == ' ') { draw(); type(l[size_t(on)]); show(); return; }
+            const int was = on;
+            on = std::clamp(on + (e.key == LEFT ? -1 : e.key == RIGHT ? 1 : e.key == UP ? -ACROSS : e.key == DOWN ? ACROSS : 0), 0, n - 1);
+            one(was); one(on);
+        }
+        draw();
+    }
+
+    void onPaper(bool pdf) {
+        const Now t = now();
+        const std::string date = std::to_string(t.day) + " " + MONTHS[t.month] + " " + std::to_string(t.year);
+        // The letters on the screen have the memory that this needs.
+        seen.clear(); refit(); letters::forget();
+        if (!pdf) { const int k = preview(doc, date); refit(); letters::forget(); if (k && k != GO_WORDS) { then = k; done = true; return; } draw(); return; }
+        fill(0, FOOT + 1, W, H - FOOT - 1, 0);
+        ui::text(10, FOOT + 1, "Making the PDF", SMALL);
+        pages::breathe = poll;
+        std::string title = file.name.empty() ? para(0).text.substr(0, para(0).text.find('\n')) : file.name.substr(0, file.name.rfind('.'));
+        if (title.empty()) title = "Document";
+        const std::string s = pages::pdf(doc, title, date);
+        card.makeFolder(USE.folder, t.dos);
+        // Over the one that was made of it before, if there is one.
+        std::string name = title + ".pdf";
+        if (file.name.empty() || name.size() > 60) name = freshName(card, USE.folder, title, ".pdf");
+        if (s.empty() || s.size() >= Fat::BIGGEST) says = "It comes to more than 1 MB, which is the most that a file can be here";
+        else says = card.write(USE.folder, name, s, t.dos) ? "It's in the card's WORDS folder: \u201C" + name + "\u201D" : "Can't save: the card may be full, locked or out of its slot";
+        foot.clear(); draw();
+    }
+
+    void paper() {
+        struct Size { const char* name; int w, h; };
+        static constexpr Size SIZES_[] = {{"A4", 11906, 16838}, {"A5", 8391, 11906}, {"A3", 16838, 23811}, {"B5", 9978, 14173}, {"Letter", 12240, 15840}, {"Legal", 12240, 20160}, {"Envelope DL", 6236, 12472}};
+        const D::Page g = doc.page;
+        const int s = std::min(g.w, g.h), b = std::max(g.w, g.h);
+        std::vector<std::string> v;
+        int on = -1;
+        for (auto& z : SIZES_) { if (std::abs(z.w - s) < 20 && std::abs(z.h - b) < 20) on = int(v.size()); v.push_back(z.name); }
+        if (on < 0) { on = int(v.size()); v.push_back(showCm(cm(s)) + " by " + showCm(cm(b))); }
+        std::vector<FormRow> f;
+        f.push_back({"Paper", on, 0, 0, 1, nullptr, v});
+        f.push_back({"Which way up", g.w > g.h, 0, 0, 1, nullptr, {"Tall", "Wide"}});
+        f.push_back({"Top edge", cm(g.top), 0, 1500, 25, showCm}); f.push_back({"Bottom edge", cm(g.bottom), 0, 1500, 25, showCm});
+        f.push_back({"Left edge", cm(g.left), 0, 1500, 25, showCm}); f.push_back({"Right edge", cm(g.right), 0, 1500, 25, showCm});
+        const auto was = f;
+        if (form("The page", f) && allowed()) {
+            auto changed_ = [&](size_t i) { return f[i].value != was[i].value; };
+            D::Page& n = doc.page;
+            if (changed_(0) || changed_(1)) { int w = s, h = b; if (f[0].value < int(std::size(SIZES_))) { w = SIZES_[f[0].value].w; h = SIZES_[f[0].value].h; } n.w = f[1].value ? h : w; n.h = f[1].value ? w : h; }
+            if (changed_(2)) n.top = fromCm(f[2].value);
+            if (changed_(3)) n.bottom = fromCm(f[3].value);
+            if (changed_(4)) n.left = fromCm(f[4].value);
+            if (changed_(5)) n.right = fromCm(f[5].value);
+            if (n.left + n.right > n.w - 1000) { n.left = g.left; n.right = g.right; }
+            if (n.top + n.bottom > n.h - 1000) { n.top = g.top; n.bottom = g.bottom; }
+            if (!(n == g)) touched();
+        }
+        draw();
+    }
+
     // ------------------------------------------------ choosing looks
 
     struct Colour { const char* name; int32_t colour; };
@@ -1161,16 +1818,45 @@ private:
 
     static constexpr int UNDO = 0x120000, REDO = UNDO + 1, FIND = UNDO + 2, AGAIN = UNDO + 3, SAVE_AS = UNDO + 4, LOOKS = UNDO + 5, SHAPE = UNDO + 6, PAGE = UNDO + 7, CLOSE = UNDO + 8,
                          FONT = UNDO + 9, SIZE = UNDO + 10, INK = UNDO + 11, HIGHLIGHT = UNDO + 12, STYLE = UNDO + 13, SPACING = UNDO + 14, STOPS = UNDO + 15, BORDERS = UNDO + 16, NOTHING = UNDO + 17, SEARCH = UNDO + 18, CHANGE = UNDO + 19, CHECK = UNDO + 20, MISTAKES = UNDO + 21, OUTLINE = UNDO + 22, TEMPLATE = UNDO + 23,
-                         KIND = UNDO + 24, MARK = UNDO + 32, LIST = UNDO + 96, SIDE = UNDO + 104;
+                         KIND = UNDO + 24, MARK = UNDO + 32, LIST = UNDO + 96, SIDE = UNDO + 104, INSERT = UNDO + 110, PAGES_ = UNDO + 111, TABLE = UNDO + 112, PICTURE = UNDO + 113, SKETCH = UNDO + 114, SYMBOL = UNDO + 115, NUMBER_ = UNDO + 116, MANY = UNDO + 117, TODAY = UNDO + 118, OPEN_ = UNDO + 119,
+                         PAPER = UNDO + 120, TOPS = UNDO + 121, BOTTOMS = UNDO + 122, SEE = UNDO + 123, PDF = UNDO + 124, FILING = UNDO + 125, PASSWORD = UNDO + 126;
+
+    // A table or picture that's taller than the screen has nowhere for the cursor to be in it, so up and down move it past first.
+    bool pastObject(bool up) {
+        const int line = lineAt(at.p, at.i);
+        const int p = up ? at.p : at.p + 1;
+        if (p >= paras() || !heads(p) || (up ? line != heads(p) : line + 1 < lines(at.p))) return false;
+        const Pos own{p, uint32_t(heads(p))};
+        if (up ? !(first > Pos{p, 0}) || first.p != p : shownTo > own) return false;
+        for (int moved = 0; moved < 80;) {
+            if (up) { if (!first.i) break; first.i--; moved += tall(first); }
+            else { moved += tall(first); if (int(first.i) + 1 < lines(first.p)) first.i++; else if (first.p + 1 < paras()) { first.p++; first.i = 0; } else break; if (!(first < own)) break; }
+        }
+        show(false);
+        return true;
+    }
 
     void key(Event e) {
         if (e.key == DO_MENU) {
-            static const Item I[] = {{"Undo", UNDO}, {"Letters: font, size, bold\u2026", LOOKS}, {"Paragraphs: lists, edges\u2026", SHAPE}, {"Styles and headings\u2026", STYLE}, {"Outline", OUTLINE}, {"Find, change, spelling\u2026", SEARCH}, {"Templates\u2026", TEMPLATE}, {"Save as\u2026", SAVE_AS}, {"Bigger on the screen", DO_BIGGER}, {"Smaller on the screen", DO_SMALLER}, {"Close it", CLOSE}};
-            e = menu(I, 11);
+            const Item I[] = {{"Undo", UNDO}, {"Letters: font, size, bold\u2026", LOOKS}, {"Paragraphs: lists, edges\u2026", SHAPE}, {"Styles and headings\u2026", STYLE}, {"Outline", OUTLINE}, {"Find, change, spelling\u2026", SEARCH}, {"Put in: table, picture\u2026", INSERT}, {"Pages: paper, top, bottom\u2026", PAGES_}, {"File: save as, password\u2026", FILING}, {inside ? "Done" : "Close it", CLOSE}};
+            e = menu(I, 10);
+        }
+        if (e.key == FILING) {
+            const Item I[] = {{"Save as\u2026", SAVE_AS}, {"Save as a PDF", PDF}, {lock.password.empty() ? "Give it a password\u2026" : "Its password\u2026", PASSWORD}, {"Templates\u2026", TEMPLATE}};
+            e = menu(I, 4);
         }
         if (e.key == SEARCH) {
             const Item I[] = {{"Find\u2026", FIND}, {"Find it again", AGAIN}, {"Find and change\u2026", CHANGE}, {"Check the spelling", CHECK}, {settings.spelling ? "Don't show mistakes" : "Show mistakes", MISTAKES}};
             e = menu(I, 5);
+        }
+        if (e.key == INSERT) {
+            const bool own = para(at.p).object != nullptr;
+            const Item I[] = {{"Table\u2026", TABLE}, {"Picture from the card\u2026", PICTURE}, {"Sketch\u2026", SKETCH}, {"Character\u2026", SYMBOL}, {"The date", TODAY}, {"The page's number", NUMBER_}, {"How many pages", MANY}, {"New page here", PAGE}, {own && para(at.p).object->isTable() ? "Change the table above" : "Change the picture above", OPEN_}};
+            e = menu(I, own ? 9 : 8);
+        }
+        if (e.key == PAGES_) {
+            static const Item I[] = {{"See the pages", SEE}, {"Paper and edges\u2026", PAPER}, {"The top of every page\u2026", TOPS}, {"The bottom of every page\u2026", BOTTOMS}, {"Bigger on the screen", DO_BIGGER}, {"Smaller on the screen", DO_SMALLER}};
+            e = menu(I, 6);
         }
         if (e.key == LOOKS) {
             static const Item I[] = {{"Font\u2026", FONT}, {"Size\u2026", SIZE}, {"Colour\u2026", INK}, {"Highlight\u2026", HIGHLIGHT}, {"Bold", MARK + D::BOLD}, {"Italic", MARK + D::SLOPE}, {"Underlined", MARK + D::UNDER}, {"Struck out", MARK + D::STRUCK}, {"Raised, as in x\u00B2", MARK + D::RAISED}, {"Lowered, as in H2O", MARK + D::LOWERED}, {"None of these", NOTHING}};
@@ -1190,7 +1876,7 @@ private:
             if (n == settings.size) return;
             settings.size = uint8_t(n); settingsChanged = true;
             const uint32_t i = startOf(first.p, int(first.i));
-            refit(); letters::forget();
+            refit(); letters::forget(); seen.clear();
             setAll();
             first.i = uint32_t(lineAt(first.p, i));
             draw();
@@ -1218,6 +1904,7 @@ private:
             case 'h': e.key = CHANGE; break;
             case 'k': e.key = CHECK; break;
             case 'o': e.key = OUTLINE; break;
+            case 'p': e.key = SEE; break;
             case '.': list(D::BULLET); show(); return;
             case ',': list(D::NUMBER); show(); return;
             case 'z': e.key = UNDO; break;
@@ -1238,13 +1925,30 @@ private:
             case REDO: turn(future, past); break;
             case FIND: find(false); return;
             case AGAIN: find(true); return;
-            case SAVE_AS: saveAs(); return;
+            case SAVE_AS: if (!inside) saveAs(); return;
+            case TABLE: if (inside && inside->outer) return; newTable(); return;
+            case PICTURE: newPicture(); return;
+            case SKETCH: sketch(nullptr); return;
+            case SYMBOL: symbols(); return;
+            case NUMBER_: type(D::PAGE); break;
+            case MANY: type(D::PAGES); break;
+            case TODAY: if (inside && inside->what < 0) type(D::DATE); else { const Now t = now(); for (char c : std::to_string(t.day) + " " + MONTHS[t.month] + " " + std::to_string(t.year)) type(uint32_t(c)); } break;
+            case OPEN_: openObject(); return;
+            case PAPER: paper(); return;
+            case PASSWORD:
+                if (inside) return;
+                if (!file.name.empty() && D::typeOf(file.name) != D::DOCX) { says = "Only Word files can have one here: Save as makes it one"; status(); return; }
+                if (choosePassword(card, lock)) { touched(); save(); says = lock.password.empty() ? "It hasn't got one now" : "It has a password now"; }
+                draw();
+                return;
+            case SEE: case PDF: if (!inside) onPaper(e.key == PDF); return;
+            case TOPS: case BOTTOMS: edges(e.key == TOPS); return;
             case FONT: chooseFont(); return;
             case CHANGE: change(); return;
             case CHECK: check(); return;
             case MISTAKES: settings.spelling = !settings.spelling; settingsChanged = true; forget(); break;
             case OUTLINE: outline(); return;
-            case TEMPLATE: templates(); return;
+            case TEMPLATE: if (!inside) templates(); return;
             case SIZE: chooseSize(); return;
             case INK: case HIGHLIGHT: chooseColour(e.key == HIGHLIGHT); return;
             case STYLE: chooseStyle(); return;
@@ -1254,7 +1958,7 @@ private:
             case NOTHING: if (chosen()) letters_([](int, int) { return 0; }); else marks = 0; break;
             case PAGE: shape([](D::Para& p) { p.page = !p.page; }); forget(); break;
             case CLOSE: case ESC: done = true; return;
-            case UP: case DOWN: go(lineUp(at, up ? -1 : 1), e.shift); break;
+            case UP: case DOWN: if (!e.shift && pastObject(up)) return; go(lineUp(at, up ? -1 : 1), e.shift); break;
             case PAGEUP: case PAGEDOWN: { const int n = shownLines() - 1; go(lineUp(at, up ? -n : n), e.shift); break; }
             case LEFT: go(a != b && !e.shift ? a : e.ctrl ? wordLeft(at) : left(at), e.shift); break;
             case RIGHT: go(a != b && !e.shift ? b : e.ctrl ? wordRight(at) : right(at), e.shift); break;
@@ -1262,7 +1966,8 @@ private:
             case END: go(e.ctrl ? Pos{paras() - 1, uint32_t(doc.paras.back().text.size())} : Pos{at.p, lastOn(at.p, lineAt(at.p, at.i))}, e.shift); break;
             case BACK:
                 if (a != b) remove(a, b);
-                else if (!at.i && (para(at.p).list || para(at.p).page || (heads(para(at.p).kind) && para(at.p).text.empty()))) shape([](D::Para& p) { if (p.list) { if (p.level) p.level--; else p.list = 0; } else if (p.page) p.page = false; else { p.kind = 0; p.own = {}; } });
+                else if (!at.i && para(at.p).object) { if (allowed()) { begin(at.p, 1); para(at.p).object = nullptr; setOne(at.p); ended(1); } }
+                else if (!at.i && (para(at.p).list || para(at.p).page || (heading(para(at.p).kind) && para(at.p).text.empty()))) shape([](D::Para& p) { if (p.list) { if (p.level) p.level--; else p.list = 0; } else if (p.page) p.page = false; else { p.kind = 0; p.own = {}; } });
                 else { const int m = marksHere(); remove(e.ctrl ? wordLeft(at) : left(at), at); if (para(at.p).text.empty()) marks = m; }
                 break;
             case FORWARD: if (a != b) remove(a, b); else remove(at, e.ctrl ? wordRight(at) : right(at)); break;
@@ -1301,19 +2006,25 @@ private:
             if (e.y < y) break;
             if (!last) l.i++; else if (l.p + 1 < paras()) { l.p++; l.i = 0; } else { l = {-1, 0}; break; }
         }
+        if (l.p >= 0 && int(l.i) < heads(l.p)) {
+            if (e.kind != Event::PEN) return;
+            go({l.p, 0}); goal = -1; show(false); openObject();
+            return;
+        }
         goal = -1;
         go(l.p < 0 ? Pos{paras() - 1, uint32_t(doc.paras.back().text.size())} : Pos{l.p, nearest(l.p, int(l.i), e.x)}, e.kind == Event::MOVE);
         show();
     }
 
+    void wordsIn(const std::vector<D::Para>& v) { for (auto& p : v) { bool in = false; for (char c : p.text) { const bool l = uint8_t(c) > ' '; count += l && !in; in = l; } if (p.object) for (auto& row : p.object->table.rows) for (auto& c : row) wordsIn(c.paras); } }
     void tick() {
         if (changed) {
             // It waits for a pause, and a longer one if it's going to take longer.
-            if (++since >= (doc.paras.size() > 400 ? 12 : 5)) save();
+            if (++since >= (doc.paras.size() > 400 ? 12 : 5) && !inside) save();
         }
         if (!counted && since >= 1) {
             count = 0; counted = true;
-            for (auto& p : doc.paras) { bool in = false; for (char c : p.text) { const bool l = uint8_t(c) > ' '; count += l && !in; in = l; } }
+            wordsIn(doc.paras);
             status();
         } else if (!counted) since++;
         header();
@@ -1337,7 +2048,7 @@ private:
         const uint16_t shown = doc.marksIn(p.kind, uint16_t(m));
         const std::string& style = doc.styles[p.kind].name;
         const std::string want = doc.fonts[k.font] + '\n' + style + '\n' + char(1 + shown) + char(1 + p.list) + char(1 + align) + std::to_string(k.size);
-        const std::string h = (file.name.empty() ? "New document" : file.name.substr(0, file.name.rfind('.'))) + '\n' + c;
+        const std::string h = (inside ? inside->title : file.name.empty() ? "New document" : file.name.substr(0, file.name.rfind('.'))) + '\n' + c;
         if (h == head && want == state) return;
         const bool all = h != head;
         head = h; state = want;
@@ -1367,23 +2078,23 @@ private:
     static void white(int x, int y, std::string_view s, const Font& f) { const int w = width(s, f); fill(x, y, w + 2, TOP - 1, 0); ui::text(x, y, s, f); invert(x, y, w + 2, TOP - 1); }
 
     void status() {
-        std::string l = failed ? "Can't save: the card may be full, locked or out of its slot" : full ? "It's as long as it can be here" : !says.empty() ? says : "";
+        std::string l = failed ? "Can't save: the card may be full, locked or out of its slot" : full ? "It's as long as it can be here" : !says.empty() ? says : inside && inside->what < 0 ? "# is the page's number, \u00A4 how many there are, \u00A6 the date" : "";
         std::string r = (count == 1 ? "1 word" : std::to_string(count) + " words") + "    " + (changed ? "Not saved yet" : file.name.empty() ? "" : "Saved");
         const std::string both = l + '\n' + r;
         if (both == foot) return;
         foot = both;
         fill(0, FOOT + 1, W, H - FOOT - 1, 0);
-        ui::text(10, FOOT + 1, "Close", SMALL);
+        ui::text(10, FOOT + 1, inside ? "Done" : "Close", SMALL);
         ui::text(66, FOOT + 1, l.empty() ? "Menu has fonts, styles, lists and so on" : fitted(l, 400, SMALL), SMALL, l.empty() ? 2 : 3);
         ui::text(W - 14 - width(r, SMALL), FOOT + 1, r, SMALL, 2);
     }
 
     // What a number in a list says.
-    std::string numberOf(int n) const {
-        const D::Para& p = para(n);
+    static std::string numberOf(const std::vector<D::Para>& v, int n) {
+        const D::Para& p = v[size_t(n)];
         int k = 1;
         for (int i = n - 1; i >= 0; i--) {
-            const D::Para& q = para(i);
+            const D::Para& q = v[size_t(i)];
             if (!q.list || q.level < p.level || (q.level == p.level && q.list != p.list)) break;
             if (q.level == p.level) k++;
         }
@@ -1401,32 +2112,19 @@ private:
         if (across) { for (int k = 0; k < w; k += each) fill(x + k, y, std::min(on, w - k), t, shade); } else for (int k = y; k < y + h; k++) if (k % each < on) fill(x, k, t, 1, shade);
     }
 
-    void line(int n, int l, int y, int full) {
-        const D::Para& p = para(n);
-        const Geo g = geo(p);
-        const Line& li = set[size_t(n)][size_t(l)];
-        const bool last = l + 1 >= lines(n);
-        if (!l && p.page) for (int x = LEFT_EDGE; x < RIGHT_EDGE; x += 6) fill(x, y, 3, 1, 2);
-        if (g.shade || g.border) {
-            const bool up = joined(n), down = joined(n + 1);
-            const int x0 = std::max(1, std::min(g.left, g.first) - PAD - 2), x1 = std::min(W - 9, g.right + PAD), y0 = y + (l || up ? 0 : g.before), y1 = y + full - (last && !down ? std::max(1, g.after) : 0);
-            if (g.shade) fill(x0, y0, x1 - x0, y1 - y0, g.shade);
-            if (g.border) {
-                const D::Side* s = g.border->side;
-                if (s[0].line && !l && !up) rule(s[0], x0, y0, x1 - x0, 1);
-                if (s[2].line && last && !down) rule(s[2], x0, y1 - thick(s[2]), x1 - x0, 1);
-                if (s[1].line) rule(s[1], x0, y0, 0, y1 - y0);
-                if (s[3].line) rule(s[3], x1 - thick(s[3]), y0, 0, y1 - y0);
-            }
-        }
-        y += l ? 0 : lead(n, g);
-        const int base = y + li.up, dark = g.shade;
+    void bullet(const std::vector<D::Para>& v, int n, const Geo& g, const Line& li, int y) const {
+        const D::Para& p = v[size_t(n)];
+        if (!p.list) return;
+        const int base = y + li.up;
         auto dab = [&](int x, int top, int w, int h, int shade) { const int a = std::max(y, top), b = std::min(y + li.h, top + h); if (b > a) fill(x, a, w, b - a, shade); };     // nothing outside its line
-        if (!l && p.list) {
-            const Face& f = face(p.kind, p.text.empty() ? 0 : uint16_t(p.marks[0]) & ~D::MARKS);
-            if (p.list == D::BULLET) { const int z = f.f->up, d = std::max(3, z / 4), cy = base - z * 3 / 10; if (p.level % 2) dab(g.left - 14, cy, 6, std::max(1, z / 10), 3); else dab(g.left - 10 - d / 2, cy - d / 2, d, d, 3); }
-            else { const std::string s = numberOf(n); ui::text(std::max(0, g.left - 5 - width(s, *f.f)), base - f.f->up, s, *f.f); }
-        }
+        const Face& f = face(p.kind, p.text.empty() ? 0 : uint16_t(p.marks[0]) & ~D::MARKS);
+        if (p.list == D::BULLET) { const int z = f.f->up, d = std::max(3, z / 4), cy = base - z * 3 / 10; if (p.level % 2) dab(g.left - 14, cy, 6, std::max(1, z / 10), 3); else dab(g.left - 10 - d / 2, cy - d / 2, d, d, 3); }
+        else { const std::string s = numberOf(v, n); ui::text(std::max(0, g.left - 5 - width(s, *f.f)), base - f.f->up, s, *f.f); }
+    }
+    // The letters of a line, from one place in p to another. dark: how dark it is behind them.
+    void inkLine(const D::Para& p, const Geo& g, const Line& li, uint32_t from, uint32_t to, bool more, int y, int dark) const {
+        const int base = y + li.up;
+        auto dab = [&](int x, int top, int w, int h, int shade) { const int a = std::max(y, top), b = std::min(y + li.h, top + h); if (b > a) fill(x, a, w, b - a, shade); };
         // As many at a time as there can be: until the look changes, or there's a gap that isn't a letter's own.
         uint32_t s = 0; int sx = 0, was = -1, wantX = 0;
         auto out = [&](uint32_t e, int x, char leader = 0) {         // leader: it's a tab, which might have one
@@ -1442,7 +2140,7 @@ private:
             if (f.marks & D::STRUCK && leader != '\t') dab(sx, base - f.rise - f.f->up / 3 + 1, x - sx, thin, ink);
             if (white) invert(sx, y, x - sx, li.h);
         };
-        along(n, l, [&](uint32_t c, uint32_t k, uint32_t after, int x, int w) {
+        alongIn(p, g, from, to, more, [&](uint32_t c, uint32_t k, uint32_t after, int x, int w) {
             const int m = c ? uint16_t(p.marks[k]) : -1;
             if (m != was || x != wantX || c == '\t' || !c) {
                 out(k, wantX);
@@ -1459,6 +2157,34 @@ private:
             wantX = x + (c ? advance(c, *face(p.kind, m).f) : 0);
             return c != 0;
         });
+    }
+
+    void line(int n, int l, int y, int full) {
+        const D::Para& p = para(n);
+        const Geo g = geo(p);
+        const Line& li = set[size_t(n)][size_t(l)];
+        const bool last = l + 1 >= lines(n);
+        const int own = heads(n);
+        if (!l && p.page) for (int x = LEFT_EDGE; x < RIGHT_EDGE; x += 6) fill(x, y, 3, 1, 2);
+        if (l < own) { slice(n, l, y + lead(n, l, g)); return; }
+        if (g.shade || g.border) {
+            const bool up = joined(n), down = joined(n + 1);
+            const int x0 = std::max(1, std::min(g.left, g.first) - PAD - 2), x1 = std::min(W - 9, g.right + PAD), y0 = y + (l || up ? 0 : g.before), before_ = l == own, y1 = y + full - (last && !down ? std::max(1, g.after) : 0);
+            if (g.shade) fill(x0, y0, x1 - x0, y1 - y0, g.shade);
+            if (g.border) {
+                const D::Side* s = g.border->side;
+                if (s[0].line && before_ && !up) rule(s[0], x0, y0, x1 - x0, 1);
+                if (s[2].line && last && !down) rule(s[2], x0, y1 - thick(s[2]), x1 - x0, 1);
+                if (s[1].line) rule(s[1], x0, y0, 0, y1 - y0);
+                if (s[3].line) rule(s[3], x1 - thick(s[3]), y0, 0, y1 - y0);
+            }
+        }
+        y += lead(n, l, g);
+        const int base = y + li.up, dark = g.shade;
+        auto dab = [&](int x, int top, int w, int h, int shade) { const int a = std::max(y, top), b = std::min(y + li.h, top + h); if (b > a) fill(x, a, w, b - a, shade); };
+        if (l == own) bullet(doc.paras, n, g, li, y);
+        const uint32_t e = endOf(n, l);
+        inkLine(p, g, li, startOf(n, l), e, l + 1 < lines(n) && e == startOf(n, l + 1), y, dark);
         if (!settings.spelling) return;
         // Dots under what isn't in the dictionary, but not while it's still being typed.
         const uint32_t from_ = startOf(n, l), to_ = endOf(n, l);
@@ -1478,10 +2204,10 @@ private:
         if (first.p >= paras()) first = {paras() - 1, 0};
         if (int(first.i) >= lines(first.p)) first.i = uint32_t(lines(first.p) - 1);
         if (follow) {
-            if (want < first) first = want;
+            if (want < first) { first = want; int h = tall(first); if (int(first.i) == heads(first.p)) while (first.i) { first.i--; h += tall(first); if (h > TALL) { first.i++; break; } } }
             else {
                 Pos q = want;                        // as far back from there as fits
-                int h = (want.i ? 0 : lead(want.p, geo(para(want.p)))) + set[size_t(want.p)][want.i].h;
+                int h = lead(want.p, int(want.i), geo(para(want.p))) + set[size_t(want.p)][want.i].h;
                 while (q > first) { Pos b = q; if (b.i) b.i--; else { b.p--; b.i = uint32_t(lines(b.p) - 1); } h += tall(b); if (h > TALL) { first = q; break; } q = b; }
             }
         }
@@ -1492,22 +2218,26 @@ private:
             const D::Para& p = para(q.p);
             const Geo g = geo(p);
             const Line& li = set[size_t(q.p)][q.i];
-            const int above_ = q.i ? 0 : lead(q.p, g), h = li.h, full = tall(q);
+            const int hd = heads(q.p);
+            const bool part = int(q.i) < hd;
+            const int above_ = lead(q.p, int(q.i), g), h = li.h, full = tall(q);
             if (k && y + above_ + h > VIEW + TALL) break;
             const uint32_t s = startOf(q.p, int(q.i)), e = endOf(q.p, int(q.i));
             Drawn d{y, full, -1, 2166136261u};
             auto add = [&](uint32_t v) { d.check = (d.check ^ v) * 16777619u; d.check ^= d.check >> 15; };
+            if (part) { add(uint32_t(uintptr_t(p.object.get()))); add(q.i); add(0x51CE); }
             for (uint32_t i = s; i < e; i++) add(uint32_t(uint8_t(p.text[i]) | uint16_t(p.marks[i]) << 8));
-            add(uint32_t(p.kind | g.align << 8 | p.list << 12 | p.level << 16 | p.page << 20 | g.shade << 24)); add(q.i ? 1 : 0); add(uint32_t(g.align && int(q.i) + 1 < lines(q.p) && e == startOf(q.p, int(q.i) + 1)));
+            add(uint32_t(p.kind | g.align << 8 | p.list << 12 | p.level << 16 | p.page << 20 | g.shade << 24)); add(int(q.i) == hd ? 0 : q.i ? 1 : 2); add(uint32_t(g.align && int(q.i) + 1 < lines(q.p) && e == startOf(q.p, int(q.i) + 1)));
             add(uint32_t(g.left | g.first << 16)); add(uint32_t(g.right | li.h << 16)); add(uint32_t(li.up | above_ << 16));
             if (g.border || g.shade) { add(uint32_t(g.border - doc.borders.data()) << 8 | uint32_t(joined(q.p)) | uint32_t(joined(q.p + 1)) << 1); add(uint32_t(g.before | g.after << 12)); add(uint32_t(int(q.i) + 1 >= lines(q.p))); }
             if (doc.shapeOf(p).tabs) { for (auto& t : *g.tabs) add(uint32_t(t.at | t.way << 16 | t.leader << 24)); for (uint32_t i = e; i < p.text.size() && i < e + 100; i++) add(uint8_t(p.text[i])); }
-            if (!q.i && p.list == D::NUMBER) for (char c : numberOf(q.p)) add(uint8_t(c));
+            if (int(q.i) == hd && p.list == D::NUMBER) for (char c : numberOf(doc.paras, q.p)) add(uint8_t(c));
             if (settings.spelling && q == want) add(together ? at.i + 1 : 0);
             if (q == want) d.cursor = std::min(xOf(q.p, int(q.i), at.i), W - 10);        // (spaces can go over the edge)
             int x0 = -1, x1 = -1;
             const Pos ls{q.p, s}, le{q.p, int(q.i) + 1 < lines(q.p) ? startOf(q.p, int(q.i) + 1) : uint32_t(p.text.size()) + 1};
-            if (a < b && a < le && b > ls) {
+            if (part) { if (a < Pos{q.p, 0} && b >= Pos{q.p, 0}) { x0 = LEFT_EDGE; x1 = RIGHT_EDGE; add(77); } }
+            else if (a < b && a < le && b > ls) {
                 x0 = xOf(q.p, int(q.i), a > ls ? a.i : s);
                 const bool past = b.p > q.p || b.i > e;
                 x1 = std::min(past ? xOf(q.p, int(q.i), e) + 5 : xOf(q.p, int(q.i), b.i), W - 8);
@@ -1525,6 +2255,7 @@ private:
             y += full;
             if (int(q.i) + 1 < lines(q.p)) q.i++; else { q.p++; q.i = 0; }
         }
+        shownTo = q;
         if (k < MOST_ROWS) { const Drawn end{-2, y}; if (!(drawn[k] == end) && y < FOOT) fill(0, y, W - 6, FOOT - y, 0); drawn[k] = end; }
         for (int i = k + 1; i < MOST_ROWS; i++) drawn[i] = Drawn();
         // How far down it this is, by paragraphs.
@@ -1539,6 +2270,7 @@ private:
         status();
     }
     int barAt = -1;
+    Pos shownTo;                                     // the first line that's past the bottom
 };
 Words* Words::self = nullptr;
 D Words::kept;

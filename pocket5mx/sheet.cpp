@@ -7,6 +7,7 @@
 #include "document.h"
 #include "fat.h"
 #include "files.h"
+#include "passwords.h"
 #include "styles.h"
 #include "ui.h"
 #include <algorithm>
@@ -61,6 +62,7 @@ private:
     Fat& card;
     Book book;
     FilePlace file;
+    Lock lock;
     bool open = false, done = false;
     int then = 0, tab = 0;
     At at, from;                                     // the cursor, and the other corner of what's chosen
@@ -94,6 +96,7 @@ private:
         book.fresh();
         at = from = At(); top = left = tab = 0; then = 0; since = 0;
         changed = failed = done = asked = askedCommas = typing = pointing = false; says.clear();
+        lock.forget();
         if (fresh) file.name.clear();
         else {
             fill(0, FOOT + 1, W, H - FOOT - 1, 0);
@@ -102,6 +105,7 @@ private:
             const char* why = nullptr;
             if (!card.read(file.folder, file.name, raw)) why = "It can't be read from the card";
             else if (raw.size() >= Fat::BIGGEST) why = "It's too big to open here";
+            else if (!unlock(raw, lock, file.name, why)) { if (!why) return false; }
             else why = book.read(raw, B::kindOf(file.name));
             if (why) { note = "\u201C" + file.name + "\u201D didn't open. " + why; book.fresh(); return false; }
             if (!book.lost.empty()) says = "Not shown here: " + book.lost;
@@ -120,7 +124,7 @@ private:
             card.makeFolder(USE.folder, t.dos);
             file = {USE.folder, freshName(card, USE.folder, title.empty() ? "Sheet" : title, ".xlsx")};
         }
-        if (!card.write(file.folder, file.name, book.write(B::kindOf(file.name), t.dos), t.dos)) { failed = true; since = -30; status(); return false; }
+        if (!card.write(file.folder, file.name, lockUp(book.write(B::kindOf(file.name), t.dos), lock), t.dos)) { failed = true; since = -30; status(); return false; }
         changed = failed = false;
         status();
         return true;
@@ -129,7 +133,7 @@ private:
         FilePlace p = file;
         if (p.name.empty()) p.name = freshName(card, USE.folder, "Sheet", ".xlsx");
         card.makeFolder(USE.folder, now().dos);
-        if (askName(card, USE, p)) { file = p; changed = asked = askedCommas = true; says.clear(); save(); if (B::kindOf(file.name) == B::CSV) says = "Commas only keep the first table's answers, not its sums or looks"; }
+        if (askName(card, USE, p)) { file = p; if (B::kindOf(p.name) != B::XLSX) lock.forget(); changed = asked = askedCommas = true; says.clear(); save(); if (B::kindOf(file.name) == B::CSV) says = "Commas only keep the first table's answers, not its sums or looks"; }
         draw();
     }
     bool allowed() {
@@ -560,12 +564,12 @@ private:
     std::string nameFor() const { for (int n = int(book.tables.size()) + 1;; n++) { const std::string s = "Sheet" + std::to_string(n); if (book.tableOf(s) < 0) return s; } }
 
     static constexpr int UNDO = 0x120000, REDO = UNDO + 1, LOOKS = UNDO + 2, SHAPE = UNDO + 3, TABLES = UNDO + 4, TOTAL = UNDO + 5, DOWN_ = UNDO + 6, ACROSS = UNDO + 7, FIND = UNDO + 8, AGAIN = UNDO + 9, SAVE_AS = UNDO + 10, CLOSE = UNDO + 11, BOLD_ = UNDO + 12, SLOPE = UNDO + 13, MORE = UNDO + 14, FEWER = UNDO + 15,
-        SIDES = UNDO + 16, ROWS_IN = UNDO + 20, COLS_IN = UNDO + 21, ROWS_OUT = UNDO + 22, COLS_OUT = UNDO + 23, WIDER = UNDO + 24, NARROWER = UNDO + 25, FIT = UNDO + 26, STILL = UNDO + 27, SORT_UP = UNDO + 28, SORT_DOWN = UNDO + 29, NEXT_TABLE = UNDO + 30, NEW_TABLE = UNDO + 31, RENAME = UNDO + 32, DELETE_TABLE = UNDO + 33, FORMAT = UNDO + 40;
+        SIDES = UNDO + 16, ROWS_IN = UNDO + 20, COLS_IN = UNDO + 21, ROWS_OUT = UNDO + 22, COLS_OUT = UNDO + 23, WIDER = UNDO + 24, NARROWER = UNDO + 25, FIT = UNDO + 26, STILL = UNDO + 27, SORT_UP = UNDO + 28, SORT_DOWN = UNDO + 29, NEXT_TABLE = UNDO + 30, NEW_TABLE = UNDO + 31, RENAME = UNDO + 32, DELETE_TABLE = UNDO + 33, PASSWORD = UNDO + 34, FORMAT = UNDO + 40;
 
     void key(Event e) {
         if (typing) { typingKey(e); return; }
         if (e.key == DO_MENU) {
-            static const Item I[] = {{"Undo", UNDO}, {"Looks: \xC2\xA3, %, bold\u2026", LOOKS}, {"Rows, columns, sorting\u2026", SHAPE}, {"Other tables\u2026", TABLES}, {"Add up", TOTAL}, {"Copy down", DOWN_}, {"Copy across", ACROSS}, {"Find", FIND}, {"Save as\u2026", SAVE_AS}, {"Close it", CLOSE}, {"Home", GO_HOME}};
+            const Item I[] = {{"Undo", UNDO}, {"Looks: \xC2\xA3, %, bold\u2026", LOOKS}, {"Rows, columns, sorting\u2026", SHAPE}, {"Other tables\u2026", TABLES}, {"Add up", TOTAL}, {"Copy down", DOWN_}, {"Copy across", ACROSS}, {"Find", FIND}, {"Save as\u2026", SAVE_AS}, {lock.password.empty() ? "Give it a password\u2026" : "Its password\u2026", PASSWORD}, {"Close it", CLOSE}};
             e = menu(I, 11);
         }
         if (e.key == LOOKS) {
@@ -631,6 +635,11 @@ private:
             case FIND: find(false); return;
             case AGAIN: find(true); return;
             case SAVE_AS: saveAs(); return;
+            case PASSWORD:
+                if (!file.name.empty() && B::kindOf(file.name) != B::XLSX) { says = "Only Excel files can have one here: Save as makes it one"; status(); return; }
+                if (choosePassword(card, lock)) { touched(); save(); says = lock.password.empty() ? "It hasn't got one now" : "It has a password now"; }
+                draw();
+                return;
             case ROWS_IN: insert(true, false); return;
             case COLS_IN: insert(false, false); return;
             case ROWS_OUT: insert(true, true); return;

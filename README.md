@@ -118,7 +118,12 @@ every five minutes for half an hour if nobody answers. (In the app, it only ring
 * **Find and change** (Ctrl+H), one at a time or all at once. **Outline** (Ctrl+O) shows just the headings: fold them, go to one, or move one with everything under it.
 * **Templates**: a letter, a memo and a report to start from, any document of your own kept as another, or one that every new document starts like. They're in the card's `TEMPLATE` folder.
 * It saves by itself when you pause, and keeps enough to undo a long way back.
-* Pictures, tables, footnotes, headers and links aren't shown and can't be kept yet. If a document has any, the first change asks whether to leave the original as it is and change a copy.
+* **Tables**: type into the cells in place, or open one and it's a document of its own, with everything that goes in one. Rows, columns, widths, shading, lines, and cells that are joined in the file stay so.
+* **Pictures**: `.jpg` and `.png` files from the card (up to 700 KB), shown in the screen's four greys and kept as they were. **Sketches** are drawn with the pen, right on the screen.
+* **Pages**: the paper and its edges, words at the top and bottom of every page with the page's number, a look at the pages as they'd be on paper, and **PDFs** with the fonts in them, whose words can be found and copied.
+* **Passwords**, as Word and Excel have them, for `.docx` and Sheet's `.xlsx`: they open in those, and theirs open here. The key takes a few seconds to work out on a 5mx, and over a minute for files from newer versions, until
+  they've been saved here once. What's written is locked the way Office 2007 does it, with 128-bit AES, so a password that's hard to guess matters.
+* Links in a document are kept. Footnotes, comments, columns, and drawings made in Word aren't shown and can't be. If a document has any, the first change asks whether to leave the original as it is and change a copy.
 
 ### Sheet
 

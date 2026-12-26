@@ -125,12 +125,14 @@ bool form(const char* title, std::vector<FormRow>& rows) {
     }
 }
 
-bool askWords(const char* title, const char* label, std::string& words) {
+bool askWords(const char* title, const char* label, std::string& words, bool secret, const char* more) {
     Field f;
     f.most = 40;
+    f.secret = secret;
     f.set(words);
     page(title, "Enter when it's right    Esc doesn't", "Done");
     ui::text(24, 60, label, BOLD);
+    ui::text(24, 118, more, SMALL);
     for (;;) {
         f.draw(24, 86, 420, true);
         Event e = wait();
@@ -139,7 +141,7 @@ bool askWords(const char* title, const char* label, std::string& words) {
         if (e.key == DO_CLIP || e.key == DO_MENU) e = clipMenu();
         if (!e.key) continue;
         if (e.key == ESC || isGo(e.key)) return false;
-        if (e.key == ENTER) { while (!f.text.empty() && f.text.back() == ' ') f.text.pop_back(); if (f.text.empty()) return false; words = f.text; return true; }
+        if (e.key == ENTER) { while (!secret && !f.text.empty() && f.text.back() == ' ') f.text.pop_back(); if (f.text.empty()) return false; words = f.text; return true; }
         f.key(e);
     }
 }

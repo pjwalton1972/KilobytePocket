@@ -58,14 +58,23 @@ struct Codes {
 };
 }
 
-bool inflate(const uint8_t* p, size_t n, uint8_t* out, size_t size) {
+// sink: what takes it when out's full, which has the last 32 KB kept at its start each time. Without one, it all has to fit exactly.
+static bool unpack(const uint8_t* p, size_t n, uint8_t* out, size_t size, bool (*sink)(void*, const uint8_t*, size_t), void* to) {
     static const uint16_t LENGTH[] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
     static const uint8_t LENGTH_MORE[] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
     static const uint16_t BACK[] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
     static const uint8_t BACK_MORE[] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
     static Codes letters, backs;
     Bits b{p, p + n};
-    size_t at = 0;
+    size_t at = 0, given = 0;
+    auto space = [&](size_t k) {                     // for that many more
+        if (k <= size - at) return true;
+        if (!sink || !sink(to, out + given, at - given)) return false;
+        const size_t keep = at < 32768 ? at : 32768;
+        memmove(out, out + at - keep, keep);
+        at = given = keep;
+        return k <= size - at;
+    };
     for (bool last = false; !last;) {
         last = b.take(1);
         const uint32_t kind = b.take(2);
@@ -74,9 +83,9 @@ bool inflate(const uint8_t* p, size_t n, uint8_t* out, size_t size) {
             b.p -= b.have / 8; b.hold = 0; b.have = 0;
             if (b.end - b.p < 4) return false;
             const size_t k = size_t(b.p[0] | b.p[1] << 8);
-            if (k != size_t(~(b.p[2] | b.p[3] << 8) & 0xFFFF) || size_t(b.end - b.p) < k + 4 || k > size - at) return false;
-            memcpy(out + at, b.p + 4, k);
-            b.p += k + 4; at += k;
+            if (k != size_t(~(b.p[2] | b.p[3] << 8) & 0xFFFF) || size_t(b.end - b.p) < k + 4) return false;
+            b.p += 4;
+            for (size_t left = k; left;) { const size_t m = sink && left > 16384 ? 16384 : left; if (!space(m)) return false; memcpy(out + at, b.p, m); b.p += m; at += m; left -= m; }
             continue;
         }
         if (kind == 1) {
@@ -110,17 +119,22 @@ bool inflate(const uint8_t* p, size_t n, uint8_t* out, size_t size) {
             const int s = letters.read(b);
             if (s < 0 || b.bad) return false;
             if (s == 256) break;
-            if (s < 256) { if (at == size) return false; out[at++] = uint8_t(s); continue; }
+            if (s < 256) { if (at == size && !space(1)) return false; out[at++] = uint8_t(s); continue; }
             if (s > 285) return false;
             const size_t k = LENGTH[s - 257] + b.take(LENGTH_MORE[s - 257]);
             const int d = backs.read(b);
             if (d < 0 || d > 29) return false;
             const size_t back = BACK[d] + b.take(BACK_MORE[d]);
-            if (b.bad || back > at || k > size - at) return false;
+            if (b.bad || back > at || !space(k)) return false;
             for (size_t i = 0; i < k; i++, at++) out[at] = out[at - back];
         }
     }
-    return !b.bad && at == size;
+    return !b.bad && (sink ? sink(to, out + given, at - given) : at == size);
+}
+bool inflate(const uint8_t* p, size_t n, uint8_t* out, size_t size) { return unpack(p, n, out, size, nullptr, nullptr); }
+bool inflate(const uint8_t* p, size_t n, bool (*sink)(void*, const uint8_t*, size_t), void* to) {
+    std::vector<uint8_t> window(65536);
+    return unpack(p, n, window.data(), window.size(), sink, to);
 }
 
 // ------------------------------------------------------------ zip files

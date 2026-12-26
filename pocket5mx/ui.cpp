@@ -76,6 +76,7 @@ const Glyph& glyph(uint32_t c, const Font& f) {
     if (&f == &CLOCK) return f.glyphs[c - '0'];
     if (c >= 32 && c < 127) return f.glyphs[c - 32];
     if (c >= 160 && c < 256) return f.glyphs[c - 160 + 95];
+    if (c >= 0xE000 && c < 0xE003) return f.glyphs[c == 0xE000 ? '#' - 32 : c == 0xE001 ? 0xA4 - 160 + 95 : 0xA6 - 160 + 95];       // a document's page number, how many there are, and the date
     static const uint16_t EXTRA[] = {0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x20AC};
     int i = 0;
     while (i < 9 && EXTRA[i] != c) i++;

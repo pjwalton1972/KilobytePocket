@@ -17,4 +17,4 @@ struct FormRow {
 // False for Esc, and then the rows may have changed.
 bool form(const char* title, std::vector<FormRow>& rows);
 // One line of words.
-bool askWords(const char* title, const char* label, std::string& words);
+bool askWords(const char* title, const char* label, std::string& words, bool secret = false, const char* more = "");
