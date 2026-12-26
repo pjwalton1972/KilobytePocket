@@ -39,7 +39,7 @@ main() {
     new=$(mktemp -d)
     trap 'rm -rf "$new"' EXIT
     here=$(dirname "$0")
-    for f in pocketweb.py secure.py fence.py settings.py page.js heavy.txt install.sh; do
+    for f in pocketweb.py secure.py fence.py settings.py mail.py page.js heavy.txt install.sh; do
         if [ -f "$here/pocketweb.py" ] && [ "$here" != "$TO" ]; then cp "$here/$f" "$new/$f"; else wget -q -O "$new/$f" "$FROM/$f"; fi
     done
     for f in "$new"/*.py; do python3 -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$f"; done

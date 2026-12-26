@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
-#pragma GCC optimize("Os")                        // it's long, and it's seldom in a hurry
 #include "graphfile.h"
 #include "document.h"
 #include "zip.h"

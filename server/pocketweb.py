@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pete Walton
-"""Kilobyte Pocket's web server: opens pages in Chromium, and boils them down for a Psion Series 5mx.
+"""Kilobyte Pocket's web server: opens pages in Chromium, and boils them down for a Psion Series 5mx. It gets and sends its
+email too (mail.py).
 
 It listens for the Psion, which calls through a WiFi modem or the emulator's, and answers only those that have been paired
 with it. What passes between them is encrypted (secure.py). For Debian, with only Debian's own packages: chromium,
 python3-pil and python3-cryptography."""
-import argparse, asyncio, base64, io, ipaddress, json, os, re, shutil, signal, struct, sys, time, unicodedata, urllib.parse, zipfile, zlib
+import argparse, asyncio, base64, io, ipaddress, json, os, re, shutil, signal, struct, sys, threading, time, unicodedata, urllib.parse, zipfile, zlib
 try:
     from cryptography.exceptions import InvalidTag
     from secure import PAIRING, Settings, Tunnel, Watch, at_home
     from fence import Fence
     from settings import Page
+    import mail
 except ImportError as e:
     sys.exit(f'Something is missing ({e}). Run the installer again:\n  wget -qO- https://raw.githubusercontent.com/pjwalton1972/KilobytePocket/main/server/install.sh | sh')
 
@@ -743,7 +745,7 @@ class Psion:
                 if not b:
                     return
                 buffer += b
-                if self not in self.server.on_line and len(buffer) > 2000 and b'\x7e' not in buffer:
+                if self not in self.server.on_line and len(buffer) > (12000 if self.tunnel else 2000) and b'\x7e' not in buffer:
                     return
                 if len(buffer) > 20000:
                     del buffer[:-10000]
@@ -790,7 +792,7 @@ class Psion:
                         if self.job:
                             self.job.cancel()
                         self.request, self.pieces, self.sent, self.had = request, [], 0, 0
-                        self.job = asyncio.create_task(self.answer(out[4:-2].decode('utf-8', 'replace')))
+                        self.job = asyncio.create_task(self.answer(out[4:-2]))
                     elif request == self.request and index <= len(self.pieces):
                         self.had = max(self.had, index)
                         if kind == ord('R'):
@@ -806,10 +808,78 @@ class Psion:
             self.server.on_line.pop(self, None)
             self.writer.close()
 
-    async def answer(self, text):
+    async def mail(self, what, raw):
+        """Email: what's asked for, and what came after that line."""
+        s, p = self.server, what.split(' ')
+        m, me = s.mail, self.id
+        loop, stop = asyncio.get_running_loop(), threading.Event()
+
+        def tell(kind, data):                   # from the thread that does the work
+            if stop.is_set():
+                raise InterruptedError
+            loop.call_soon_threadsafe(self.add, ord(kind), letters(data).encode()[:200] if isinstance(data, str) else data)
+
+        async def work(f, *a):
+            job = loop.run_in_executor(None, f, *a)
+            try:
+                return await asyncio.shield(job)
+            finally:
+                stop.set()
+        if what.startswith('MU ') and len(p) == 3:
+            m.upload(me, p[1], int(p[2]), raw)
+        elif p[0] == 'ML':
+            for a in m.of(me):
+                self.add(ord('A'), b'\0'.join(x.encode() for x in (a['id'], a['address'], a['name'], a.get('sign', ''))) + b'\0')
+        elif p[0] == 'MS' and len(p) == 3:
+            async with s.mailing.setdefault(me, asyncio.Lock()):
+                offset = round((int(p[2]) - time.time()) / 900) * 900
+                await work(m.sync, me, p[1], mail.Work(tell, deflate, pack, letters, stop, FILE_MOST, offset if abs(offset) < 90000 else 0))
+        elif p[0] == 'MF' and len(p) == 2:
+            a = m.account(me, p[1])
+
+            def look():
+                try:
+                    i = mail.imap(a)
+                    try:
+                        return mail.folders(i)
+                    finally:
+                        i.logout()
+                except mail.Trouble:
+                    raise
+                except Exception as e:
+                    raise mail.Trouble(mail.plainly(e, a['imap'][0]))
+            self.add(ord('L'), '\n'.join(n for n, _ in await work(look) if not re.search(r'[\x00-\x1f]', n))[:20000].encode())
+        elif p[0] in ('MG', 'MP') and len(p) == 5:
+            folder = raw.decode('utf-8', 'replace')
+            self.add(ord('S'), b'Getting it from the mail server')
+            files = await work(mail.Work(tell, deflate, pack, letters, stop, FILE_MOST, 0).one, m.account(me, p[1]), folder, int(p[2]), int(p[3]))
+            if int(p[4]) >= len(files):
+                raise Trouble("That isn't there any more")
+            name, size, picture, data, _ = files[int(p[4])]
+            if p[0] == 'MP':
+                try:
+                    w, h, dots = await loop.run_in_executor(None, grey, data)
+                except Exception:
+                    raise Trouble("That picture can't be shown")
+                got = {'title': name, 'url': 'mail:', 'links': [], 'fields': [], 'pics': [{'w': w, 'h': h, 'alt': name}], 'body': '\x01p\x07000'}
+                self.add(ord('P'), deflate(pack(got, 0, 1)[0]))
+                self.add(ord('I'), struct.pack('<HHH', 0, w, h) + deflate(dots))
+            else:
+                if size > FILE_MOST:
+                    raise Trouble("It's too big for the card")
+                self.add(ord('F'), struct.pack('<IIHH', len(data), zlib.crc32(data), 0, 1) + dosName(name, set()).encode() + b'\0\0' + letters(name).encode()[:120] + b'\0')
+                for at in range(0, len(data), BLOCK):
+                    self.add(ord('B'), deflate(data[at:at + BLOCK]))
+        else:
+            raise Trouble("The web server doesn't understand that")
+        self.add(ord('D'), b'')
+
+    async def answer(self, asked):
         say = lambda s: self.add(ord('S'), letters(s).encode()[:200])
-        say('')
+        if not re.match(rb'[^\n]*\n[^\n]*\n[^\n]*\nMU ', asked):
+            say('')
         try:
+            text = asked.decode('utf-8', 'replace')
             lines = text.split('\n')
             if len(lines) < 4 or lines[0] != 'POCKET1':
                 raise Trouble('The Psion and the web server are different versions')
@@ -817,6 +887,9 @@ class Psion:
             settings = self.server.settings
             if what == 'H':                 # just to see that it's all right
                 self.add(ord('D'), b'')
+                return
+            if re.match(r'M[A-Z]\b', what):
+                await self.mail(what, asked.split(b'\n', 4)[4] if asked.count(b'\n') > 3 else b'')
                 return
             if not settings['pictures']:
                 wants = wants.replace('p', '')
@@ -892,8 +965,10 @@ class Psion:
                                 break
                             self.add(ord('I'), z)
                 self.add(ord('D'), b'')
-        except Trouble as e:
+        except (Trouble, mail.Trouble) as e:
             self.add(ord('E'), letters(str(e)).encode()[:200])
+        except InterruptedError:
+            pass
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -908,6 +983,7 @@ class Server:
         self.fence = Fence((options.port, options.settings_port))
         self.chromium = Chromium(options.browser, os.path.join(options.data, 'chromium'), options.browser_option, self.fence)
         self.tabs, self.on_line, self.calls = {}, {}, {}
+        self.mail, self.mailing = mail.Mail(options.data), {}
         self.began, self.opened = time.time(), 0
 
     def jar(self, ident):
@@ -935,6 +1011,7 @@ class Server:
 
     def forget(self, ident):
         """Everything of a Psion's that's been removed."""
+        self.mail.forget(ident)
         async def gone(tab):
             if tab:
                 await tab.close()

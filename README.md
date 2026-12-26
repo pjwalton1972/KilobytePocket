@@ -89,7 +89,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, the **web**, an SSH **terminal** and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, the **web**, an SSH **terminal** and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
 
@@ -161,7 +161,7 @@ the server up to date. As root, `sh /opt/pocketweb/install.sh pair` gives anothe
   On the Psion, put both of the server's addresses with a comma between, such as `192.168.1.50, home.example.com`: it uses whichever answers.
 * **The settings page** (port 7756) only answers private addresses, and has no encryption of its own. From elsewhere, use `ssh -L 7756:localhost:7756` to the server and open `http://localhost:7756`.
 * **Your home network** can't be reached by way of a web page. The settings page can let Psions open what's there, but only what they ask for by its address.
-* Each Psion has cookies of its own. The server doesn't pass on passwords, and doesn't note down which pages were opened.
+* Each Psion has cookies of its own. Mail passwords stay on the server, and it doesn't note down which pages were opened.
 
 Websites that are hopeless on a Psion, such as YouTube, are listed in `heavy.txt` there, and you can add your own on the settings page. The lock is our own work and new:
 it's tested against an independent version of Noise and against people being awkward, but no one else has looked it over.
@@ -175,6 +175,29 @@ what's in it, in a folder, or just one of its files. Names are cut to fit DOS, a
 
 **A real WiFi modem** (a WiRSa, say) needs to be on your WiFi, at 115200 baud, and a null modem adapter between it and Psion's own cable. If it's at another speed, Pocket tries
 to set it. None of this has been tried with a real one yet.
+
+### Email
+
+*Email* has mail from as many accounts as you like, in one inbox or each on its own. The web server above does the talking to the mail servers, over IMAP and SMTP,
+so the Psion never has the passwords, and it's all over in one short call: 45 messages took about 4 seconds here.
+
+**Accounts** are added on the server's settings page, under *Email*. An address and a password are usually enough.
+
+* **Gmail** needs an app password, from [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), which Google only offers with 2-Step Verification on.
+* **Yahoo** needs an app password too, made on its account security page.
+* **Your own servers** use the ordinary password. If they aren't found from the address, put their names under *Where its servers are*. One with a home-made
+  certificate can be allowed, and from then on only that very certificate will do. Passwords are never sent without encryption.
+* **Outlook.com and Hotmail** don't work yet, as Microsoft wants its own way of signing in.
+
+The passwords are in a file on the server, `mail.json`, that only root and the server's own user can read. They aren't encrypted, as the server has to be able to use them.
+
+**On the Psion**, choose *Send and receive*. Everything else works with nothing plugged in: read, write, answer, star, delete, file away or move to another folder,
+and the mail server is told the next time. What's written waits in *Waiting to go*, and is never sent twice if a call is cut off. Addresses are suggested from
+Contacts, and Contacts can begin an email. In the list, Enter reads, R answers, L answers everyone, F passes it on, D deletes, A files it away, U marks it as not read and S gives it a star.
+
+It keeps the newest 100 of each box (25 to 300, in *Folders and settings*), and up to about 45,000 letters of each. Attachments stay on the server until you open one: pictures
+are shown in greys, and others are saved to the card, up to 1 MB. Files from the card can be sent, of up to 500 KB each. What came with a message isn't sent along when it's passed on.
+It has been tried with mail servers of our own (Dovecot and a small SMTP one), but not with Gmail or Yahoo yet.
 
 ### The terminal
 

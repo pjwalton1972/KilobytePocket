@@ -3,6 +3,7 @@
 """The settings page: http://this-machine:7756, from the network that it's on and nowhere else, with a password."""
 import asyncio, html, ipaddress, re, secrets, socket, time, urllib.parse
 from secure import at_home
+import mail
 
 e = lambda s: html.escape(str(s), quote=True)
 STAYS = 12 * 3600
@@ -18,7 +19,7 @@ textarea{min-height:8rem;font-family:ui-monospace,monospace;font-size:.9rem}labe
 button{font:inherit;padding:.5rem 1rem;border-radius:.4rem;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;min-height:2.6rem}button.do{background:var(--do);border-color:var(--do);color:var(--on)}button.bad,summary.bad{color:var(--bad)}
 :focus-visible{outline:2px solid var(--do);outline-offset:2px}
 .psion{border-top:1px solid var(--line);padding:.9rem 0}.psion:first-of-type{border-top:0;padding-top:0}.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.row input{flex:1 1 10rem;width:auto}
-form.in,details.in{display:inline-block;vertical-align:top;margin-right:.5rem}summary{list-style:none;padding:.5rem 1rem;border:1px solid var(--line);border-radius:.4rem;min-height:2.6rem;cursor:pointer}details[open] summary{display:none}.code{font:600 2rem/1.2 ui-monospace,monospace;letter-spacing:.04em;margin:.25rem 0 .75rem;overflow-wrap:anywhere}.said{border-color:var(--do)}.wrong{border-color:var(--bad)}
+form.in,details.in{display:inline-block;vertical-align:top;margin-right:.5rem}summary{list-style:none;padding:.5rem 1rem;border:1px solid var(--line);border-radius:.4rem;min-height:2.6rem;cursor:pointer}details[open]>summary{display:none}.code{font:600 2rem/1.2 ui-monospace,monospace;letter-spacing:.04em;margin:.25rem 0 .75rem;overflow-wrap:anywhere}.said{border-color:var(--do)}.wrong{border-color:var(--bad)}
 dl{display:grid;grid-template-columns:auto 1fr;gap:.25rem 1rem;margin:0}dt{color:var(--soft)}dd{margin:0;overflow-wrap:anywhere}'''
 
 
@@ -33,6 +34,7 @@ class Page:
         self.in_now = {}                # who's logged in: their cookie, what their forms have to say, and until when
         self.busy = asyncio.Lock()
         self.calls = 0
+        self.half = {}                  # an account that couldn't be added, to be put right. (Not its password)
 
     # ------------------------------------------------ what it looks like
 
@@ -60,11 +62,29 @@ class Page:
 <p class="soft" style="margin:.5rem 0">{'<b>Paused.</b> ' if x.get('paused') else ''}Last here {ago(x['seen'])}{f", from {e(x['from'])}" if x['from'] else ''}</p>
 <form class="in" method="post" action="/pause">{p}<input type="hidden" name="id" value="{x['id']}"><button>{'Let it in again' if x.get('paused') else 'Pause'}</button></form>
 <details class="in"><summary class="bad">Remove</summary><form method="post" action="/remove">{p}<input type="hidden" name="id" value="{x['id']}"><button class="bad">Yes, and forget all of it</button></form></details></div>''' for x in s['psions']) or '<p class="soft">None yet. Nothing is answered until one is paired.</p>'
+        email = ''.join(f'''<div class="psion"><b>{e(a['address'])}</b><p class="soft" style="margin:.25rem 0 .5rem">{f"Read by {e(next((x['name'] for x in s['psions'] if x['id'] == a['psion']), 'nobody'))}. " if len(s['psions']) > 1 else ''}From {e(a['imap'][0])}, sent by {e(a['smtp'][0])}{', whose home-made certificate is trusted' if a.get('imap_pin') or a.get('smtp_pin') else ''}</p>
+<details class="in"><summary>Change</summary><form method="post" action="/mail-change">{p}<input type="hidden" name="id" value="{a['id']}"><label>Your name, as others see it<input type="text" name="name" maxlength="80" value="{e(a['name'])}"></label>
+<label>What messages end with<textarea name="sign" maxlength="1000" style="min-height:4rem">{e(a.get('sign', ''))}</textarea></label><label>A new password<input type="password" name="password" autocomplete="off"><small>Empty keeps the one it has.</small></label><button class="do">Save</button></form></details>
+<details class="in"><summary class="bad">Remove</summary><form method="post" action="/mail-remove">{p}<input type="hidden" name="id" value="{a['id']}"><button class="bad">Yes, and forget its password</button></form></details></div>''' for a in v.mail.all['accounts'])
+        g = lambda k: e(self.half.get(k, ''))
+        whose = ''.join(f'<option value="{x["id"]}"{" selected" if x["id"] == self.half.get("psion") else ""}>{e(x["name"])}</option>' for x in s['psions'])
+        email += (f'''<details class="in"{' open' if self.half else ''}><summary>Add an account</summary><form method="post" action="/mail-add" autocomplete="off">{p}
+<label>Email address<input type="text" name="address" inputmode="email" autocapitalize="off" value="{g('address')}" required></label>
+<label>Password<input type="password" name="password" autocomplete="off" required><small>For Gmail, make an app password at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">myaccount.google.com/apppasswords</a>. For Yahoo, make one under Account security. The usual one won't do for either.</small></label>
+<label>Your name, as others see it<input type="text" name="name" maxlength="80" value="{g('name')}"></label>
+{f'<label>Whose Psion reads it<select name="psion">{whose}</select></label>' if len(s['psions']) > 1 else ''}
+<details{' open' if any(self.half.get(k) for k in ('user', 'imap', 'smtp', 'homemade')) else ''}><summary>For your own mail server</summary>
+<label>User name, if it isn't the address<input type="text" name="user" autocapitalize="off" value="{g('user')}"></label>
+<label>Where to read it (IMAP)<input type="text" name="imap" autocapitalize="off" placeholder="mail.example.com" value="{g('imap')}"><small>With :143 after it if it isn't on port 993. Empty tries the likely places.</small></label>
+<label>Where to send from (SMTP)<input type="text" name="smtp" autocapitalize="off" placeholder="mail.example.com" value="{g('smtp')}"><small>With :587 after it if it isn't on port 465.</small></label>
+<label class="tick"><input type="checkbox" name="homemade"{' checked' if self.half.get('homemade') else ''}><span>Its certificate is home-made<br><small>It's remembered now, and nothing's sent if it ever changes. Only on a network that you trust.</small></span></label></details>
+<p style="margin-top:.8rem"><button class="do">Try it, and add it</button></p></form></details>''' if s['psions'] else '<p class="soft">Pair a Psion first, as each account belongs to one.</p>')
         search = s['search']
         out = self.watch.kept_out()
         return self.whole('Pocket web server', f'''<h1>Pocket web server</h1>
 {f'<section class="said" role="status">{e(said)}</section>' if said else ''}{f'<section class="wrong" role="alert">{e(wrong)}</section>' if wrong else ''}{pairing}
 <section><h2>Psions that may use it</h2>{psions}</section>
+<section><h2>Email</h2><p class="soft">This signs in to it, and the Psion never has the passwords. They're kept on this machine, where only root and this can read them, but not locked away: it needs them itself.</p>{email}</section>
 <form method="post" action="/settings">{p}
 <section><h2>Where from</h2>{tick('internet', 'Answer Psions that call from the internet', f"Then have your router forward port {v.options.port} to this machine. Only that one: this page stays at home. Without pairing, nobody gets anything.")}
 {tick('home', 'Let Psions open pages on the home network', 'Such as a router or a printer. Pages on the web can\'t reach it either way.')}</section>
@@ -121,6 +141,19 @@ class Page:
             if not s['internet']:
                 self.server.home_only()
             return 'Saved.', ''
+        if path in ('/mail-remove', '/mail-change'):
+            m = self.server.mail
+            a = next((a for a in m.all['accounts'] if a['id'] == g('id')), None)
+            if not a:
+                return '', "That account isn't here any more."
+            if path == '/mail-remove':
+                m.all['accounts'].remove(a)
+            else:
+                a['name'], a['sign'] = re.sub(r'[\x00-\x1f]', ' ', g('name')).strip()[:80], g('sign').replace('\r', '').replace('\0', '').strip()[:1000]
+                if g('password'):
+                    a['password'] = g('password').replace(' ', '') if mail.YAHOO.search(a['address'].rpartition('@')[2].lower()) or a['address'].lower().endswith(tuple('@' + d for d in mail.GMAIL)) else g('password')
+            m.save()
+            return a['address'] + (' has been removed.' if path == '/mail-remove' else ' has been changed.'), ''
         if path == '/forgive':
             self.watch.wrong.clear()
             return 'They can try again.', ''
@@ -176,8 +209,31 @@ class Page:
                     self.in_now = {cookie: me}      # everyone else is out
                     me[2] = ('The password has been changed.', '')
             return 303, '/', None
+        if path == '/mail-add':
+            me[2] = await self.add_mail(g)
+            return 303, '/', None
         me[2] = self.act(path, form, cookie)
         return 303, '/', None
+
+    async def add_mail(self, g):
+        psions = [x['id'] for x in self.settings['psions']]
+        psion = g('psion') if g('psion') in psions else psions[0] if psions else ''
+        self.half = {k: g(k)[:200] for k in ('address', 'name', 'user', 'imap', 'smtp', 'homemade')} | {'psion': psion}
+        if not psion:
+            return '', 'Pair a Psion first.'
+        async with self.busy:
+            try:
+                a = await asyncio.get_running_loop().run_in_executor(None, lambda: mail.find(g('address'), g('password'), re.sub(r'[\x00-\x1f]', ' ', g('name'))[:80], g('user'), g('imap'), g('smtp'), 'homemade' in self.half and bool(g('homemade'))))
+            except mail.Trouble as t:
+                return '', f'It wasn\'t added. {t}.'
+            except Exception as t:
+                print('Trouble:', type(t).__name__, t, flush=True)
+                return '', "It wasn't added: something went wrong while trying it."
+        m = self.server.mail
+        m.all['accounts'] = [x for x in m.all['accounts'] if (x['address'].lower(), x['psion']) != (a['address'].lower(), psion)] + [a | {'psion': psion}]
+        m.save()
+        self.half = {}
+        return f"{a['address']} works, and has been added. On the Psion, open Email.", ''
 
     # ------------------------------------------------ the web's own way of talking
 

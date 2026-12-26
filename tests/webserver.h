@@ -4,6 +4,7 @@
 // sends is in a file from tests/make-pages.py. It can spoil one byte in "noise".
 #pragma once
 #include "../pocket5mx/tunnel.h"
+#include "../pocket5mx/zip.h"
 #include <arpa/inet.h>
 #include <cstdint>
 #include <cstdlib>
@@ -54,6 +55,41 @@ inline void add(char kind, const std::string& d) {
     do { const bool more = d.size() - at > 512; pieces.push_back(std::string{char(uint8_t(kind) | (more ? 0x80 : 0))} + d.substr(at, 512)); at += 512; } while (at < d.size());
 }
 inline void sendFrom(size_t n) { for (; n < pieces.size(); n++) frame(pieces[n][0], uint16_t(n), pieces[n].substr(1)); }
+// Email, much as server/mail.py has it, but with whatever comes into its head in the messages.
+inline void mail(const std::string& what, const std::string& asked_) {
+    auto w32 = [](uint32_t v) { std::string s; for (int i = 0; i < 4; i++) s += char(v >> i * 8); return s; };
+    const std::string Z(1, '\0');
+    static std::string all;
+    if (what.compare(0, 2, "ML") == 0) { if (chance() % 9) for (int i = 0; i < 1 + int(chance() % 2); i++) add('A', "ac" + std::to_string(i) + Z + "me" + std::to_string(i) + "@a.example" + Z + "Me" + Z + (i ? "Bye\nMe" : "") + Z); }
+    else if (what.compare(0, 3, "MU ") == 0) { const size_t e = what.find(' ', 3); if (what.substr(3, e - 3) == "all") { if (what.substr(e + 1) == "0") all.clear(); all += asked_; } }
+    else if (what.compare(0, 2, "MF") == 0) add('L', "INBOX\nWork\nOld/Things\nTrash");
+    else if (what.compare(0, 2, "MS") == 0) {
+        for (size_t i = 0; (i = all.find("W\t", i)) != all.npos; i++) if (!i || all[i - 1] == '\n') { const size_t e = all.find('\t', i + 2); add('O', all.substr(i + 2, e - i - 2) + Z + (chance() % 3 ? "1" : "0No such person") + Z); }
+        int n = 0;
+        for (size_t i = 0; (i = all.find("B\t", i)) != all.npos; i++) if (!i || all[i - 1] == '\n') {
+            std::string gone = chance() % 4 ? "" : std::to_string(1 + chance() % 30) + ":" + std::to_string(chance() % 40);
+            add('U', std::string(1, char(n)) + w32(1 + (chance() % 12 == 0)) + (chance() % 15 ? Z : "\x01") + w32(40) + w32(3) + gone + Z + "1:9,12" + Z + "3" + Z + "4:2" + Z);
+            for (int k = int(chance() % 6); k--;) {
+                std::string p = w32(0) + "A subject" + Z + "mail:" + Z;
+                const int links = int(chance() % 4);
+                p += char(links); p += Z;
+                static const char* const L[] = {"mailpic:0", "mailfile:1", "mailto:a@b.example?subject=x", "http://a.example/"};
+                for (int q = 0; q < links; q++) p += L[chance() % 4] + Z;
+                p += std::string(4, '\0') + "\x01pSome words \x02" "000here\x03 and more\n\x01qQuoted\n\x01" "3With it\n\x01" "Ax";
+                for (int q = int(chance() % 1500); q--;) p += chance() % 7 ? char('a' + chance() % 26) : chance() % 9 ? ' ' : char(chance() % 32);
+                std::string d = w32(uint32_t(p.size())) + w32(crc32(reinterpret_cast<const uint8_t*>(p.data()), p.size())) + "\x01";
+                d += char(p.size()); d += char(p.size() >> 8); d += char(~p.size()); d += char(~p.size() >> 8); d += p;
+                std::string m = std::string(1, char(n)) + w32(1 + chance() % 40) + w32(1700000000 + chance() % 99999999) + char(chance() % 8) + char(chance() % 3) + w32(chance() % 9999) + "Somebody" + std::to_string(chance() % 9) + Z + "s@b.example" + Z + "me@a.example, \"X, Y\" <z@b.example>" + Z + Z + "Re: a subject " + std::to_string(chance() % 99) + Z + "<1@x>" + Z + Z + d;
+                if (chance() % 12 == 0) m[chance() % m.size()] = char(chance());
+                if (chance() % 20 == 0) m.resize(chance() % m.size());
+                add('M', m);
+            }
+            n++;
+        }
+        if (chance() % 5 == 0) add('T', "ac0" + Z + "It isn't answering" + Z);
+    }
+    if (chance() % 25 == 0) add('E', "Something went wrong"); else add('D', "");
+}
 inline void heard(const std::string& raw) {
     std::string b;
     for (size_t i = 0; i < raw.size(); i++) b += raw[i] == 0x7D && i + 1 < raw.size() ? char(raw[++i] ^ 0x20) : raw[i];
@@ -78,6 +114,11 @@ inline void heard(const std::string& raw) {
     if (uint8_t(b[1]) == request) { sendFrom(0); return; }
     request = uint8_t(b[1]);
     pieces.clear();
+    {
+        size_t at = 4;
+        for (int i = 0; i < 3 && at != b.npos; i++) { at = b.find('\n', at); if (at != b.npos) at++; }
+        if (at != b.npos && at + 2 < b.size() && b[at] == 'M' && b[at + 1] >= 'A' && b[at + 1] <= 'Z' && b[at + 1] != 'G' && b[at + 1] != 'P') { const size_t e = std::min(b.find('\n', at), b.size() - 2); mail(b.substr(at, e - at), e + 1 < b.size() - 2 ? b.substr(e + 1, b.size() - 3 - e) : ""); sendFrom(0); return; }
+    }
     add('S', "Reading it");
     // A message is a letter and what it holds, one after another.
     const std::string& p = pages[size_t(asked++) % pages.size()];

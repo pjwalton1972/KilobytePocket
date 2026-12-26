@@ -4,9 +4,11 @@
 // CONTACTS\CONTACTS.VCF, which phones and other address books can read, and one of theirs can be put there instead.
 #include "contacts.h"
 #include "fat.h"
+#include "mail.h"
 #include "ui.h"
 #include "vcard.h"
 #include <algorithm>
+#include <cstring>
 
 namespace {
 using namespace ui;
@@ -30,8 +32,8 @@ public:
             if (e.kind == Event::PEN) { tap(e); if (go) return go; continue; }
             if (e.kind != Event::KEY) continue;
             if (e.key == DO_MENU) {
-                static const Item I[] = {{"New contact", 'n', true}, {"Change this one", ENTER}, {"Delete this one", 'd', true}, {"Copy the details", 'c', true}, {"Home", GO_HOME}};
-                e = menu(I, 5);
+                static const Item I[] = {{"New contact", 'n', true}, {"Change this one", ENTER}, {"Delete this one", 'd', true}, {"Write them an email", 'e', true}, {"Copy the details", 'c', true}, {"Home", GO_HOME}};
+                e = menu(I, 6);
             } else if (e.key == DO_CLIP) { static const Item I[] = {{"Copy the details", 'c', true}}; e = menu(I, 1); }
             if (!e.key) continue;
             if (isGo(e.key) && e.key != GO_CONTACTS) return e.key;
@@ -81,6 +83,7 @@ private:
             case 'n': change(true); return;
             case 'd': bin(); return;
             case 'q': return;
+            case 'e': if (Card* c = who()) { const std::string a = c->get(EMAIL); if (a.empty()) { ask("There's no email address", "Enter changes them, and there's a place for it.", "Right"); draw(); return; } std::string n; for (char x : c->shown) if (!strchr("\"\\<>,;@()", x)) n += x; writeTo = n.empty() ? a : n + " <" + a + ">, "; go = GO_MAIL; } return;
             case 'c':
                 if (Card* c = who()) { clip = c->shown; for (auto& [k, v] : c->all()) clip += "\n" + k + ": " + v; }
                 return;

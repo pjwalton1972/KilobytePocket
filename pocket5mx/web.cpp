@@ -3,9 +3,11 @@
 // The web, by way of a server at home that does the hard part. It starts with somewhere to type an address, or what to look
 // for, and under it the bookmarks and the pages kept on the card, which need no connection.
 #include "web.h"
+#include "download.h"
 #include "fat.h"
 #include "hardware.h"
 #include "link.h"
+#include "mail.h"
 #include "page.h"
 #include "secrets.h"
 #include "zip.h"
@@ -13,6 +15,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+
+std::string webAddress;
 
 namespace {
 using namespace ui;
@@ -26,12 +30,6 @@ struct Kept {                                        // a page as it came
     std::vector<std::string> pictures;
     int top = 0;
     size_t size() const { size_t n = page.size(); for (auto& p : pictures) n += p.size(); return n; }
-};
-struct Getting {                                     // a file that's coming, or several
-    std::string name, folder, data;
-    uint32_t size = 0, check = 0;
-    int number = 0, count = 0;
-    bool on = false;
 };
 struct Place { bool saved; std::string title, where; };          // where: its address, or its file
 
@@ -147,6 +145,7 @@ public:
         address.most = 1000;
         draw();
         if (asks) server();
+        if (!webAddress.empty()) { const std::string a = std::move(webAddress); webAddress.clear(); open(a, true); }
         if (go) return go;
         for (;;) {
             Event e = wait();
@@ -181,7 +180,7 @@ private:
     bool forward = true;                             // where what's coming goes
     bool taking = false;                             // the pictures that are coming are for this page
     std::string wanted;
-    Getting file;
+    Download file{card};
 
     // ---- the start
     Field address;
@@ -342,76 +341,16 @@ private:
         const bool stopIt = ask("Stop the download?", fitted(file.name + " hasn't all come yet.", 400), "Stop it", "Carry on") == 0;
         draw();
         if (!stopIt) return true;
-        file = Getting();
+        file.stop();
         link.close();
         return false;
     }
 
-    void failed(const std::string& why) { link.close(); file = Getting(); draw(); say(why); }
+    void failed(const std::string& why) { link.close(); file.stop(); draw(); say(why); }
 
-    static bool fine(const std::string& s, bool folder) {            // it's a name for DOS, and nothing else
-        const size_t dot = s.find('.'), a = std::min(dot, s.size());
-        if (!a || a > 8 || (dot != std::string::npos && (folder || s.size() - dot > 4 || s.size() - dot < 2))) return false;
-        for (size_t i = 0; i < s.size(); i++) if (i != dot && !strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-~", s[i])) return false;
-        return true;
-    }
-    // The name with a number in it, if there's one like it already.
-    static std::string unused(const std::string& name, const std::vector<Fat::Entry>& there) {
-        const size_t dot = std::min(name.find('.'), name.size());
-        std::string s = name;
-        for (int n = 1; std::any_of(there.begin(), there.end(), [&](const Fat::Entry& f) { return f.name == s; }); n++) {
-            const std::string k = "~" + std::to_string(n);
-            s = name.substr(0, std::min(dot, 8 - k.size())) + k + name.substr(dot);
-        }
-        return s;
-    }
-
-    void begin(const std::string& m) {
-        auto word = [&](size_t i, size_t n) { uint32_t v = 0; while (n--) v = v << 8 | uint8_t(m[i + n]); return v; };
-        const size_t a = m.size() > 14 ? m.find('\0', 12) : std::string::npos, b = a == std::string::npos ? a : m.find('\0', a + 1);
-        if (b == std::string::npos) { failed("That file came damaged"); return; }
-        const std::string name = m.substr(12, a - 12), folder = m.substr(a + 1, b - a - 1);
-        const std::string was = file.on ? file.folder : "";
-        file = Getting();
-        file.size = word(0, 4); file.check = word(4, 4); file.number = int(word(8, 2)); file.count = int(word(10, 2));
-        if (!fine(name, false) || (!folder.empty() && !fine(folder, true)) || file.size > Fat::BIGGEST) { failed("That file can't go on the card"); return; }
-        if (card.freeKB() < file.size / 1024 + 64) { failed("There isn't room on the card for " + name); return; }
-        // Room in memory: pages gone by make way for it.
-        for (;;) {
-            if (void* p = malloc(file.size + 100000)) { free(p); break; }
-            if (past.empty()) { failed("There isn't enough memory for " + name); return; }
-            past.erase(past.begin());
-        }
-        const Now t = now();
-        std::vector<Fat::Entry> there;
-        if (folder.empty()) { file.folder = "DOWNLOAD"; card.makeFolder(file.folder, t.dos); }       // if there isn't one
-        else if (file.number) file.folder = was;
-        else { card.list("", there); file.folder = unused(folder, there); there.clear(); if (!card.makeFolder(file.folder, t.dos)) { failed("The folder couldn't be made on the card"); return; } }
-        if (!card.list(file.folder, there)) { failed("The card can't be written to"); return; }
-        file.name = unused(name, there);
-        file.data.reserve(file.size);
-        file.on = true;
-        progress();
-        if (!file.size) finish();
-    }
-    void progress() {
-        active();
-        status = (file.count > 1 ? std::to_string(file.number + 1) + " of " + std::to_string(file.count) + ": " : "") + file.name + "    " + std::to_string((file.data.size() + 1023) / 1024) + " of " + std::to_string((file.size + 1023) / 1024) + " KB";
-        foot();
-    }
-    void more(const std::string& m) {
-        std::string s;
-        if (!file.on) return;
-        if (!unpack(m, 0, 16384, s) || s.size() > file.size - file.data.size()) { failed(file.name + " came damaged"); return; }
-        file.data += s;
-        progress();
-        if (file.data.size() == file.size) finish();
-    }
-    void finish() {
-        if (crc32(reinterpret_cast<const uint8_t*>(file.data.data()), file.data.size()) != file.check) { failed(file.name + " came damaged"); return; }
-        if (!card.write(file.folder, file.name, file.data, now().dos)) { failed(file.name + " couldn't be saved: is the card full, or locked?"); return; }
-        file.data = std::string();
-    }
+    // Pages gone by make way for it.
+    static bool lessPast(void* w) { auto& p = static_cast<Web*>(w)->past; if (p.empty()) return false; p.erase(p.begin()); return true; }
+    void getting(bool good) { if (!good) { failed(file.why); return; } active(); status = file.progress(); foot(); }
 
     void request(const std::string& what) {
         if (keepGetting()) return;
@@ -422,8 +361,10 @@ private:
         link.ask(book.server, code.empty() ? pass : pairing(code), "POCKET1\n" + book.me + "\n" + (book.pictures ? "p" : "") + (book.whole ? "w" : "") + "d\n" + what);
         draw();
     }
-    void open(const std::string& what, bool onwards) { greeting = false; forward = onwards; wanted = what; request("O " + plain(what)); }
-    void stop() { const bool part = file.on; file = Getting(); link.close(); taking = false; say(part ? "Stopped. What hadn't all come wasn't kept" : "Stopped"); }
+    void open(const std::string& what, bool onwards) {
+        if (what.compare(0, 7, "mailto:") == 0) { writeTo = what.substr(7, what.find('?') == std::string::npos ? what.npos : what.find('?') - 7); go = GO_MAIL; return; }
+        greeting = false; forward = onwards; wanted = what; request("O " + plain(what)); }
+    void stop() { const bool part = file.on; file.stop(); link.close(); taking = false; say(part ? "Stopped. What hadn't all come wasn't kept" : "Stopped"); }
 
     void arrived() {
         if (!link.paired.id.empty()) {
@@ -434,9 +375,9 @@ private:
         Link::Message m;
         while (link.take(m)) switch (m.kind) {
             case 'S': status = m.data; foot(); break;
-            case 'E': file = Getting(); greeting = false; draw(); say(m.data); break;
-            case 'F': begin(m.data); break;
-            case 'B': more(m.data); break;
+            case 'E': file.stop(); greeting = false; draw(); say(m.data); break;
+            case 'F': getting(file.begin(m.data, lessPast, this)); break;
+            case 'B': getting(file.more(m.data)); break;
             case 'P': {
                 Kept k;
                 k.page = std::move(m.data);
@@ -448,7 +389,7 @@ private:
             case 'D':
                 if (file.on) {
                     const std::string s = file.count > 1 ? std::to_string(file.count) + " files are on the card, in " + file.folder : file.name + " is on the card, in " + file.folder;
-                    file = Getting();
+                    file.stop();
                     say(s);
                 } else if (greeting) { greeting = false; say("They're paired. Type an address, or something to look for"); } else foot();
                 break;
