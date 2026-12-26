@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pete Walton
 """What the web server might send, packed by the server's own code, for the tests: make-pages.py OUT."""
-import os, random, struct, sys
+import io, os, random, struct, sys, zipfile, zlib
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'server'))
-from pocketweb import deflate, letters, pack, split
+from pocketweb import BLOCK, File, deflate, dosName, letters, pack, split
 
 random.seed(4)
 num = lambda n: ''.join(chr(48 + (n >> s & 63)) for s in (12, 6, 0))
@@ -54,6 +54,25 @@ for size, links, boxes, pics in ((300, 2, 0, 0), (4000, 30, 12, 3), (100000, 200
             w, h = 200 + n * 13, 90 + n * 7
             a += message('I', struct.pack('<HHH', i, w, h) + deflate(bytes(random.choice((0, 0, 255, 0x1B)) for _ in range((w + 3) // 4 * h))))
         answers.append(a + message('D', b''))
+# Files: one, and what's in a zip, some with awkward names.
+z = io.BytesIO()
+with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED) as f:
+    for name, data in (('a/Long name here.text', b'hello' * 5000), ('b/long name here.text', b'x'), ('../con', b''), ('\u4f60.\u597d', b'y'), ('big', b'0' * (1 << 20) + b'1')):
+        f.writestr(name, data)
+for file in (File('some.program.com', 'http://a.example/', random.randbytes(40000), 40000), File('Things (2).zip', 'http://a.example/', z.getvalue(), 0)):
+    page_, _ = pack(file.page(), file.number, 1)
+    answers.append(message('P', deflate(page_)) + message('D', b''))
+    a = b''
+    for n, (count, folder, name, data) in enumerate(file.wanted('all' if file.inside else 'it')):
+        a += message('F', struct.pack('<IIHH', len(data), zlib.crc32(data), n, count) + name.encode() + b'\0' + folder.encode() + b'\0')
+        a += b''.join(message('B', deflate(data[i:i + BLOCK])) for i in range(0, len(data), BLOCK))
+    answers.append(a + message('D', b''))
+assert [n for n, _, _ in file.inside] == ['LONG_NAM.TEX', 'LONG_N~1.TEX', '_CON', 'FILE'] and file.odd == 1 and file.folder == 'THINGS_2'
+assert dosName('COM1.exe', set()) == '_COM1.EXE' and dosName('..\\..\\x y.z', set()) == 'X_Y.Z' and dosName('.', set()) == 'FILE'
+# And what a server shouldn't say.
+for name, folder in ((b'../X', b''), (b'', b''), (b'A.B.C', b'D'), (b'A', b'TOOLONGNAME'), (b'a b', b'')):
+    answers.append(message('F', struct.pack('<IIHH', 1, 2, 0, 1) + name + b'\0' + folder + b'\0') + message('B', deflate(b'z')) + message('D', b''))
+answers.append(message('F', struct.pack('<IIHH', 5, 2, 0, 1) + b'WRONG.SUM\0\0') + message('B', deflate(b'hello')) + message('D', b''))
 answers.append(message('E', b'Something went wrong'))
 with open(sys.argv[1], 'wb') as f:
     for a in answers:

@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
             if (a[at] == 'P') {
                 need(unpack(d, 0, 1 << 20, s) && p.parse(s), "unpacking a page");
                 good.push_back(d);
-                need(p.number == 1234 && p.title.compare(0, 5, "Page ") == 0, "its number and title");
+                need(p.number && !p.title.empty(), "its number and title");
             } else if (a[at] == 'I') { need(unpack(d, 6, 60000, s), "unpacking a picture"); p.picture(size_t(uint8_t(d[0])), uint8_t(d[2]) | uint8_t(d[3]) << 8, uint8_t(d[4]) | uint8_t(d[5]) << 8, s); }
             at += 5 + n;
         }

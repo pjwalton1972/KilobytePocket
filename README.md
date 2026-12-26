@@ -117,6 +117,9 @@ passwords. Websites that are hopeless on a Psion, such as YouTube, are listed in
 take the server for a robot, which is fair enough.) Tab goes from link to link, Enter opens one, Space reads on and Esc goes back. Menu has bookmarks, and
 *Keep it on the card*, for reading later with nothing plugged in. The port goes off 20 seconds after the last page.
 
+Files of up to 1 MB can be downloaded, to `DOWNLOAD` on the card, where DOS can run them and EPOC can find them. The server looks inside a zip, so that you can have
+what's in it, in a folder, or just one of its files. Names are cut to fit DOS, and nothing that's there already is written over. A megabyte takes about a minute and a half.
+
 **A real WiFi modem** (a WiRSa, say) needs to be on your WiFi, at 115200 baud, and a null modem adapter between it and Psion's own cable. If it's at another speed, Pocket tries
 to set it. None of this has been tried with a real one yet.
 

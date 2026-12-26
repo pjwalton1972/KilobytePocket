@@ -231,6 +231,8 @@ void look() {
 }
 }
 
+void active() { if (quiet < OFF_AFTER) quiet = 0; }
+
 void settle() {
     hw::keys(held);
     for (int i = 0; i < 64; i++) stale[i] = held[i / 8] >> (i & 7) & 1;

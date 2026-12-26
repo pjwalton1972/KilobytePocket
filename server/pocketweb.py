@@ -5,7 +5,7 @@
 
 It listens for the Psion, which calls through a WiFi modem or the emulator's. For Debian, with only Debian's own
 packages: chromium and python3-pil. What passes between them isn't encrypted, so it only talks to private addresses."""
-import argparse, asyncio, base64, io, ipaddress, json, os, re, shutil, signal, struct, sys, time, unicodedata, urllib.parse, zlib
+import argparse, asyncio, base64, io, ipaddress, json, os, re, shutil, signal, struct, sys, time, unicodedata, urllib.parse, zipfile, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PART = 36000            # letters in one part of a long page
@@ -13,6 +13,10 @@ CHUNK, WINDOW = 512, 24
 QUIET = 600             # seconds before a Psion's page is closed
 # Most websites are told it's Chromium, which it is, and what they send depends on that. These are for old machines alone,
 # and are told what's really asking.
+FILE_MOST = 1 << 20      # the biggest that Pocket can put on a card
+FETCH_MOST = 20 << 20    # and the biggest that's worth fetching, as a zip may have small things in it
+ALL_MOST = 3 << 20       # out of one zip at once
+BLOCK = 16384
 OLD_ONLY = ('frogfind.com',)
 OLD_NAME = 'KilobytePocket/1.0 (Psion Series 5mx)'
 PIC_W, PIC_H, PIC_MOST, PIC_BYTES = 420, 260, 12, 120000
@@ -111,7 +115,50 @@ class Chromium:
             await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stream), os.fdopen(from_read, 'rb'))
             self.asked, self.next, self.listeners = {}, 1, {}
             self.reader = asyncio.create_task(self.read(stream))
-            await self.say('Browser.setDownloadBehavior', behavior='deny')
+            self.files = os.path.join(self.folder, 'pocket-files')
+            shutil.rmtree(self.files, ignore_errors=True)
+            os.makedirs(self.files)
+            self.listeners[None] = self.event
+            self.fetching = {}              # what each tab is downloading, and how that's going
+            await self.say('Browser.setDownloadBehavior', behavior='allowAndName', downloadPath=self.files, eventsEnabled=True)
+
+    def event(self, method, p):
+        if method == 'Browser.downloadWillBegin':
+            f = self.fetching[p['guid']] = {'guid': p['guid'], 'frame': p['frameId'], 'url': p['url'], 'name': p['suggestedFilename'], 'state': 'inProgress', 'size': 0}
+            for listen in list(self.listeners.values()):
+                if getattr(listen, '__self__', None).__class__ is Tab:
+                    listen('Pocket.download', f)
+        elif method == 'Browser.downloadProgress' and p['guid'] in self.fetching:
+            f = self.fetching[p['guid']]
+            f['state'], f['size'] = p['state'], max(p['receivedBytes'], p['totalBytes'])
+            if f['size'] > FETCH_MOST and f['state'] == 'inProgress':
+                f['state'] = 'tooBig'
+                asyncio.ensure_future(self.cancel(f['guid']))
+
+    async def cancel(self, guid):
+        try:
+            await self.say('Browser.cancelDownload', guid=guid)
+        except (RuntimeError, Trouble):
+            pass
+
+    async def fetched(self, f):
+        """Waits for a download, and has its bytes; None if it's too big."""
+        end = time.time() + 120
+        while f['state'] == 'inProgress' and time.time() < end:
+            await asyncio.sleep(0.1)
+        path = os.path.join(self.files, f['guid'])
+        self.fetching.pop(f['guid'], None)
+        if f['state'] == 'inProgress':
+            await self.cancel(f['guid'])
+        data = None
+        if f['state'] == 'completed' and os.path.getsize(path) <= FETCH_MOST:
+            with open(path, 'rb') as x:
+                data = x.read()
+        if os.path.exists(path):
+            os.remove(path)
+        if data is None and f['state'] not in ('tooBig', 'completed'):
+            raise Trouble("That file wouldn't download")
+        return data
 
     async def stop(self):
         if self.process:
@@ -165,8 +212,10 @@ class Tab:
     def __init__(self, chromium):
         self.c, self.session, self.page, self.used = chromium, None, 0, time.time()
         self.got = None
+        self.coming = self.file = None  # a download that has begun, and the last that finished
         self.seen = {}                  # the last few pages' numbers, to open them again for someone who's gone back
         self.loads = self.moves = 0
+        self.frames = set()
         self.lock = asyncio.Lock()
 
     async def open(self):
@@ -185,7 +234,12 @@ class Tab:
         await self.do('Page.addScriptToEvaluateOnNewDocument', source="window.open = u => { if (u) location.href = u; return window; }; addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[target],form[target]'); if (a) a.target = '_self'; }, true); addEventListener('submit', e => { e.target.target = '_self'; }, true);")
 
     def event(self, method, p):
-        if method == 'Page.loadEventFired':
+        if method == 'Pocket.download':
+            if p['frame'] == self.target or p['frame'] in self.frames:
+                self.coming = p
+        elif method == 'Page.frameAttached':
+            self.frames.add(p['frameId'])
+        elif method == 'Page.loadEventFired':
             self.loads += 1
         elif method == 'Page.frameNavigated' and not p['frame'].get('parentId'):
             self.moves += 1
@@ -220,12 +274,18 @@ class Tab:
         loads = self.loads
         host = (urllib.parse.urlsplit(url).hostname or '').lower()
         old = any(host == h or host.endswith('.' + h) for h in OLD_ONLY)
+        self.coming = None
         await self.do('Emulation.setUserAgentOverride', userAgent=OLD_NAME if old else '')
         try:
             r = await self.do('Page.navigate', url=url, wait=45)
         except RuntimeError:
             raise Trouble("That isn't a web address")
         e = r.get('errorText')
+        if e == 'net::ERR_ABORTED':     # it's a file
+            for _ in range(20):
+                if self.coming:
+                    return
+                await asyncio.sleep(0.1)
         if guessed and e in ('net::ERR_SSL_PROTOCOL_ERROR', 'net::ERR_CONNECTION_REFUSED', 'net::ERR_CONNECTION_TIMED_OUT') and url.startswith('https://'):
             return await self.go('http://' + url[8:])        # it only has the older kind
         if e:
@@ -251,6 +311,13 @@ class Tab:
                 return
 
     async def read(self, whole):
+        if self.coming:
+            f, self.coming = self.coming, None
+            data = await self.c.fetched(f)
+            self.file = File(f['name'], f['url'], data, f['size'])
+            self.got = self.file.page()
+            self.page = self.file.number
+            return
         await self.look(whole)
         # A question that has to be answered first, about cookies say, hides everything else: show that.
         if not whole and thin(self.got):
@@ -278,6 +345,7 @@ class Tab:
     async def fill(self, values, press):
         """Puts what was typed into the page's own boxes, and presses one of its buttons, or Enter."""
         loads, moves = self.loads, self.moves
+        self.coming = None
         ok = await self.run('''((values, press) => {
             const f = (window.__pocket || {}).fields;
             if (!f) return false;
@@ -300,8 +368,10 @@ class Tab:
                 await self.do('Input.dispatchKeyEvent', type=t, key='Enter', code='Enter', windowsVirtualKeyCode=13, **({'text': '\r'} if t == 'keyDown' else {}))
         for _ in range(12):             # it may go somewhere
             await asyncio.sleep(0.1)
-            if self.moves > moves:
+            if self.moves > moves or self.coming:
                 break
+        if self.coming:
+            return
         await self.settle(loads if self.moves > moves else loads - 1)
 
     async def picture(self, n):
@@ -323,6 +393,100 @@ class Tab:
         scale = min(1, PIC_W / w, PIC_H / h)
         shot = await self.do('Page.captureScreenshot', format='png', captureBeyondViewport=True, clip={'x': x, 'y': y, 'width': w, 'height': h, 'scale': scale})
         return grey(base64.b64decode(shot['data']))
+
+
+def dosName(name, used, folder=False):
+    """A name that DOS can have, and that isn't in use."""
+    name = unicodedata.normalize('NFKD', name.replace('\\', '/').rsplit('/', 1)[-1]).upper()
+    first, dot, last = name.rpartition('.') if not folder else (name.rpartition('.')[0] or name, '', '')
+    if not dot and not folder:
+        first, last = name, ''
+    ok = lambda s, n: re.sub(r'[^A-Z0-9_-]', '', s.replace(' ', '_'))[:n]
+    first, last = ok(first, 8) or 'FILE', ok(last, 3)
+    if re.fullmatch(r'CON|PRN|AUX|NUL|CLOCK|(COM|LPT)\d', first):
+        first = '_' + first[:7]
+    if last == 'KPW':
+        last = 'KP_'
+    base, n = first, 1
+    while (full := first + ('.' + last if last else '')) in used:
+        first = f"{base[:7 - len(str(n))]}~{n}"
+        n += 1
+    used.add(full)
+    return full
+
+
+def howBig(n):
+    return '1 byte' if n == 1 else f'{n} bytes' if n < 1024 else f'{(n + 1023) // 1024} KB' if n < 10 << 20 else f'{n >> 20} MB'
+
+
+class File:
+    """Something that isn't a page: what's said about it, and what can be put on the Psion's card. A zip is opened."""
+    def __init__(self, name, url, data, size):
+        self.number = int.from_bytes(os.urandom(4), 'little') | 1
+        self.name, self.url, self.data, self.size = name, url, data, size
+        used = set()
+        self.dos = dosName(name, used)
+        self.inside, self.odd = [], 0           # a zip's: their names for DOS and in full, and how big they are
+        self.zip = None
+        if data and data[:2] == b'PK':
+            try:
+                self.zip = zipfile.ZipFile(io.BytesIO(data))
+                for i in self.zip.infolist():
+                    if i.is_dir() or i.filename.startswith('__MACOSX/'):
+                        continue
+                    if i.file_size > FILE_MOST or i.flag_bits & 1 or len(self.inside) >= 200:
+                        self.odd += 1
+                    else:
+                        self.inside.append((dosName(i.filename, used), i.filename, i))
+            except (zipfile.BadZipFile, ValueError, NotImplementedError):
+                self.zip, self.inside = None, []
+        self.folder = dosName(name, set(), True)
+
+    def page(self):
+        links, body = [], ['\x011' + self.name]
+
+        def link(what, words):
+            links.append(f'pocketfile:{self.number}/{what}')
+            n = len(links) - 1
+            return '\x02' + ''.join(chr(48 + (n >> s & 63)) for s in (12, 6, 0)) + words + '\x03'
+        if self.data is None:
+            body.append(f'\x01pThis is a file, and it\u2019s too big to fetch for a Psion ({howBig(self.size)}).')
+        else:
+            n = len(self.data)
+            time = lambda n: 'about a second' if n < 16500 else f'about {round(n / 11000)} seconds' if n < 660000 else f'about {n / 660000:.1f} minutes'
+            body.append(f'\x01pThis is a file, of {howBig(n)}.')
+            total = sum(i.file_size for _, _, i in self.inside)
+            if self.inside and total <= ALL_MOST:
+                body.append('\x01p' + link('all', f'Put what\u2019s in it on the card, in a folder called {self.folder}') + f' ({len(self.inside)} file{"s" * (len(self.inside) > 1)}, {howBig(total)}, {time(total)})')
+            if n <= FILE_MOST:
+                body.append('\x01p' + link('it', f'Put {"the zip itself" if self.inside else "it"} on the card') + f', as {self.dos} ({time(n)})')
+            else:
+                body.append('\x01pIt\u2019s too big to put on the card whole: the most is 1 MB.')
+            if self.inside:
+                body.append('\x012What\u2019s in it')
+                body += ['\x01A' + link(k, dos) + f'  {howBig(i.file_size)}' + (f'  ({full})' if full.upper() != dos else '') for k, (dos, full, i) in enumerate(self.inside)]
+            if self.odd:
+                body.append(f'\x01pAnother {self.odd} can\u2019t be sent: they\u2019re too big, or locked with a password.')
+        clean = lambda s: re.sub(r'[\x00\x08-\x09\x0b-\x1f]', '', s)
+        return {'title': clean(self.name), 'url': self.url, 'links': links, 'fields': [], 'pics': [], 'body': clean('\n'.join(body))}
+
+    def wanted(self, what):
+        """What to send: its folder, name and contents, one at a time."""
+        if what == 'it' and self.data is not None and len(self.data) <= FILE_MOST:
+            yield 1, '', self.dos, self.data
+            return
+        some = self.inside if what == 'all' else self.inside[int(what):int(what) + 1] if what.isdigit() else []
+        if not some:
+            raise Trouble('That file has gone. Open the page again')
+        for dos, _, i in some:
+            try:
+                with self.zip.open(i) as f:
+                    data = f.read(FILE_MOST + 1)
+            except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, EOFError):
+                raise Trouble(f'{dos} is damaged in the zip')
+            if len(data) > FILE_MOST:
+                raise Trouble(f'{dos} is too big')
+            yield len(some), self.folder if what == 'all' else '', dos, data
 
 
 def grey(png):
@@ -559,6 +723,18 @@ class Psion:
                 tab.used = time.time()
                 await tab.open()
                 part = 1
+                if m := re.fullmatch(r'O pocketfile:(\d+)/(\w+)', what):
+                    if not tab.file or tab.file.number != int(m.group(1)):
+                        raise Trouble('That file has gone. Open the page again')
+                    if 'd' not in wants:
+                        raise Trouble("This version of Pocket can't save files: there's a newer one")
+                    for n, (count, folder, name, data) in enumerate(tab.file.wanted(m.group(2))):
+                        self.add(ord('F'), struct.pack('<IIHH', len(data), zlib.crc32(data), n, count) + name.encode() + b'\0' + folder.encode() + b'\0')
+                        for at in range(0, len(data), BLOCK):
+                            self.add(ord('B'), deflate(data[at:at + BLOCK]))
+                        await asyncio.sleep(0)
+                    self.add(ord('D'), b'')
+                    return
                 if what.startswith('O '):
                     url, part = self.server.address(what[2:])
                     if joke := hopeless(url):

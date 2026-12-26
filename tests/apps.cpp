@@ -88,6 +88,8 @@ int main(int argc, char** argv) {
     Fat again;
     std::vector<Fat::Entry> l;
     if (!again.mount(sector) || !again.list("NOTES", l)) { puts("the card's damaged"); return 1; }
+    // Nothing that was downloaded may be anywhere or anything that it shouldn't.
+    if (again.list("DOWNLOAD", l)) for (auto& e : l) if (e.name == "WRONG.SUM" || e.name.find('/') != std::string::npos) { puts("a damaged download was kept"); return 1; }
     DiaryFile now(again);
     now.load();
     if (now.locked) { puts("the diary can't be read back"); return 1; }

@@ -15,7 +15,7 @@ bool unpack(const std::string& s, size_t at, size_t most, std::string& out);
 
 class Link {
 public:
-    struct Message { char kind; std::string data; };     // S: how it's going. P: a page. I: a picture. D: that's all. E: what went wrong
+    struct Message { char kind; std::string data; };     // S: how it's going. P: a page. F: a file, and B: some of it. I: a picture. D: that's all. E: what went wrong
     void ask(const std::string& server, const std::string& request);
     bool poll();                                     // call it whenever anything happens. True if there's a message
     bool take(Message& m);
@@ -30,7 +30,7 @@ private:
     std::vector<Message> messages;
     std::string coming;                              // a message, so far
     std::vector<uint8_t> piece;
-    bool want = false, hidden = false, asked = false, gone = false, faster = false;
+    bool want = false, hidden = false, asked = false, gone = false, faster = false, held = false;
     uint8_t number = 0;
     uint16_t next = 0;
     int tries = 0;

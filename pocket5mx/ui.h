@@ -42,6 +42,7 @@ extern void (*leaving)();
 extern bool (*watch)();                              // called whenever anything happens at all, while waiting
 extern bool sounding;                                // the alarm's sound, while waiting
 Event wait();
+void active();                                       // something's going on, so it isn't being left alone
 void settle();                                       // forgets keys that are down
 
 struct Pen { int32_t x0, y0, xs, ys; };              // dots = (panel - x0) * xs / 65536

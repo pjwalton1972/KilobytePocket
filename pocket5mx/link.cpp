@@ -132,7 +132,7 @@ namespace {
 constexpr uint32_t SECOND = hw::TIMER;
 constexpr int SPEEDS_N = 6;
 const uint32_t SLOWER[SPEEDS_N] = {1200, 9600, 38400, 57600, 19200, 2400};
-constexpr size_t BIGGEST = 200000;
+constexpr size_t BIGGEST = 200000, FULL = 5;
 
 uint16_t check(uint16_t c, uint8_t b) {
     c ^= b;
@@ -159,7 +159,7 @@ void Link::close() {
 }
 
 void Link::ask(const std::string& to, const std::string& what) {
-    messages.clear(); coming.clear();
+    messages.clear(); coming.clear(); held = false;
     request = what; server = to;
     if (server.find(':') == std::string::npos) server += ":7755";
     want = true; asked = false;
@@ -178,6 +178,7 @@ bool Link::take(Message& m) {
     if (messages.empty()) return false;
     m = std::move(messages.front());
     messages.erase(messages.begin());
+    if (held && messages.size() < FULL) { held = false; frame('A', next, ""); }
     return true;
 }
 
@@ -217,7 +218,8 @@ void Link::piecesDone() {
     next++;
     coming.append(reinterpret_cast<const char*>(piece.data()) + 4, piece.size() - 6);
     if (coming.size() > BIGGEST) { trouble("That's too much for a Psion"); return; }
-    if (next % 4 == 0) frame('A', next, "");
+    // If no one's taking them, it isn't told to send more.
+    if (messages.size() >= FULL) held = true; else if (next % 4 == 0) frame('A', next, "");
     if (kind & 0x80) return;
     if (kind == 'D' || kind == 'E') want = false;
     if (!coming.empty() || kind == 'D') messages.push_back({char(kind), std::move(coming)});
@@ -306,6 +308,7 @@ bool Link::poll() {
             if (!asked) { asked = true; tries = 0; at = hw::ticks(); frame('Q', 0, request); break; }
             if (since > SECOND * 3) {
                 at = hw::ticks();
+                if (held) break;
                 if (++tries > 5) { trouble("The web server has stopped answering"); close(); break; }
                 if (next) frame('R', next, ""); else frame('Q', 0, request);
             }
