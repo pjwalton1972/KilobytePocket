@@ -467,7 +467,7 @@ int keyFor(char c) {
         {'z', 0x65}, {'x', 0x64}, {'c', 0x63}, {'v', 0x62}, {'b', 0x61}, {'n', 0x60}, {' ', 0x74}, {',', 0x72}, {'\n', 0x30}, {'\r', 0x30}, {'\t', 0x45}, {8, 0x11}, {27, 0x26},
         {'!', 0x105}, {'"', 0x104}, {'$', 0x102}, {'%', 0x101}, {'^', 0x100}, {'&', 0x115}, {'*', 0x114}, {'(', 0x113}, {')', 0x112}, {'~', 0x110}, {'?', 0x151}, {'/', 0x172},
         {'_', 0x205}, {'#', 0x204}, {'\\', 0x203}, {'@', 0x202}, {'<', 0x201}, {'>', 0x200}, {'[', 0x215}, {']', 0x214}, {'{', 0x213}, {'}', 0x212}, {':', 0x210},
-        {';', 0x231}, {'=', 0x232}, {'-', 0x233}, {'+', 0x234},
+        {';', 0x231}, {'=', 0x232}, {'-', 0x233}, {'+', 0x234}, {'|', 0x303}, {'`', 0x310},
     };
     if (c >= 'A' && c <= 'Z') return keyFor(char(c + 32)) | 0x100;
     for (const auto& k : KEYS) if (k.c == c) return k.k;
@@ -509,8 +509,10 @@ void Psion5mx::runFrame(std::vector<int16_t>& audio) {
         typing.erase(0, 1);
         if (k >= 0) {
             if (k > 0xFF) key(with, true);
+            if (k > 0x2FF) key(0x56, true);          // both of them
             key(k, true); key(k, false);
             if (k > 0xFF) key(with, false);
+            if (k > 0x2FF) key(0x56, false);
         }
     }
     // Its keyboard is looked at now and then: hold each one long enough to be seen.

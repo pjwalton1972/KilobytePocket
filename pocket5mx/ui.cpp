@@ -182,6 +182,8 @@ int meaning(int code, bool shift, bool fn) {
     const int at = (code >> 4) * 8 + (code & 7);
     if (fn) {
         switch (code) { case 0x73: return PAGEUP; case 0x50: return PAGEDOWN; case 0x71: return HOME; case 0x70: return END; }
+        // The two that aren't printed anywhere, which Linux and DOS can't do without: with Shift as well.
+        if (shift && at < 32 && (FN[at] == '\\' || FN[at] == ':')) return FN[at] == ':' ? '`' : '|';
         return at < 32 ? int(FN[at]) : 0;
     }
     if (shift && at < 16) return int(SHIFT[at]);
@@ -246,6 +248,14 @@ void look() {
 
 void poll() { if (hw::tick()) look(); }
 void active() { if (quiet < OFF_AFTER) quiet = 0; }
+
+void looked() { look(); }
+void idle(bool alone) {
+    if (alone) quiet++;
+    if (quiet <= OFF_AFTER * 2 && (quiet <= OFF_AFTER || hw::charging())) return;
+    alarms::off();
+    settle();
+}
 
 void settle() {
     hw::keys(held);

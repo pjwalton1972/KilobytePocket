@@ -29,7 +29,7 @@ void icon(int x, int y, const char* const* rows, int n, int shade = 3);        /
 enum Key : int { NONE = 0, ENTER = 10, TAB = 9, ESC = 27, BACK = 8,
                  UP = 0x110000, DOWN, LEFT, RIGHT, HOME, END, PAGEUP, PAGEDOWN, FORWARD,
                  // What the icons printed round the screen can do: places to go, and then things to do.
-                 GO_HOME, GO_NOTES, GO_DIARY, GO_CONTACTS, GO_SUMS, GO_DOS, GO_CLOCK, GO_BUTTONS, GO_WEB, GO_TERM, GO_WORDS, GO_SHEET, GO_MAIL,
+                 GO_HOME, GO_NOTES, GO_DIARY, GO_CONTACTS, GO_SUMS, GO_DOS, GO_CLOCK, GO_BUTTONS, GO_WEB, GO_TERM, GO_WORDS, GO_SHEET, GO_MAIL, GO_BASIC,
                  DO_MENU, DO_CLIP, DO_BIGGER, DO_SMALLER, DO_OFF, DO_END };
 inline bool isGo(int key) { return key >= GO_HOME && key < DO_MENU; }
 struct Event {
@@ -46,6 +46,8 @@ extern bool sounding;                                // the alarm's sound, while
 Event wait();
 void poll();                                         // for something long: keys pressed meanwhile are kept for wait
 void active();                                       // something's going on, so it isn't being left alone
+void looked();                                       // as poll does, for whoever's already seen the tick
+void idle(bool alone);                               // for something that never waits, every tick: switches off if it's been asked to, or left alone
 void settle();                                       // forgets keys that are down
 
 struct Pen { int32_t x0, y0, xs, ys; };              // dots = (panel - x0) * xs / 65536

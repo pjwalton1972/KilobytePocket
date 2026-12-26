@@ -16,8 +16,10 @@ The HP Jornada 720 was written with the help of MAME's (BSD 3-clause; by Ryan Ho
 
 The Psion Series 5mx was written from what Ash Wolf's WindEmu (Mozilla Public License 2.0) found out about its hardware, with notes from MAME (BSD 3-clause; by Ryan Holtz and Nigel Barnes), NetBSD and the OpenPsion project. Sources: https://github.com/Treeki/WindEmu and https://github.com/mamedev/mame
 
+BBC BASIC in Pocket for the 5mx is Acorn's BBC BASIC V 1.87, copyright 1997-2001 Pace Micro Technology plc and other contributors, under the Apache License 2.0 (http://www.apache.org/licenses/LICENSE-2.0). It has been changed: it is put into the GNU assembler's form as it is built, its messages are inside it, LOAD and CHAIN also take plain text, and the part of its assembler for floating point chips is left out. Source: https://gitlab.riscosopen.org/RiscOS/Sources/Programmer/BASIC, and in pocket5mx/basic/acorn. The rest of RISC OS isn't included: what BASIC needs of it was written for this.
+
 If any of these addresses stops working, ask for a copy of the source and it will be supplied, free, for at least three years after the last release that included the program.
 
-No HP, Microsoft, Lotus or Psion software is included: the Jornada and the 5mx need ROMs that you supply. Kilobyte Pocket isn't connected with or endorsed by HP, Microsoft or Psion. HP, 200LX, Jornada, Windows, Psion and EPOC are their owners' trademarks, used here to say what is emulated.
+No HP, Microsoft, Lotus or Psion software is included: the Jornada and the 5mx need ROMs that you supply. Kilobyte Pocket isn't connected with or endorsed by HP, Microsoft, Psion, Acorn, RISC OS Open or the BBC. HP, 200LX, Jornada, Windows, Psion and EPOC are their owners' trademarks, used here to say what is emulated.
 
 Terminal's encryption is Monocypher 4.0.2, copyright 2017-2023 Loup Vaillant, used under CC0-1.0 (it's offered under that or the BSD 2-Clause licence). Source: https://monocypher.org

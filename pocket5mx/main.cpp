@@ -3,6 +3,7 @@
 // The home screen on a bare Psion Series 5mx: the time, and what there is to use.
 #include "alarms.h"
 #include "../core/extras.h"
+#include "bbc.h"
 #include "buttons.h"
 #include "contacts.h"
 #include "diary.h"
@@ -45,10 +46,10 @@ namespace {
 using namespace ui;
 Fat card;
 DiaryFile dates(card);
-enum { NOTES, DIARY, PEOPLE, MAIL, WORDS, SHEET, WEB, TERM, SUMS, PC, ITEMS, SET_UP = ITEMS, ALL, CLOCK_PAGE = ALL, PEN_PAGE, SERVER_PAGE, BUTTONS, PLACES };
-const char* const NAMES[ALL] = {"Notes", "Diary", "Contacts", "Email", "Words", "Sheet", "Web", "Terminal", "Calculator", "DOS", "Set up"};
-constexpr int GOES[PLACES] = {GO_NOTES, GO_DIARY, GO_CONTACTS, GO_MAIL, GO_WORDS, GO_SHEET, GO_WEB, GO_TERM, GO_SUMS, GO_DOS, -1, GO_CLOCK, -1, -1, GO_BUTTONS};
-constexpr int SIDE = 212, ROW = 47, FIRST = 3, ACROSS = (W - SIDE - 12) / 2;
+enum { NOTES, DIARY, PEOPLE, MAIL, WORDS, SHEET, WEB, TERM, SUMS, BASIC, PC, ITEMS, SET_UP = ITEMS, ALL, CLOCK_PAGE = ALL, PEN_PAGE, SERVER_PAGE, BUTTONS, PLACES };
+const char* const NAMES[ALL] = {"Notes", "Diary", "Contacts", "Email", "Words", "Sheet", "Web", "Terminal", "Calculator", "BBC BASIC", "DOS", "Set up"};
+constexpr int GOES[PLACES] = {GO_NOTES, GO_DIARY, GO_CONTACTS, GO_MAIL, GO_WORDS, GO_SHEET, GO_WEB, GO_TERM, GO_SUMS, GO_BASIC, GO_DOS, -1, GO_CLOCK, -1, -1, GO_BUTTONS};
+constexpr int SIDE = 184, COLUMNS = 3, ROW = 59, FIRST = 2, ACROSS = (W - SIDE - 6) / COLUMNS;
 constexpr int FIRST_YEAR = 2026, LAST_YEAR = 2079;
 int chosen = 0;
 char freeText[48] = "";
@@ -64,7 +65,7 @@ bool sector(uint32_t n, uint8_t* p, bool write) {
 void put32(std::string& s, int32_t v) { for (int i = 0; i < 4; i++) s += char(uint32_t(v) >> i * 8); }
 int32_t get32(const std::string& s, size_t at) { uint32_t v = 0; for (size_t i = 0; i < 4; i++) v |= uint32_t(uint8_t(s[at + i])) << i * 8; return int32_t(v); }
 
-constexpr char MARK[4] = {'K', 'P', 'S', '6'};
+constexpr char MARK[4] = {'K', 'P', 'S', '7'};
 bool wasThere = false;
 void findCard() {
     wasThere = hw::cardThere();
@@ -79,7 +80,7 @@ void findCard() {
     std::string s;
     if (!settingsChanged && card.read("", "POCKET.SET", s, 64) && (s.size() == sizeof MARK + ICONS + 1 || s.size() == sizeof MARK + ICONS + 2) && !memcmp(s.data(), MARK, 3)) {
         const bool older = s[3] == '1';              // from before there was the web, which had nothing on Infrared
-        for (int i = 0; i < ICONS; i++) { uint8_t v = uint8_t(s[sizeof MARK + size_t(i)]); if (older && v != 255 && v >= GO_WEB - GO_HOME) v++; if (older && v == 255 && i == 2) v = GO_WEB - GO_HOME; if (s[3] < '3' && v != 255 && v >= GO_TERM - GO_HOME) v++; if (s[3] < '4' && v != 255 && v >= GO_WORDS - GO_HOME) v += 2; if (s[3] < '4' && i == 6 && v == GO_NOTES - GO_HOME) v = GO_WORDS - GO_HOME; if (s[3] < '5' && i == 7 && v == 255) v = GO_SHEET - GO_HOME; if (s[3] < '6' && v != 255 && v >= GO_MAIL - GO_HOME) v++; if (s[3] < '6' && i == 10 && v == 255) v = GO_MAIL - GO_HOME; settings.icon[i] = v < DO_END - GO_HOME ? v : 255; }
+        for (int i = 0; i < ICONS; i++) { uint8_t v = uint8_t(s[sizeof MARK + size_t(i)]); if (older && v != 255 && v >= GO_WEB - GO_HOME) v++; if (older && v == 255 && i == 2) v = GO_WEB - GO_HOME; if (s[3] < '3' && v != 255 && v >= GO_TERM - GO_HOME) v++; if (s[3] < '4' && v != 255 && v >= GO_WORDS - GO_HOME) v += 2; if (s[3] < '4' && i == 6 && v == GO_NOTES - GO_HOME) v = GO_WORDS - GO_HOME; if (s[3] < '5' && i == 7 && v == 255) v = GO_SHEET - GO_HOME; if (s[3] < '6' && v != 255 && v >= GO_MAIL - GO_HOME) v++; if (s[3] < '6' && i == 10 && v == 255) v = GO_MAIL - GO_HOME; if (s[3] < '7' && v != 255 && v >= GO_BASIC - GO_HOME) v++; settings.icon[i] = v < DO_END - GO_HOME ? v : 255; }
         settings.size = std::min<uint8_t>(uint8_t(s[sizeof MARK + ICONS]), 3);
         settings.spelling = s.size() < sizeof MARK + ICONS + 2 || s.back();
     }
@@ -128,7 +129,7 @@ void side() {
 
 void item(int n) {
     if (n >= ITEMS) { side(); return; }
-    const int left = SIDE + 6 + n % 2 * ACROSS, top = FIRST + n / 2 * ROW, y = top - 5, x = left + 9, w = ACROSS - 2, h = ROW - 1;       // y: the pictures were drawn for taller ones
+    const int left = SIDE + 4 + n % COLUMNS * ACROSS, top = FIRST + n / COLUMNS * ROW, y = top + 1, x = left + 7, w = ACROSS - 2, h = ROW - 1;       // y: the pictures were drawn for taller ones
     fill(left, top, w, h, 0);
     std::string about;
     switch (n) {
@@ -181,6 +182,12 @@ void item(int n) {
             ui::text(x + 7, y + 11, ">_", BOLD);
             fill(x + 10, y + 42, 18, 3, 3);
             break;
+        case BASIC:
+            about = card.ready() ? "Acorn's own, for ARM" : "Needs a card";
+            frame(x + 1, y + 8, 36, 37, 3); frame(x + 2, y + 9, 34, 35, 3);
+            ui::text(x + 9, y + 7, "10", SMALL); ui::text(x + 9, y + 24, "20", SMALL);
+            fill(x + 26, y + 16, 7, 2, 2); fill(x + 26, y + 33, 5, 2, 2);
+            break;
         case TERM:
             about = card.ready() ? "SSH, telnet, serial" : "Needs a card";
             fill(x, y + 8, 38, 27, 3); fill(x + 3, y + 11, 32, 21, 0);        // a screen with something in it, and a keyboard
@@ -199,8 +206,14 @@ void item(int n) {
             break;
         default: break;
     }
-    ui::text(x + 47, y + 6, NAMES[n], BOLD);
-    ui::text(x + 47, y + 26, fitted(about, w - 60, SMALL), SMALL, n == chosen ? 3 : 2);
+    // What it's about can take two lines.
+    const int room = w - 54;
+    size_t cut = about.size();
+    while (cut && width(about.substr(0, cut), SMALL) > room) cut = about.rfind(' ', cut - 1) == std::string::npos ? 0 : about.rfind(' ', cut - 1);
+    const bool two = cut && cut < about.size();
+    ui::text(x + 45, y + (two ? 1 : 9), NAMES[n], BOLD);
+    ui::text(x + 45, y + (two ? 20 : 29), two ? about.substr(0, cut) : fitted(about, room, SMALL), SMALL, n == chosen ? 3 : 2);
+    if (two) ui::text(x + 45, y + 36, fitted(about.substr(cut + 1), room, SMALL), SMALL, n == chosen ? 3 : 2);
     if (n == chosen) invert(left, top, w, h);
 }
 
@@ -306,7 +319,7 @@ void extras() {
 void open(int n) {
     for (;;) {
         if (n < ALL) chosen = n;
-        if ((n == NOTES || n == MAIL || n == WORDS || n == SHEET || n == DIARY || n == PEOPLE || n == PC || n == WEB || n == TERM || n == SERVER_PAGE) && !card.ready()) {
+        if ((n == NOTES || n == MAIL || n == WORDS || n == SHEET || n == DIARY || n == PEOPLE || n == PC || n == WEB || n == TERM || n == BASIC || n == SERVER_PAGE) && !card.ready()) {
             findCard();
             if (!card.ready()) { ask(std::string(n >= ALL ? "This" : NAMES[n]) + (n == PEOPLE || n == NOTES ? " need a card" : " needs a card"), "Put a CompactFlash card in and try again.", "OK"); draw(); return; }
         }
@@ -323,6 +336,7 @@ void open(int n) {
             case BUTTONS: then = buttons(); break;
             case WEB: then = web(card); break;
             case TERM: then = terminal(card); break;
+            case BASIC: then = bbc(card); break;
             case SET_UP: {
                 static const Item I[] = {{"What the printed buttons do", BUTTONS + 1}, {"Clock", CLOCK_PAGE + 1}, {"Pen, if taps miss", PEN_PAGE + 1}, {"Web server", SERVER_PAGE + 1}};
                 const int k = menu(I, 4).key;
@@ -363,21 +377,21 @@ int main() {
         else if (e.kind == Event::KEY) {
             int k = e.key;
             if (k == DO_MENU) {
-                static const Item I[] = {{"Notes", GO_NOTES}, {"Words", GO_WORDS}, {"Sheet", GO_SHEET}, {"Diary", GO_DIARY}, {"Contacts", GO_CONTACTS}, {"Email", GO_MAIL}, {"Calculator", GO_SUMS}, {"Web", GO_WEB}, {"Terminal", GO_TERM}, {"DOS", GO_DOS}, {"Set up\u2026", SETTING}, {"Switch off", DO_OFF}};
-                k = menu(I, 12).key;
+                static const Item I[] = {{"Notes", GO_NOTES}, {"Words", GO_WORDS}, {"Sheet", GO_SHEET}, {"Diary", GO_DIARY}, {"Contacts", GO_CONTACTS}, {"Email", GO_MAIL}, {"Calculator", GO_SUMS}, {"Web", GO_WEB}, {"Terminal", GO_TERM}, {"BBC BASIC", GO_BASIC}, {"DOS", GO_DOS}, {"Set up\u2026", SETTING}, {"Switch off", DO_OFF}};
+                k = menu(I, 13).key;
                 if (k == SETTING) { open(SET_UP); continue; }
             }
             if (const int n = int(std::find(GOES, GOES + PLACES, k) - GOES); k && n < PLACES) { open(n); continue; }
             switch (k) {
-                case UP: if (chosen < ITEMS && chosen > 1) chosen -= 2; break;
-                case DOWN: if (chosen < ITEMS) chosen = std::min(chosen + 2, ITEMS - 1); break;
+                case UP: if (chosen < ITEMS && chosen >= COLUMNS) chosen -= COLUMNS; break;
+                case DOWN: if (chosen < ITEMS) chosen = std::min(chosen + COLUMNS, ITEMS - 1); break;
                 case LEFT: chosen = (chosen + ALL - 1) % ALL; break;
                 case RIGHT: case TAB: chosen = (chosen + 1) % ALL; break;
                 case ENTER: case ' ': open(chosen); continue;
                 default: for (int i = 1; i <= ALL; i++) if (const int n = (chosen + i) % ALL; k < 128 && (NAMES[n][0] | 32) == (k | 32)) { chosen = n; break; }
             }
         } else if (e.kind == Event::PEN && e.x < SIDE && e.y >= 158 && e.y < 194) { open(SET_UP); continue; }
-        else if (e.kind == Event::PEN && e.x >= SIDE + 6 && e.x < SIDE + 6 + 2 * ACROSS && e.y >= FIRST && e.y < FIRST + 5 * ROW) { if (const int n = (e.y - FIRST) / ROW * 2 + (e.x - SIDE - 6) / ACROSS; n < ITEMS) open(n); continue; }
+        else if (e.kind == Event::PEN && e.x >= SIDE + 4 && e.x < SIDE + 4 + COLUMNS * ACROSS && e.y >= FIRST && e.y < FIRST + 4 * ROW) { if (const int n = (e.y - FIRST) / ROW * COLUMNS + (e.x - SIDE - 4) / ACROSS; n < ITEMS) open(n); continue; }
         if (was != chosen) { item(was); item(chosen); }
     }
 }

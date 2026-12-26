@@ -89,7 +89,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, the **web**, a **terminal** for SSH, telnet and serial, and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, **BBC BASIC**, the **web**, a **terminal** for SSH, telnet and serial, and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
 
@@ -139,6 +139,25 @@ second, and a sheet of 600 rows with 1,200 sums in it opens in two seconds and w
 * **Graphs**: columns, bars across, lines, areas, pies and points, side by side, piled up or as shares of the whole. Put the cursor in some numbers and tap the graph at the top (or Ctrl+H), and it works out which are names and which are numbers. It fills the screen, in patterns that are easy to tell apart in four greys, and follows the numbers as they change. They're ordinary Excel or OpenOffice charts in the file, and the ones in files from elsewhere can be seen and changed here. One can be kept as a picture, for *Words*.
 * Choose some cells and the bottom of the screen says what they come to. It saves by itself, and undoes a long way back.
 * It can't show or keep pictures, joined cells, comments, macros, looks that change by themselves, or the fancier parts of charts, such as trend lines and two kinds in one. As with Words, it asks before it changes a file that has any.
+
+### BBC BASIC
+
+This is Acorn's own BBC BASIC V, the one that came with the Archimedes, which RISC OS Open keeps up to date. It's written in ARM's assembler and the 5mx has an ARM, so
+nothing's emulated: here it did 100,000 empty loops in 0.15 seconds and 2,000 each of `SIN` and `SQR` in 0.09. Its ARM assembler works too, with `[` and `]`, and so do `SYS`, `HELP`
+and procedures, `CASE`, `WHILE` and the rest. It has about 3 MB for a program.
+
+* **Type at the prompt**, as ever: `PRINT 2+2`, or lines with numbers and then `RUN`. The arrows change the line and bring back earlier ones. Esc is Escape, and pressing it
+  again stops machine code that isn't listening. Ctrl with 1 to 0 are the function keys, for `*KEY`. Fn and Shift with `\` is `|`.
+* **`EDIT`**, or *Edit it* in the menu, has the whole program to change as you like, with no line numbers to look after unless it uses them. Ctrl+R runs it.
+* **Programs** are in the card's `BASIC` folder. `SAVE` keeps them in BASIC's own form (`.BAS`, the same as a BBC's and an Archimedes'), and `TEXTSAVE` or a name ending in `.txt` as plain text. `LOAD` and `CHAIN`
+  take either, so a listing can be copied to the card from any computer. `SAVE "WORDS/X"` is another folder. The one that you leave is there when you come back.
+* **The screen** is 80 by 26 letters to begin with, or 40 by 26 with the magnifying glass. `MODE` 0 to 15 are the BBC's and the Archimedes', teletext included, with their colours as greys: every
+  sixteenth line of the 256-line ones shares a row with the one above. `MODE` 25 to 28 fit the Psion exactly, at 640 by 240 dots with 2, 4, 16 and 256 colours. All the shapes of `PLOT` are there, as
+  are `VDU 5`, windows, your own letters, both screens for smooth movement, and the pen as `MOUSE`. The menu has *White on black*.
+* **Sound** is one voice, and only beeps: the lowest channel's, with an envelope's pitch but no loudness.
+* `*CAT`, `*DELETE`, `*RENAME`, `*COPY`, `*TYPE`, `*SPOOL`, `*EXEC`, `*LOAD`, `*SAVE`, `*KEY`, `*FX` and `*TIME` work.
+
+Programs that are all BASIC should run. Those with 6502 machine code, or that write straight to a BBC's or an Archimedes' screen memory, won't, and neither will ones for RISC OS's desktop.
 
 ### The web
 

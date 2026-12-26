@@ -217,7 +217,7 @@ private:
             if (code == 0x45) { key(0x3A, true); key(0x3A, false); return; }
             const uint8_t move = code == 0x73 ? 0x49 : code == 0x50 ? 0x51 : code == 0x71 ? 0x47 : code == 0x70 ? 0x4F : code == 0x11 ? 0x53 : 0;
             if (move) { key(move, true); sent[at] = move; return; }
-            if (FN[at]) { type(FN[at]); return; }
+            if (FN[at]) { type(shift && FN[at] == '\\' ? '|' : shift && FN[at] == ':' ? '`' : FN[at]); return; }
         }
         if (menu && c < 2 && PLAIN[at] >= 2 && PLAIN[at] <= 0x0B) {                  // Menu and a number: F1 to F10
             key(0x38, false);
