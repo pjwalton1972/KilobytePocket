@@ -89,7 +89,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, the **web**, an SSH **terminal** and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, the **web**, a **terminal** for SSH, telnet and serial, and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
 
@@ -185,7 +185,7 @@ so the Psion never has the passwords, and it's all over in one short call: 45 me
 
 * **Gmail** needs an app password, from [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), which Google only offers with 2-Step Verification on.
 * **Yahoo** needs an app password too, made on its account security page.
-* **Your own servers** use the ordinary password. If they aren't found from the address, put their names under *Where its servers are*. One with a home-made
+* **Your own servers** use the ordinary password. If they aren't found from the address, put their names under *For your own mail server*. One with a home-made
   certificate can be allowed, and from then on only that very certificate will do. Passwords are never sent without encryption.
 * **Outlook.com and Hotmail** don't work yet, as Microsoft wants its own way of signing in.
 
@@ -201,7 +201,7 @@ It has been tried with mail servers of our own (Dovecot and a small SMTP one), b
 
 ### The terminal
 
-*Terminal* logs in to Linux servers and the like with SSH, by way of the WiFi modem. All the encryption is done on the Psion (it takes about a second), so
+*Terminal* does SSH, telnet and serial: tap which, or press Tab. **SSH** logs in to Linux servers and the like, by way of the WiFi modem. All the encryption is done on the Psion (it takes about a second), so
 neither the modem nor the network can read what passes. Type who and where, such as `pete@192.168.1.50`, or with `:2222` on the end if it isn't at port 22.
 The first time, it shows the server's fingerprint for you to compare; if that ever changes, it warns you before anything's sent.
 
@@ -211,6 +211,17 @@ The first time, it shows the server's fingerprint for you to compare; if that ev
   itself. Passwords are never kept.
 * It speaks what OpenSSH has had since 2014: Curve25519, Ed25519 host keys and ChaCha20-Poly1305. A server with only RSA or ECDSA keys, or only AES, won't do.
 * Leaving, or the Psion switching itself off, hangs up. It stays on for ten minutes after the last key. tmux on the server keeps your place.
+
+**Telnet** is for bulletin boards and old machines. It isn't encrypted, so don't use a password there that you use anywhere else.
+
+**Serial** has no call at all: it's the port itself, at 300 to 115200 baud with 8 bits and no parity, for whatever's on the cable. That can be a modem's own commands, a
+router's console or a computer. Psion's cable goes straight into a computer; anything else that's made to be plugged into a computer needs a null modem adapter too.
+Backspace sends 127, and Ctrl with it sends 8. If nothing shows as you type, the menu has *Show what I type*.
+
+**Setting up a WiFi modem** is in the menu, before you connect: it finds the modem at whatever speed it has, sets that to 115200, tells it your WiFi's name and password and has it
+remember them. It knows the three families of commands that most of them have: the WiRSa, The Old Net's and others that began as the same program, Zimodem, and the newer
+firmware for The Old Net's v6. A WiRSa with a menu on its screen has to be put in its modem mode first. Once that's done, *Web* and *Email* find the modem by themselves too.
+This was written from their instructions, and hasn't been tried with a real one yet.
 
 The SSH here is our own, and new: it's been tested against OpenSSH and Dropbear, but no one else has looked it over. The encryption under it is [Monocypher](https://monocypher.org).
 

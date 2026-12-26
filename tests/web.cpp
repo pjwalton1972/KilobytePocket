@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
 // The 5mx's web pages: fetching them down a line that spoils some of what it carries, unpacking them, and setting them out.
+#include "../pocket5mx/call.h"
 #include "../pocket5mx/hardware.h"
 #include "../pocket5mx/link.h"
 #include "../pocket5mx/page.h"
@@ -51,7 +52,25 @@ int main(int argc, char** argv) {
     pretend::inCall = true; go("D"); need(!pretend::inCall, "ending the call it was in");
     pretend::speed = 9600; go("D"); need(pretend::speed == 115200, "setting its speed");
     pretend::speed = 1200; pretend::ignores = true; go("EThe WiFi modem is set to 1200");
-    pretend::speed = 300; go("EThe WiFi modem isn't answering");
+    pretend::speed = 600; go("EThe WiFi modem isn't answering");
+    pretend::ignores = false;
+    for (int f : {0, 1, 2}) for (uint32_t at : {115200u, 300u, 1200u}) { pretend::family = f; pretend::speed = at; go("D"); need(pretend::speed == 115200, "setting the speed of another sort of modem"); }
+    link.close();
+    auto join = [&](int f, const char* n, const char* p, const char* says, const char* told, Call::Step end) {
+        Call c;
+        pretend::family = f; pretend::wifi.clear(); pretend::speed = 1200;
+        c.join(n, p);
+        Call::Step k = Call::NOTHING;
+        for (int i = 0; i < 100000 && k != Call::DONE && k != Call::FAILED; i++) k = c.poll();
+        if (k != end || c.text.find(says) == c.text.npos || pretend::wifi != told) { printf("%s, having been told %s\n", c.text.c_str(), pretend::wifi.c_str()); need(false, "setting up a modem"); }
+        need(!hw::serialLive(), "the port should be off after that");
+    };
+    join(0, "My OK Network", "pass word", "has joined My OK Network", "My OK Network|pass word", Call::DONE);
+    join(0, "Net", "wrong", "is joining Net", "Net|wrong", Call::DONE);          // it says no too soon to have tried
+    join(1, "Net", "abc", "has joined Net", "|\"Net,abc\"", Call::DONE);
+    join(1, "Net, two", "abc", "can't be told", "", Call::FAILED);
+    join(2, "Net", "abc", "is joining Net", "Net|abc", Call::DONE);
+    pretend::family = 0;
     pretend::speed = 115200;
     { const Pass was = pass; pass.key[3] ^= 1; go("EThe web server doesn't know this Psion"); pass = pairing("ABCDEFGHJKM2"); go("EThe web server doesn't know this Psion"); pass = was; }
     go("D");

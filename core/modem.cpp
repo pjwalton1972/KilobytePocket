@@ -92,6 +92,9 @@ void WifiModem::command(const std::string& s) {
             reply(ERROR);
             return;
         }
+        // Its WiFi and its speed are the phone's own business, but it's as polite about them as a real one.
+        if (c == '$') { reply(OK); return; }
+        if (c == 'N' && i + 1 < s.size() && (s[i] | 32) == 'e' && (s[i + 1] | 32) == 't') { i += 2; plain = i < s.size() && s[i] == '0'; if (i < s.size()) i++; continue; }
         bool more = false;
         if (c == '&' || c == '%' || c == '\\' || c == '*') { if (i < s.size()) i++; more = true; }
         const char* p = s.c_str() + i;
@@ -108,12 +111,12 @@ void WifiModem::command(const std::string& s) {
             case 'O': if (carrier()) { online = true; spoke = now; pluses = 0; reply(CONNECT); return; } reply(NO_CARRIER); return;
             case 'A': reply(NO_CARRIER); return;
             case 'I': say("\r\nKilobyte Pocket WiFi modem\r\n"); break;
-            case 'Z': hangUp(); echo = words = true; quiet = false; escape = 43; break;
+            case 'Z': hangUp(); echo = words = true; quiet = false; escape = 43; plain = false; break;
             case 'S':
                 if (i < s.size() && s[i] == '=') { const long x = strtol(s.c_str() + i + 1, &e, 10); if (v == 2) escape = int(x); i = size_t(e - s.c_str()); }
                 else if (i < s.size() && s[i] == '?') { i++; say("\r\n" + std::string(v == 2 ? "043" : "000") + "\r\n"); }
                 break;
-            case 'B': case 'L': case 'M': case 'N': case 'P': case 'T': case 'W': case 'X': case 'Y': case ',': case ';': break;
+            case 'B': case 'C': case 'L': case 'M': case 'N': case 'P': case 'T': case 'W': case 'X': case 'Y': case ',': case ';': break;
             default: reply(ERROR); return;
         }
     }
@@ -155,7 +158,7 @@ void WifiModem::frame(uint64_t ms) {
     }
     if (dialling >= 0) {
         const Connecting c = connected(dialling);
-        if (c == Connecting::YES) { fd = dialling; dialling = -1; online = true; telnet = port == 23; spoke = now; reply(CONNECT); }
+        if (c == Connecting::YES) { fd = dialling; dialling = -1; online = true; telnet = port == 23 && !plain; spoke = now; reply(CONNECT); }
         else if (c == Connecting::NO || now - dialled > 60000) { hangUp(); reply(c == Connecting::NO ? NO_CARRIER : NO_ANSWER); }
     }
     if (ppp) {

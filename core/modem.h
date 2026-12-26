@@ -33,7 +33,7 @@ private:
     int fd = -1, dialling = -1;
     uint16_t port = 0;
     uint64_t dialled = 0;
-    bool telnet = false; int telnetStep = 0; uint8_t telnetVerb = 0;
+    bool telnet = false, plain = false; int telnetStep = 0; uint8_t telnetVerb = 0;
     void say(const std::string& s);
     void reply(Reply r);
     void command(const std::string& s);

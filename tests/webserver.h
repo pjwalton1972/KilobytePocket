@@ -5,6 +5,7 @@
 #pragma once
 #include "../pocket5mx/tunnel.h"
 #include "../pocket5mx/zip.h"
+#include <cstring>
 #include <arpa/inet.h>
 #include <cstdint>
 #include <cstdlib>
@@ -30,6 +31,8 @@ inline int real = -1;                               // or it's a real SSH server
 inline bool live = false, online = false;
 inline int noise = 0, asked = 0, request = -1;
 inline uint32_t speed = 115200;                      // what the modem's set to
+inline int family = 0;                               // 0: a WiRSa and the like, 1: Zimodem, 2: the newer ones
+inline std::string wifi;                             // what it's been told to join
 inline bool inCall = false, ignores = false;         // it's still in a call, and won't have its speed changed
 inline uint32_t chance() { static uint32_t s = 77; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
 
@@ -152,9 +155,17 @@ void serialWrite(const uint8_t* p, uint32_t n) {
         if (online) { if (c == 0x7E) { if (!piece.empty()) heard(piece); piece.clear(); } else piece += c; continue; }
         if (c != '\r') { line += c; continue; }
         std::string say;
-        if (line == "AT$SB=115200" && !ignores) { speed = 115200; line.clear(); continue; }
+        if (!ignores && line == (family == 0 ? "AT$SB=115200" : family == 1 ? "ATB115200" : "AT+IPR=115200")) { speed = 115200; line.clear(); continue; }
         if (line == "ATH") held = false;
-        if (line.compare(0, 3, "ATD") == 0 && held) say = "\r\nERROR\r\n";
+        const bool quotes = line.size() > 3 && line[3] == '"';
+        const char* const known = family == 0 ? "$CN" : family == 1 ? "BWE" : "$+E";
+        if (line == "AT$SB=115200" && ignores) say = "\r\nOK\r\n";
+        else if (line.size() > 2 && strchr("$CNBW+", line[2]) && (!strchr(known, line[2]) || (family && line.compare(2, 3, "$SB") == 0))) say = "\r\nERROR\r\n";
+        else if (line.compare(0, 8, "AT$SSID=") == 0) { wifi = line.substr(8); say = "\r\nOK\r\n"; }
+        else if (line.compare(0, 8, "AT$PASS=") == 0 || line.compare(0, 3, "ATW") == 0) { wifi += "|" + line.substr(line[2] == '$' ? 8 : 3); say = "\r\nOK\r\n"; }
+        else if (line == "ATC1") say = wifi.find("wrong") == wifi.npos ? "\r\nCONNECTED TO IT\r\nOK\r\n" : "\r\nERROR\r\n";
+        else if (line.compare(0, 3, "ATD") == 0 && quotes != (family == 1)) say = "\r\nERROR\r\n";
+        else if (line.compare(0, 3, "ATD") == 0 && held) say = "\r\nERROR\r\n";
         else if (line.compare(0, 3, "ATD") == 0) { say = pages.empty() ? "\r\nNO CARRIER\r\n" : "\r\nCONNECT 115200\r\n"; online = !pages.empty(); piece.clear(); tunnel.forget(); knocked.clear();
             if (const char* at = getenv("SSHD"); at && line.size() > 3 && line.compare(line.size() - 3, 3, ":22") == 0) {
                 sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(uint16_t(atoi(at))); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);

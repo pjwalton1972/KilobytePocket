@@ -182,7 +182,7 @@ void item(int n) {
             fill(x + 10, y + 42, 18, 3, 3);
             break;
         case TERM:
-            about = card.ready() ? "Log in to servers" : "Needs a card";
+            about = card.ready() ? "SSH, telnet, serial" : "Needs a card";
             fill(x, y + 8, 38, 27, 3); fill(x + 3, y + 11, 32, 21, 0);        // a screen with something in it, and a keyboard
             for (int k = 0; k < 4; k++) { fill(x + 7 + k, y + 15 + k, 2, 1, 3); fill(x + 7 + k, y + 21 - k, 2, 1, 3); }
             fill(x + 14, y + 22, 9, 2, 3); fill(x + 7, y + 27, 14, 1, 2);

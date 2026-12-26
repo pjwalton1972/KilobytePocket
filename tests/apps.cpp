@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
     if (argc < 4 || atoi(argv[3]) & 1) { pretend::knows = {"12345678", std::string(32, 9)}; card.write("WEB", "KEY.DAT", "KPW1" + pretend::knows.id + pretend::knows.key, 0); }        // paired, or not yet
     card.write("WEB", "WEB.TXT", "server\t10.0.0.1\nmark\tSomewhere\thttp://a.example/\n", 0);
     card.makeFolder("SSH", 0);
-    card.write("SSH", "SSH.TXT", std::string("letters\t1\r\nserver\ttester\t10.0.0.1:22\tkey\r\nserver\tx\t10.0.0.2:23\r\n") + (getenv("KNOWN") ? std::string("known\t10.0.0.1:22\t") + getenv("KNOWN") + "\r\n" : ""), 0);
+    card.write("SSH", "SSH.TXT", std::string("letters\t1\r\nserver\ttester\t10.0.0.1:22\tkey\r\nserver\tx\t10.0.0.2:23\r\ntelnet\t10.0.0.3:23\r\nserial\t9600\r\nserial\t115200\r\n") + (getenv("KNOWN") ? std::string("known\t10.0.0.1:22\t") + getenv("KNOWN") + "\r\n" : ""), 0);
     card.write("SSH", "SEED.DAT", std::string(32, 's'), 0);
     card.write("SSH", "KEY.DAT", "KPK1" + std::string(32, 5), 0);
     DiaryFile dates(card);
