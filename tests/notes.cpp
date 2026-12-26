@@ -21,6 +21,7 @@ void setClock(uint32_t) {}
 void keys(uint8_t c[8]) { memset(c, 0, 8); }
 bool off(uint32_t) { return false; }
 void beep(uint32_t) {}
+uint32_t ticks() { return 0; }
 bool charging() { return true; }
 bool penDown() { return false; }
 bool pen(int&, int&) { return false; }

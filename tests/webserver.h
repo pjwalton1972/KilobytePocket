@@ -3,12 +3,15 @@
 // Stands in for the 5mx's serial port, with a WiFi modem and the web server at the other end of it. What the server
 // sends is in a file from tests/make-pages.py. It can spoil one byte in "noise".
 #pragma once
+#include <arpa/inet.h>
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <vector>
 
 namespace pretend {
@@ -18,6 +21,8 @@ inline std::string line, piece;
 inline bool held = false;
 inline std::vector<std::string> pieces;
 inline uint32_t now = 0;
+inline long came = 0;                                // how much it has said
+inline int real = -1;                               // or it's a real SSH server of our own, here, at port SSHD
 inline bool live = false, online = false;
 inline int noise = 0, asked = 0, request = -1;
 inline uint32_t speed = 115200;                      // what the modem's set to
@@ -64,23 +69,40 @@ inline void heard(const std::string& raw) {
 }
 
 namespace hw {
-void serialOff() { pretend::live = false; pretend::toPsion.clear(); if (pretend::online) { pretend::online = false; } pretend::toPsion.clear(); }
+void serialOff() { if (pretend::real >= 0) { close(pretend::real); pretend::real = -1; } pretend::live = false; pretend::toPsion.clear(); if (pretend::online) { pretend::online = false; } pretend::toPsion.clear(); }
 void serialOn(uint32_t baud) { serialOff(); pretend::live = true; pretend::now = baud; pretend::line.clear(); pretend::request = -1; }
 bool serialLive() { return pretend::live; }
-int serialRead() { using namespace pretend; if (toPsion.empty()) return -1; const int b = toPsion.front(); toPsion.pop_front(); return b; }
+uint32_t serialWaiting() {
+    using namespace pretend;
+    if (uint8_t b[2048]; real >= 0 && toPsion.empty()) {
+        const ssize_t n = recv(real, b, sizeof b, MSG_DONTWAIT);
+        for (ssize_t i = 0; i < n; i++) put(b[i]);
+        if (n > 0) came += n;
+        if (!n) { close(real); real = -1; online = false; for (char x : std::string("\r\nNO CARRIER\r\n")) toPsion.push_back(uint8_t(x)); }
+    }
+    return uint32_t(toPsion.size());
+}
+int serialRead() { using namespace pretend; serialWaiting(); if (toPsion.empty()) return -1; const int b = toPsion.front(); toPsion.pop_front(); return b; }
 void serialWrite(const uint8_t* p, uint32_t n) {
     using namespace pretend;
     while (n--) {
         const char c = char(*p++);
         if (now != speed) continue;
         if (inCall) { line += c; if (line.size() > 2 && line.compare(line.size() - 3, 3, "+++") == 0) { inCall = false; line.clear(); for (char x : std::string("\r\nOK\r\n")) toPsion.push_back(uint8_t(x)); held = true; } continue; }
+        if (real >= 0) { send(real, &c, 1, MSG_NOSIGNAL); continue; }
         if (online) { if (c == 0x7E) { if (!piece.empty()) heard(piece); piece.clear(); } else piece += c; continue; }
         if (c != '\r') { line += c; continue; }
         std::string say;
         if (line == "AT$SB=115200" && !ignores) { speed = 115200; line.clear(); continue; }
         if (line == "ATH") held = false;
         if (line.compare(0, 3, "ATD") == 0 && held) say = "\r\nERROR\r\n";
-        else if (line.compare(0, 3, "ATD") == 0) { say = pages.empty() ? "\r\nNO CARRIER\r\n" : "\r\nCONNECT 115200\r\n"; online = !pages.empty(); piece.clear(); }
+        else if (line.compare(0, 3, "ATD") == 0) { say = pages.empty() ? "\r\nNO CARRIER\r\n" : "\r\nCONNECT 115200\r\n"; online = !pages.empty(); piece.clear();
+            if (const char* at = getenv("SSHD"); at && line.size() > 3 && line.compare(line.size() - 3, 3, ":22") == 0) {
+                sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(uint16_t(atoi(at))); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                came = 0; real = socket(AF_INET, SOCK_STREAM, 0);
+                if (connect(real, reinterpret_cast<sockaddr*>(&a), sizeof a)) { close(real); real = -1; }
+            }
+        }
         else if (line.compare(0, 2, "AT") == 0) say = "\r\nOK\r\n";
         for (char x : say) toPsion.push_back(uint8_t(x));
         line.clear();

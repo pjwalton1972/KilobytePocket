@@ -28,7 +28,7 @@ void icon(int x, int y, const char* const* rows, int n, int shade = 3);        /
 enum Key : int { NONE = 0, ENTER = 10, TAB = 9, ESC = 27, BACK = 8,
                  UP = 0x110000, DOWN, LEFT, RIGHT, HOME, END, PAGEUP, PAGEDOWN, FORWARD,
                  // What the icons printed round the screen can do: places to go, and then things to do.
-                 GO_HOME, GO_NOTES, GO_DIARY, GO_CONTACTS, GO_SUMS, GO_DOS, GO_CLOCK, GO_BUTTONS, GO_WEB,
+                 GO_HOME, GO_NOTES, GO_DIARY, GO_CONTACTS, GO_SUMS, GO_DOS, GO_CLOCK, GO_BUTTONS, GO_WEB, GO_TERM,
                  DO_MENU, DO_CLIP, DO_BIGGER, DO_SMALLER, DO_OFF, DO_END };
 inline bool isGo(int key) { return key >= GO_HOME && key < DO_MENU; }
 struct Event {
@@ -40,6 +40,7 @@ struct Event {
 // Waits for something, with the processor stopped. Switches off by itself; first it calls leaving.
 extern void (*leaving)();
 extern bool (*watch)();                              // called whenever anything happens at all, while waiting
+extern void (*felt)(uint32_t, uint32_t);              // called with whatever someone does to it
 extern bool sounding;                                // the alarm's sound, while waiting
 Event wait();
 void active();                                       // something's going on, so it isn't being left alone
@@ -72,6 +73,7 @@ Event clipMenu();                                    // cut, copy and paste, as 
 struct Field {
     std::string text;
     size_t at = 0, most = 300;
+    bool secret = false;                             // shown as dots, and not copied
     void set(std::string s) { text = std::move(s); at = text.size(); }
     bool key(const Event& e);                        // false if it wasn't for this
     void put(std::string_view s);

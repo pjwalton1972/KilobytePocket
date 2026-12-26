@@ -89,7 +89,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, the **web** and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, the **web**, an SSH **terminal** and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
 
@@ -122,6 +122,21 @@ what's in it, in a folder, or just one of its files. Names are cut to fit DOS, a
 
 **A real WiFi modem** (a WiRSa, say) needs to be on your WiFi, at 115200 baud, and a null modem adapter between it and Psion's own cable. If it's at another speed, Pocket tries
 to set it. None of this has been tried with a real one yet.
+
+### The terminal
+
+*Terminal* logs in to Linux servers and the like with SSH, by way of the WiFi modem. All the encryption is done on the Psion (it takes about a second), so
+neither the modem nor the network can read what passes. Type who and where, such as `pete@192.168.1.50`, or with `:2222` on the end if it isn't at port 22.
+The first time, it shows the server's fingerprint for you to compare; if that ever changes, it warns you before anything's sent.
+
+* There are four sizes of letters, from 80 by 24 to 45 by 11, on the magnifying glasses. vim, nano, htop, less, Midnight Commander and tmux work.
+* Ctrl with 1 to 0 is F1 to F10. Shift with up and down (or dragging the pen) looks back at the last 300 lines. The scissors paste, and copy the screen.
+* **Log in without a password**, in its menu, gives the Psion a key of its own and tells the server to let it in. The key's on the card, so it can have a password
+  itself. Passwords are never kept.
+* It speaks what OpenSSH has had since 2014: Curve25519, Ed25519 host keys and ChaCha20-Poly1305. A server with only RSA or ECDSA keys, or only AES, won't do.
+* Leaving, or the Psion switching itself off, hangs up. It stays on for ten minutes after the last key. tmux on the server keeps your place.
+
+The SSH here is our own, and new: it's been tested against OpenSSH and Dropbear, but no one else has looked it over. The encryption under it is [Monocypher](https://monocypher.org).
 
 ### DOS online
 

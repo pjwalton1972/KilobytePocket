@@ -130,8 +130,6 @@ bool unpack(const std::string& s, size_t at, size_t most, std::string& out) {
 
 namespace {
 constexpr uint32_t SECOND = hw::TIMER;
-constexpr int SPEEDS_N = 6;
-const uint32_t SLOWER[SPEEDS_N] = {1200, 9600, 38400, 57600, 19200, 2400};
 constexpr size_t BIGGEST = 200000, FULL = 5;
 
 uint16_t check(uint16_t c, uint8_t b) {
@@ -139,39 +137,30 @@ uint16_t check(uint16_t c, uint8_t b) {
     for (int i = 0; i < 8; i++) c = uint16_t(c & 1 ? c >> 1 ^ 0x8408 : c >> 1);
     return c;
 }
-bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
 }
-
-void Link::say(const char* s) { hw::serialWrite(reinterpret_cast<const uint8_t*>(s), uint32_t(strlen(s))); }
-void Link::enter(State s) { state = s; asked = false; at = hw::ticks(); heard.clear(); }
 
 void Link::trouble(const std::string& s) {
     messages.push_back({'E', s});
     want = false;
-    if (state != ONLINE) close();
+    if (!call.through()) call.hangUp();
 }
 
 void Link::close() {
-    if (state == ONLINE) { frame('X', 0, ""); }
-    if (state != OFF) hw::serialOff();
-    state = OFF;
+    if (call.through()) frame('X', 0, "");
+    call.hangUp();
     want = false;
 }
 
 void Link::ask(const std::string& to, const std::string& what) {
     messages.clear(); coming.clear(); held = false;
-    request = what; server = to;
-    if (server.find(':') == std::string::npos) server += ":7755";
+    request = what;
+    const std::string server = to.find(':') == std::string::npos ? to + ":7755" : to;
     want = true; asked = false;
     next = 0;
     if (!++number) number = 1;
-    if (state == ONLINE && server == called && hw::serialLive()) return;
-    if (state == ONLINE) { frame('X', 0, ""); hw::serialOff(); }
-    called = server;
-    messages.push_back({'S', "Finding the WiFi modem"});
-    hw::serialOn(115200);
-    tries = 0; faster = false;
-    enter(WAKING);
+    if (call.through() && server == call.number() && hw::serialLive()) return;
+    if (call.through()) frame('X', 0, "");
+    call.to(server, "the web server");
 }
 
 bool Link::take(Message& m) {
@@ -227,93 +216,37 @@ void Link::piecesDone() {
 }
 
 void Link::hear(uint8_t b) {
-    if (state != ONLINE) {
-        if (b == '\r' || b == '\n' || (b >= 32 && b < 127)) heard += char(b);
-        if (heard.size() > 400) heard.erase(0, 200);
-        return;
-    }
-    if (b == 0x7E) { if (!piece.empty()) piecesDone(); piece.clear(); hidden = false; heard.clear(); return; }
-    // What the modem says when the other end goes. It isn't in a piece.
-    if (b >= 32 && b < 127) { heard += char(b); if (heard.size() > 10) heard.erase(0, 1); if (heard == "NO CARRIER") gone = true; }
+    if (b == 0x7E) { if (!piece.empty()) piecesDone(); piece.clear(); hidden = false; call.gone(0); return; }
+    if (call.gone(b)) gone = true;                   // the modem says that, and not in a piece
     if (b == 0x7D) { hidden = true; return; }
     if (hidden) { b ^= 0x20; hidden = false; }
     if (piece.size() < 1100) piece.push_back(b);
 }
 
 bool Link::poll() {
-    if (state != OFF && !hw::serialLive()) { state = OFF; if (want) trouble("It was switched off"); }
-    if (state == OFF) return !messages.empty();
+    switch (call.poll()) {
+        case Call::SAID: messages.push_back({'S', call.text}); break;
+        case Call::FAILED: if (want) trouble(call.text); break;
+        case Call::THROUGH: piece.clear(); hidden = gone = asked = false; at = hw::ticks(); break;
+        default: break;
+    }
+    if (!call.through()) return !messages.empty();
     for (int b; (b = hw::serialRead()) >= 0;) hear(uint8_t(b));
     const uint32_t since = hw::ticks() - at;
-    switch (state) {
-        case WAKING:
-            if (since < (faster ? SECOND * 6 : SECOND / 5)) break;        // a WiRSa thinks about its new speed for five seconds
-            say("\rAT\r");
-            enter(HELLO);
-            break;
-        case HELLO:
-            if (has(heard, "OK") && tries == 1) {    // it was in a call: that's to end
-                tries = 2;
-                say("ATH\r");
-                enter(HELLO);
-            } else if (has(heard, "OK") && faster) { // and it should stay at this speed
-                faster = false; tries = 3;
-                say("AT&W\r");
-                enter(HELLO);
-            } else if (has(heard, "OK")) {
-                messages.push_back({'S', "Calling the web server"});
-                say(("ATDT" + called + "\r").c_str());
-                tries = 0;
-                enter(DIALLING);
-            } else if (since > SECOND + SECOND / 4) {
-                // It may still think it's in a call: a pause, three pluses and another pause gets its attention.
-                tries++;
-                if (tries == 1) { say("+++"); enter(HELLO); }
-                else if (tries < 4) { say(tries == 2 ? "\rATH\r" : "\rAT\r"); enter(HELLO); }
-                else { tries = 0; hw::serialOn(SLOWER[0]); enter(SPEEDS); }
-            }
-            break;
-        case SPEEDS:
-            if (!asked) { if (since > SECOND / 5) { asked = true; say("\rAT\r"); } }
-            else if (has(heard, "OK") && !faster) {
-                // It leaves the shop like that. This is how the WiRSa and its relations are told otherwise.
-                messages.push_back({'S', "Setting the WiFi modem's speed"});
-                faster = true;
-                say("AT$SB=115200\r");
-                hw::serialOn(115200);
-                tries = 0;
-                enter(WAKING);
-            } else if (has(heard, "OK")) trouble("The WiFi modem is set to " + std::to_string(SLOWER[tries]) + " baud. Set it to 115200");
-            else if (since > SECOND * 3 / 2) {
-                if (++tries == SPEEDS_N) trouble("The WiFi modem isn't answering");
-                else { hw::serialOn(SLOWER[tries]); enter(SPEEDS); }
-            }
-            break;
-        case DIALLING: {
-            const size_t c = heard.find("CONNECT");
-            if (c != std::string::npos && heard.find('\n', c) != std::string::npos) { enter(ONLINE); piece.clear(); hidden = gone = false; break; }
-            const bool no = has(heard, "NO CARRIER") || has(heard, "NO ANSWER") || has(heard, "BUSY") || has(heard, "ERROR");
-            if (no && !tries) { tries = 1; say(("ATD\"" + called + "\"\r").c_str()); enter(DIALLING); }        // some want it like this
-            else if (no || since > SECOND * 45) trouble("Can't reach the web server at " + called);
-            break;
+    if (gone) {
+        const bool w = want;
+        call.hangUp(); want = gone = false;
+        if (w) messages.push_back({'E', "The web server hung up"});
+    }
+    else if (!want) { if (since > SECOND * 20) close(); }
+    else if (!asked) { asked = true; tries = 0; at = hw::ticks(); frame('Q', 0, request); }
+    else if (since > SECOND * 3) {
+        at = hw::ticks();
+        if (!held) {
+            if (++tries > 5) { trouble("The web server has stopped answering"); close(); }
+            else if (next) frame('R', next, "");
+            else frame('Q', 0, request);
         }
-        case ONLINE:
-            if (gone) {
-                const bool w = want;
-                hw::serialOff(); state = OFF; want = false;
-                if (w) messages.push_back({'E', "The web server hung up"});
-                break;
-            }
-            if (!want) { if (since > SECOND * 20) close(); break; }
-            if (!asked) { asked = true; tries = 0; at = hw::ticks(); frame('Q', 0, request); break; }
-            if (since > SECOND * 3) {
-                at = hw::ticks();
-                if (held) break;
-                if (++tries > 5) { trouble("The web server has stopped answering"); close(); break; }
-                if (next) frame('R', next, ""); else frame('Q', 0, request);
-            }
-            break;
-        default: break;
     }
     return !messages.empty();
 }

@@ -10,7 +10,7 @@ CuteMouse 2.1 beta 4, on the FreeDOS disk (GNU GPL v2 or later). Source: https:/
 
 The screen fonts from SeaVGABIOS 1.16.3 (GNU LGPL v3; fonts by Joseph Gil). Source: https://snapshot.debian.org/package/seabios/1.16.3-2/
 
-The letters in Pocket for the 5mx are drawn from IBM Plex Sans, copyright 2017 IBM Corp. (SIL Open Font License 1.1). Source: https://github.com/IBM/plex
+The letters in Pocket for the 5mx are drawn from IBM Plex Sans and IBM Plex Mono, copyright 2017 IBM Corp. (SIL Open Font License 1.1). Source: https://github.com/IBM/plex
 
 The HP Jornada 720 was written with the help of MAME's (BSD 3-clause; by Ryan Holtz) and Linux's (GNU GPL v2) descriptions of its hardware. Sources: https://github.com/mamedev/mame and https://github.com/torvalds/linux
 
@@ -19,3 +19,5 @@ The Psion Series 5mx was written from what Ash Wolf's WindEmu (Mozilla Public Li
 If any of these addresses stops working, ask for a copy of the source and it will be supplied, free, for at least three years after the last release that included the program.
 
 No HP, Microsoft, Lotus or Psion software is included: the Jornada and the 5mx need ROMs that you supply. Kilobyte Pocket isn't connected with or endorsed by HP, Microsoft or Psion. HP, 200LX, Jornada, Windows, Psion and EPOC are their owners' trademarks, used here to say what is emulated.
+
+Terminal's encryption is Monocypher 4.0.2, copyright 2017-2023 Loup Vaillant, used under CC0-1.0 (it's offered under that or the BSD 2-Clause licence). Source: https://monocypher.org

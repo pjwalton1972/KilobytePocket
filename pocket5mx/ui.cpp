@@ -144,6 +144,7 @@ Now now() {
 
 void (*leaving)() = nullptr;
 bool (*watch)() = nullptr;
+void (*felt)(uint32_t, uint32_t) = nullptr;
 bool sounding = false;
 Pen pen = {306, 3768, 11498, -4956};                  // a guess, until it's set up
 namespace {
@@ -200,6 +201,7 @@ void look() {
         held[c] = k[c];
         if (!changed) continue;
         quiet = 0;
+        if (felt) felt(uint32_t(c) << 16 | uint32_t(changed) << 8 | k[c], hw::ticks());
         if (c == 3 && (k[c] & changed & 0x40)) push({Event::KEY, DO_MENU});
         for (int b = 0; b < (c == 2 ? 7 : 6); b++) if (changed >> b & 1) {          // the seventh of the others is Ctrl and so on
             const int code = c << 4 | b;
@@ -213,6 +215,7 @@ void look() {
     int x, y;
     if (down && hw::pen(x, y)) {
         quiet = 0;
+        if (felt) felt(uint32_t(x) << 16 | uint32_t(y), hw::ticks());
         const int px = int(int64_t(x - pen.x0) * pen.xs >> 16), py = int(int64_t(y - pen.y0) * pen.ys >> 16);
         if (!penWas && py > H + 4) {
             const uint8_t what = settings.icon[5 + std::clamp((px + 46) / 77, 0, 8)];
@@ -300,8 +303,8 @@ void Field::put(std::string_view s) {
 
 bool Field::key(const Event& e) {
     if (e.ctrl) switch (e.key | 32) {
-        case 'c': clip = text; return true;
-        case 'x': clip = text; set(""); return true;
+        case 'c': if (!secret) clip = text; return true;
+        case 'x': if (!secret) { clip = text; set(""); } return true;
         case 'v': put(clip); return true;
         default: return false;
     }
@@ -323,7 +326,10 @@ void Field::draw(int x, int y, int w, bool on, const char* empty, int h) const {
     frame(x, y, w, h, on ? 3 : 2);
     if (on) frame(x + 1, y + 1, w - 2, h - 2, 3);
     size_t from = 0;                                 // along far enough to see the cursor
-    const std::string_view v = text;
+    std::string dots;
+    size_t at = this->at;
+    if (secret) { size_t n = 0; for (size_t i = 0; i < text.size(); next(text, i)) { dots += "\u2022"; n += i < at; } at = n * 3; }
+    const std::string_view v = secret ? std::string_view(dots) : std::string_view(text);
     if (on) while (from < at && width(v.substr(from, at - from)) > w - 20) next(v, from);
     ui::text(x + 7, y + (h - 24) / 2, v.substr(from), TEXT, 3, x + w - 5);
     if (on) fill(x + 6 + width(v.substr(from, at - from)), y + (h - 18) / 2, 2, 18, 3);

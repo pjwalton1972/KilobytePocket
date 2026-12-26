@@ -3,6 +3,7 @@
 // Calls the web server (server/pocketweb.py) with a WiFi modem on the serial port, and brings back what it sends. All of
 // it's in small pieces with a check on each, so what the cable spoils is sent again.
 #pragma once
+#include "call.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -21,24 +22,22 @@ public:
     bool take(Message& m);
     size_t waiting() const { return messages.size(); }
     bool busy() const { return want; }
-    bool on() const { return state != OFF; }
+    bool on() const { return call.on(); }
     void close();                                    // the port goes off, which it does by itself 20 seconds after it's done
 
 private:
-    enum State { OFF, WAKING, HELLO, SPEEDS, DIALLING, ONLINE } state = OFF;
-    std::string server, called, request, heard;
+    Call call;
+    std::string request;
     std::vector<Message> messages;
     std::string coming;                              // a message, so far
     std::vector<uint8_t> piece;
-    bool want = false, hidden = false, asked = false, gone = false, faster = false, held = false;
+    bool want = false, hidden = false, asked = false, gone = false, held = false;
     uint8_t number = 0;
     uint16_t next = 0;
     int tries = 0;
     uint32_t again = 0;
     uint32_t at = 0;                                 // when it last got anywhere, in ticks
     void trouble(const std::string& s);
-    void say(const char* s);
-    void enter(State s);
     void frame(char kind, uint16_t index, const std::string& data);
     void piecesDone();
     void missed();

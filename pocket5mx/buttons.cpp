@@ -9,7 +9,7 @@ namespace {
 using namespace ui;
 constexpr int TOP = 24, FOOT = 220, ROW = 27, HALF = W / 2;
 const char* const NAMES[ICONS] = {"Menu", "Scissors", "Infrared", "Magnify +", "Magnify \u2013", "System", "Word", "Sheet", "Contacts", "Agenda", "Email", "Calc", "Jotter", "Extras"};
-const Item DOES[] = {{"Nothing", 255}, {"Home", GO_HOME}, {"Notes", GO_NOTES}, {"Diary", GO_DIARY}, {"Contacts", GO_CONTACTS}, {"Calculator", GO_SUMS}, {"DOS", GO_DOS}, {"Web", GO_WEB}, {"Set the clock", GO_CLOCK}, {"These buttons", GO_BUTTONS},
+const Item DOES[] = {{"Nothing", 255}, {"Home", GO_HOME}, {"Notes", GO_NOTES}, {"Diary", GO_DIARY}, {"Contacts", GO_CONTACTS}, {"Calculator", GO_SUMS}, {"DOS", GO_DOS}, {"Web", GO_WEB}, {"Terminal", GO_TERM}, {"Set the clock", GO_CLOCK}, {"These buttons", GO_BUTTONS},
                      {"Menu", DO_MENU}, {"Cut, copy, paste", DO_CLIP}, {"Bigger text", DO_BIGGER}, {"Smaller text", DO_SMALLER}, {"Switch off", DO_OFF}};
 constexpr int KINDS = int(sizeof DOES / sizeof *DOES);
 

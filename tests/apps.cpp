@@ -10,6 +10,7 @@
 #include "../pocket5mx/hardware.h"
 #include "../pocket5mx/notes.h"
 #include "../pocket5mx/sums.h"
+#include "../pocket5mx/term.h"
 #include "../pocket5mx/ui.h"
 #include "../pocket5mx/web.h"
 #include "webserver.h"
@@ -35,12 +36,12 @@ namespace hw {
 static uint8_t dots[LINE * HEIGHT + 64];
 uint8_t* screen = dots;
 void rest() {}
-bool tick() { if (++gone > most) throw Over(); return true; }
+bool tick() { if (pretend::real >= 0) usleep(300); if (++gone > most) throw Over(); return true; }
 uint32_t clock() { return 851537200 + uint32_t(gone * 3); }
 void setClock(uint32_t) {}
 void keys(uint8_t c[8]) {
     memset(c, 0, 8);
-    if (gone & 1) return;
+    if (gone & 1 || (pretend::real >= 0 && pretend::came < 5000)) return;        // it has to get in first
     const uint32_t r = rnd() % 100;
     auto press = [&](int code) { c[code >> 4] |= uint8_t(1 << (code & 7)); };
     static const int MOVES[] = {0x73, 0x50, 0x71, 0x70, 0x30, 0x11, 0x45, 0x30, 0x50};
@@ -69,6 +70,10 @@ int main(int argc, char** argv) {
     if (!card.mount(sector)) { puts("can't read the card"); return 1; }
     card.makeFolder("WEB", 0);
     card.write("WEB", "WEB.TXT", "server\t10.0.0.1\nmark\tSomewhere\thttp://a.example/\n", 0);
+    card.makeFolder("SSH", 0);
+    card.write("SSH", "SSH.TXT", std::string("letters\t1\r\nserver\ttester\t10.0.0.1:22\tkey\r\nserver\tx\t10.0.0.2:23\r\n") + (getenv("KNOWN") ? std::string("known\t10.0.0.1:22\t") + getenv("KNOWN") + "\r\n" : ""), 0);
+    card.write("SSH", "SEED.DAT", std::string(32, 's'), 0);
+    card.write("SSH", "KEY.DAT", "KPK1" + std::string(32, 5), 0);
     DiaryFile dates(card);
     memcpy(ui::settings.icon, ui::USUAL, ui::ICONS);
     ui::settings.size = 1;
@@ -80,7 +85,7 @@ int main(int argc, char** argv) {
             alarms::plan(dates.diary);
             (void)dates.coming();
             int go = 0;
-            switch (visits % 6) { case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; default: go = buttons(); }
+            switch (visits % 7) { case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; case 5: go = terminal(card); break; default: go = buttons(); }
             if (!ui::isGo(go)) { puts("it doesn't say where to go"); return 1; }
         }
     } catch (Over) {}
