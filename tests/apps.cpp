@@ -13,6 +13,7 @@
 #include "../pocket5mx/term.h"
 #include "../pocket5mx/ui.h"
 #include "../pocket5mx/web.h"
+#include "../pocket5mx/words.h"
 #include "webserver.h"
 #include <cstdio>
 #include <cstdlib>
@@ -86,7 +87,7 @@ int main(int argc, char** argv) {
             alarms::plan(dates.diary);
             (void)dates.coming();
             int go = 0;
-            switch (visits % 7) { case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; case 5: go = terminal(card); break; default: go = buttons(); }
+            switch (visits % 8) { case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; case 6: go = words(card); break; case 5: go = terminal(card); break; default: go = buttons(); }
             if (!ui::isGo(go)) { puts("it doesn't say where to go"); return 1; }
         }
     } catch (Over) {}

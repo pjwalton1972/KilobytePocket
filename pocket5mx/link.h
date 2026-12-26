@@ -9,9 +9,6 @@
 #include <string>
 #include <vector>
 
-uint32_t crc32(const uint8_t* p, size_t n);
-// Undoes zlib's "raw" packing. False if it's damaged, or not exactly this big.
-bool inflate(const uint8_t* p, size_t n, uint8_t* out, size_t size);
 // What the server packs: its size, its check and then that. False if it's damaged, or too big.
 bool unpack(const std::string& s, size_t at, size_t most, std::string& out);
 

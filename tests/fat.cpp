@@ -28,7 +28,9 @@ int main(int, char** argv) {
     fat.makeFolder("NOTES", 0x5D990000);
     std::map<std::string, std::string> want;
     for (int i = 0; i < 6000; i++) {
-        const std::string n = "N" + std::to_string(rnd() % 150) + ".TXT";
+        const int which = int(rnd() % 150);
+        // Some have long names, which other computers have to be able to read as well.
+        const std::string n = which % 3 ? "N" + std::to_string(which) + ".TXT" : "Letter to Zo\u00eb, number " + std::to_string(which) + (which % 2 ? ".docx" : " \U0001F600.odt");
         if (rnd() % 4) {
             const std::string d = some(rnd() % 8 ? rnd() % 3000 : rnd() % 60000);
             const bool cut = !(rnd() % 20);
@@ -48,6 +50,7 @@ int main(int, char** argv) {
         if (i % 500 == 0) {
             std::vector<Fat::Entry> l; fat.list("NOTES", l);
             if (l.size() != want.size()) { printf("%zu files, not %zu\n", l.size(), want.size()); return 1; }
+            for (auto& x : l) if (!want.count(x.name)) { printf("what's %s?\n", x.name.c_str()); return 1; }
             for (auto& [k, v] : want) { std::string d; if (!fat.read("NOTES", k, d) || d != v) { printf("%s is wrong\n", k.c_str()); return 1; } }
         }
     }

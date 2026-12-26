@@ -89,7 +89,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, the **web**, an SSH **terminal** and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, the **web**, an SSH **terminal** and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
 
@@ -97,6 +97,18 @@ The diary is one iCalendar file, `DIARY\DIARY.ICS`, so other calendars can impor
 it doesn't understand in one is kept. Entries with a time zone or more complicated repeats are shown but can't be changed, only deleted, and times in UTC are
 shown as the time in Britain. Contacts are one vCard file in the same way, `CONTACTS\CONTACTS.VCF`, of up to 512 KB, and files from Android phones and iPhones can be read. An entry can have an alarm, which rings in Notes, in DOS and when the 5mx is switched off: for a minute, and again
 every five minutes for half an hour if nobody answers. (In the app, it only rings while the app is open.)
+
+### Words
+
+*Words* is a small word processor, made to keep up with fast typing: on the emulated 5mx a letter takes a few thousandths of a second to appear, in a document of sixty pages too.
+
+* It reads and writes **Word's `.docx`**, **OpenOffice's and LibreOffice's `.odt`** and **plain text**, with nothing else needed at the other end. They go in the card's `WORDS` folder. It lists any at the
+  top of the card too. An older Word's `.doc` won't open: save it as `.docx` first.
+* Bold, italic, underlined and struck out; a title and three sizes of heading; bullets and numbers up to four deep; left, centre, right and straight on both sides; and new pages.
+  They're on the strip at the top, in the menu, and on the usual keys: Ctrl with B, I, U, Z, Y, F, A, C, X and V. Ctrl with 1 to 4 is a heading, and 0 puts it back.
+* `* ` or `1. ` at the start of a line begins a list. Tab and Shift+Tab move it in and out.
+* It saves by itself when you pause, and keeps enough to undo a long way back.
+* Pictures, tables, footnotes, fonts and colours aren't shown and can't be kept. If a document has any, the first change asks whether to leave the original as it is and change a copy.
 
 ### The web
 

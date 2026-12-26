@@ -8,6 +8,7 @@
 #include "link.h"
 #include "page.h"
 #include "secrets.h"
+#include "zip.h"
 #include "ui.h"
 #include <algorithm>
 #include <cstdlib>

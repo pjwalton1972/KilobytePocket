@@ -10,7 +10,11 @@ uint32_t get32(const uint8_t* p) { return get16(p) | get16(p + 2) << 16; }
 void put16(uint8_t* p, uint32_t v) { p[0] = uint8_t(v); p[1] = uint8_t(v >> 8); }
 void put32(uint8_t* p, uint32_t v) { put16(p, v); put16(p + 2, v >> 16); }
 
-bool packName(const std::string& n, uint8_t* out) {
+char upper(char c) { return c >= 'a' && c <= 'z' ? char(c - 32) : c; }
+// DOS's kind of name, or false if it isn't one.
+bool packName(const std::string& name, uint8_t* out) {
+    std::string n;
+    for (char c : name) { if (uint8_t(c) <= ' ' || uint8_t(c) > 126 || strchr("\"*+,/:;<=>?[\\]|", c)) return false; n += upper(c); }
     memset(out, ' ', 11);
     size_t i = 0; int at = 0;
     for (; i < n.size() && n[i] != '.'; i++) { if (at >= 8) return false; out[at++] = uint8_t(n[i]); }
@@ -24,6 +28,48 @@ std::string unpackName(const uint8_t* e) {
     if (e[8] != ' ') { n += '.'; for (int i = 8; i < 11 && e[i] != ' '; i++) n += char(e[i]); }
     return n;
 }
+
+// Long names are in entries of their own in front of the file's, last part first, thirteen letters to each.
+constexpr int LETTERS[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+uint8_t checkOf(const uint8_t* e) { uint8_t c = 0; for (int i = 0; i < 11; i++) c = uint8_t((c << 7 | c >> 1) + e[i]); return c; }
+std::vector<uint16_t> widen(const std::string& s) {
+    std::vector<uint16_t> o;
+    for (size_t i = 0; i < s.size();) {
+        const uint8_t a = uint8_t(s[i++]);
+        int more = a >= 0xF0 ? 3 : a >= 0xE0 ? 2 : a >= 0xC0 ? 1 : 0;
+        uint32_t c = more ? a & (0x3F >> more) : a;
+        while (more-- && i < s.size()) c = c << 6 | (uint8_t(s[i++]) & 63);
+        if (c > 0xFFFF) { c -= 0x10000; o.push_back(uint16_t(0xD800 | (c >> 10 & 0x3FF))); o.push_back(uint16_t(0xDC00 | (c & 0x3FF))); } else o.push_back(uint16_t(c));
+    }
+    return o;
+}
+std::string narrow(const uint16_t* p, size_t n) {
+    std::string o;
+    for (size_t i = 0; i < n && p[i]; i++) {
+        uint32_t c = p[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < n && p[i + 1] >= 0xDC00 && p[i + 1] < 0xE000) c = 0x10000 + ((c & 0x3FF) << 10) + (p[++i] & 0x3FF);
+        if (c < 0x80) o += char(c);
+        else if (c < 0x800) { o += char(0xC0 | c >> 6); o += char(0x80 | (c & 63)); }
+        else if (c < 0x10000) { o += char(0xE0 | c >> 12); o += char(0x80 | (c >> 6 & 63)); o += char(0x80 | (c & 63)); }
+        else { o += char(0xF0 | c >> 18); o += char(0x80 | (c >> 12 & 63)); o += char(0x80 | (c >> 6 & 63)); o += char(0x80 | (c & 63)); }
+    }
+    return o;
+}
+// Gathers one as its entries go by.
+struct Long {
+    uint16_t text[260]; int next = -1, size = 0; uint8_t check = 0;
+    bool part(const uint8_t* e) {                    // true if this was a bit of one
+        if (e[11] != 0x0F || e[0] == 0xE5) return false;
+        const int n = e[0] & 0x3F;
+        if (e[0] & 0x40) { next = n; size = n * 13; check = e[13]; }
+        if (!n || n > 20 || n != next || e[13] != check) { next = -1; return true; }
+        for (int i = 0; i < 13; i++) text[(n - 1) * 13 + i] = uint16_t(get16(e + LETTERS[i]));
+        next--;
+        return true;
+    }
+    std::string take(const uint8_t* e) { const bool good = next == 0 && check == checkOf(e); next = -1; return good ? narrow(text, size_t(size)) : ""; }
+};
+bool same(const std::string& a, const std::string& b) { return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return upper(x) == upper(y); }); }
 }
 
 bool Fat::mount(Sector s) {
@@ -143,11 +189,15 @@ template <class F> bool Fat::each(uint32_t folder, F f) {
 
 bool Fat::find(uint32_t folder, const std::string& name, Place& p, uint8_t* entry) {
     uint8_t want[11];
-    if (!packName(name, want)) return false;
+    const bool plain = packName(name, want);
     bool found = false;
+    static Long l;
+    l.next = -1;
     each(folder, [&](uint8_t* e, Place at) {
         if (!e[0]) return true;
-        if (e[0] == 0xE5 || (e[11] & 0x08) || memcmp(e, want, 11)) return false;
+        if (l.part(e)) return false;
+        const std::string whole = l.take(e);
+        if (e[0] == 0xE5 || (e[11] & 0x08) || !((plain && !memcmp(e, want, 11)) || (!whole.empty() && same(whole, name)))) return false;
         p = at; memcpy(entry, e, 32); found = true;
         return true;
     });
@@ -167,10 +217,14 @@ bool Fat::list(const std::string& folder, std::vector<Entry>& out) {
     out.clear();
     uint32_t c;
     if (!folderStart(folder, c)) return false;
+    static Long l;
+    l.next = -1;
     return each(c, [&](uint8_t* e, Place) {
         if (!e[0]) return true;
+        if (l.part(e)) return false;
+        const std::string whole = l.take(e);
         if (e[0] == 0xE5 || e[0] == '.' || (e[11] & 0x0A)) return false;      // gone, itself, or hidden or a label
-        out.push_back({unpackName(e), get32(e + 28), get32(e + 22), bool(e[11] & 0x10)});
+        out.push_back({whole.empty() ? unpackName(e) : whole, get32(e + 28), get32(e + 22), bool(e[11] & 0x10)});
         return false;
     });
 }
@@ -195,10 +249,10 @@ bool Fat::read(const std::string& folder, const std::string& name, std::string& 
 }
 
 // Somewhere for a new entry, making the folder longer if need be.
-bool Fat::room(uint32_t folder, Place& p) {
-    bool found = false;
-    if (!each(folder, [&](uint8_t* e, Place at) { if (e[0] && e[0] != 0xE5) return false; p = at; found = true; return true; })) return false;
-    if (found) return true;
+bool Fat::room(uint32_t folder, size_t n, std::vector<Place>& p) {
+    p.clear();
+    if (!each(folder, [&](uint8_t* e, Place at) { if (e[0] && e[0] != 0xE5) { p.clear(); return false; } p.push_back(at); return p.size() == n; })) return false;
+    if (p.size() == n) return true;
     if (!folder) return false;                       // the top one can't grow
     uint32_t more;
     if (!allocate(1, more)) return false;
@@ -207,18 +261,40 @@ bool Fat::room(uint32_t folder, Place& p) {
     uint32_t c = folder, v;
     while (get(c, v) && v >= 2 && v < clusters + 2) c = v;
     if (!set(c, more) || !flush()) return false;
-    p = {sectorOf(more), 0};
-    return true;
+    return room(folder, n, p);
 }
 
 bool Fat::write(const std::string& folder, const std::string& name, const std::string& data, uint32_t when) {
     uint32_t f, first = 0, old = 0;
     uint8_t want[11], e[32] = {};
-    if (data.size() > BIGGEST || !packName(name, want) || !folderStart(folder, f)) return false;
+    if (data.size() > BIGGEST || !folderStart(folder, f)) return false;
     Place p;
     const bool had = find(f, name, p, e);
+    std::vector<Place> places;
+    std::vector<uint16_t> whole;
     if (had) { if (e[11] & 0x11) return false; old = get16(e + 26); }
-    else if (!room(f, p)) return false;
+    else {
+        if (!packName(name, want)) {                 // it needs a long one, and one of DOS's that's nothing else's
+            whole = widen(name);
+            if (name.empty() || whole.size() > 120 || name.back() == '.' || name.back() == ' ' || name[0] == ' ') return false;
+            for (char c : name) if (uint8_t(c) < ' ' || strchr("\"*/:<>?\\|", c)) return false;
+            const size_t dot = name.rfind('.');
+            std::string stem, end;
+            for (size_t i = 0; i < name.size(); i++) {
+                const char c = upper(name[i]);
+                if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') { if (dot != std::string::npos && i > dot) { if (end.size() < 3) end += c; } else if (stem.size() < 6) stem += c; }
+            }
+            if (stem.empty()) stem = "FILE";
+            for (int n = 1;; n++) {
+                const std::string tail = "~" + std::to_string(n), s = stem.substr(0, 8 - tail.size()) + tail + (end.empty() ? "" : "." + end);
+                Place q; uint8_t x[32];
+                if (n > 999 || !packName(s, want)) return false;
+                if (!find(f, s, q, x)) break;
+            }
+        }
+        if (!room(f, (whole.size() + 12) / 13 + 1, places)) return false;
+        p = places.back();
+    }
     const uint32_t size = perCluster * 512, need = (uint32_t(data.size()) + size - 1) / size;
     if (need && !allocate(need, first)) return false;
     uint32_t c = first;
@@ -230,6 +306,15 @@ bool Fat::write(const std::string& folder, const std::string& name, const std::s
             if (!io(sectorOf(c) + s, buffer, true)) { release(first); return false; }
         }
         if (at < data.size() && !get(c, c)) return false;
+    }
+    for (size_t i = 0; i + 1 < places.size(); i++) {
+        const size_t n = places.size() - 1 - i;      // the last part's first
+        if (!io(places[i].sector, buffer, false)) return false;
+        uint8_t* o = buffer + places[i].at;
+        memset(o, 0, 32);
+        o[0] = uint8_t(n | (i ? 0 : 0x40)); o[11] = 0x0F; o[13] = checkOf(want);
+        for (size_t k = 0; k < 13; k++) { const size_t at = (n - 1) * 13 + k; put16(o + LETTERS[k], at < whole.size() ? whole[at] : at == whole.size() ? 0 : 0xFFFF); }
+        if (!io(places[i].sector, buffer, true)) return false;
     }
     if (!io(p.sector, buffer, false)) return false;
     uint8_t* o = buffer + p.at;
@@ -269,7 +354,9 @@ bool Fat::remove(const std::string& folder, const std::string& name) {
 
 bool Fat::makeFolder(const std::string& name, uint32_t when) {
     uint32_t c; Place p; uint8_t e[32], want[11];
-    if (!ready() || !packName(name, want) || find(0, name, p, e) || !room(0, p) || !allocate(1, c)) return false;
+    std::vector<Place> one;
+    if (!ready() || !packName(name, want) || find(0, name, p, e) || !room(0, 1, one) || !allocate(1, c)) return false;
+    p = one[0];
     memset(buffer, 0, 512);
     for (uint32_t s = perCluster; s-- > 1;) if (!io(sectorOf(c) + s, buffer, true)) return false;
     for (int i = 0; i < 2; i++) {

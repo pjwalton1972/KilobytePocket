@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
-// The files on a card: FAT12 and FAT16, one folder deep, with DOS's names. A file is written somewhere new
+// The files on a card: FAT12 and FAT16, one folder deep, with DOS's names or long ones (UTF-8). A file is written somewhere new
 // before its old contents are let go, so that losing power leaves one or the other.
 #pragma once
 #include <cstdint>
@@ -10,7 +10,7 @@
 class Fat {
 public:
     using Sector = bool (*)(uint32_t n, uint8_t* p, bool write);
-    struct Entry { std::string name; uint32_t size, when; bool folder; };    // when: DOS's date and time
+    struct Entry { std::string name; uint32_t size, when; bool folder; };    // the long name if it has one. when: DOS's date and time
     static constexpr uint32_t BIGGEST = 1 << 20;
 
     bool mount(Sector s);                            // false: there's no card that it can read
@@ -45,6 +45,6 @@ private:
     template <class F> bool each(uint32_t folder, F f);
     bool folderStart(const std::string& name, uint32_t& cluster);
     bool find(uint32_t folder, const std::string& name, Place& p, uint8_t* entry);
-    bool room(uint32_t folder, Place& p);
+    bool room(uint32_t folder, size_t n, std::vector<Place>& p);      // n of them, one after another
     bool forget(uint32_t folder, const Place& p);
 };

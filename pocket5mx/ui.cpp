@@ -64,7 +64,11 @@ uint32_t next(std::string_view s, size_t& i) {
 
 size_t before(std::string_view s, size_t i) {
     if (!i) return 0;
-    for (size_t back = 1; back <= 4 && back <= i; back++) { size_t j = i - back; next(s, j); if (j == i) return i - back; if ((uint8_t(s[i - back]) & 0xC0) != 0x80) break; }
+size_t k = i - 1;
+    while (k && i - k < 4 && (uint8_t(s[k]) & 0xC0) == 0x80) k--;
+    size_t j = k;
+    next(s, j);
+    if (j == i) return k;                            // it's one whole character
     return i - 1;
 }
 
@@ -78,6 +82,7 @@ const Glyph& glyph(uint32_t c, const Font& f) {
     return f.glyphs[95 + 96 + i];
 }
 
+int above = 0, below = H;
 int text(int x, int y, std::string_view s, const Font& f, int shade, int right) {
     for (size_t i = 0; i < s.size();) {
         const Glyph& g = glyph(next(s, i), f);
@@ -85,9 +90,12 @@ int text(int x, int y, std::string_view s, const Font& f, int shade, int right) 
         const int gx = x + g.left;
         const uint8_t* b = f.bits + g.at;
         const int bytes = (g.width + 3) / 4, by = (gx & 3) * 2;
-        if (gx >= 0 && gx + g.width <= W && y + g.top >= 0 && y + g.top + g.height <= H) {
-            uint8_t* o = hw::screen + (y + g.top) * hw::LINE + gx / 4;
-            for (int j = 0; j < g.height; j++, o += hw::LINE) {
+        int from = y + g.top, to = from + g.height;
+        if (from < above) { b += (above - from) * bytes; from = above; }
+        if (to > below) to = below;
+        if (gx >= 0 && gx + g.width <= W) {
+            uint8_t* o = hw::screen + from * hw::LINE + gx / 4;
+            for (int j = from; j < to; j++, o += hw::LINE) {
                 uint32_t carry = 0;
                 for (int k = 0; k < bytes; k++) {
                     uint32_t v = *b++;
@@ -155,10 +163,10 @@ int again = 0, againWait = 0, quiet = 0;
 uint32_t second = 0;
 bool penWas = false, onIcon = false;
 int penX = 0, penY = 0;
-Event waiting[8];
+Event waiting[32];
 int queued = 0;
 
-void push(const Event& e) { if (queued < 8) waiting[queued++] = e; }
+void push(const Event& e) { if (queued < 32) waiting[queued++] = e; }
 
 int meaning(int code, bool shift, bool fn) {
     static const char32_t PLAIN[64] = {
@@ -234,6 +242,7 @@ void look() {
 }
 }
 
+void poll() { if (hw::tick()) look(); }
 void active() { if (quiet < OFF_AFTER) quiet = 0; }
 
 void settle() {
@@ -282,7 +291,7 @@ Settings settings = {};
 bool settingsChanged = false;
 #define USE(k) uint8_t((k) - GO_HOME)
 const uint8_t USUAL[ICONS] = {USE(DO_MENU), USE(DO_CLIP), USE(GO_WEB), USE(DO_BIGGER), USE(DO_SMALLER),
-                              USE(GO_HOME), USE(GO_NOTES), 255, USE(GO_CONTACTS), USE(GO_DIARY), 255, USE(GO_SUMS), USE(GO_NOTES), USE(GO_BUTTONS)};
+                              USE(GO_HOME), USE(GO_WORDS), 255, USE(GO_CONTACTS), USE(GO_DIARY), 255, USE(GO_SUMS), USE(GO_NOTES), USE(GO_BUTTONS)};
 #undef USE
 std::string clip;
 
@@ -378,7 +387,7 @@ Event clipMenu() {
 }
 
 int ask(std::string_view title, std::string_view body, const char* yes, const char* no, int start) {
-    const int bw = 110, w = std::max({300, width(title, BOLD) + 40, width(body) + 40}), h = 112, x = (W - w) / 2, y = (H - h) / 2;
+    const int bw = std::max({110, width(yes) + 24, no ? width(no) + 24 : 0}), w = std::max({300, bw * 2 + 50, width(title, BOLD) + 40, width(body) + 40}), h = 112, x = (W - w) / 2, y = (H - h) / 2;
     fill(x + 4, y + 4, w, h, 2);
     fill(x, y, w, h, 0); frame(x, y, w, h, 3); frame(x + 1, y + 1, w - 2, h - 2, 3);
     text(x + 18, y + 12, title, BOLD);

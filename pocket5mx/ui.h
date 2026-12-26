@@ -17,6 +17,7 @@ void invert(int x, int y, int w, int h);
 void frame(int x, int y, int w, int h, int shade);
 // y is the top of the line. Returns where the next letter would go. Stops at right.
 int text(int x, int y, std::string_view s, const Font& f = TEXT, int shade = 3, int right = W);
+extern int above, below;                             // nothing of a letter's drawn outside these: usually the whole screen
 int width(std::string_view s, const Font& f = TEXT);
 std::string fitted(std::string_view s, int width, const Font& f = TEXT);        // cut short with ... if need be
 const Glyph& glyph(uint32_t c, const Font& f);
@@ -28,7 +29,7 @@ void icon(int x, int y, const char* const* rows, int n, int shade = 3);        /
 enum Key : int { NONE = 0, ENTER = 10, TAB = 9, ESC = 27, BACK = 8,
                  UP = 0x110000, DOWN, LEFT, RIGHT, HOME, END, PAGEUP, PAGEDOWN, FORWARD,
                  // What the icons printed round the screen can do: places to go, and then things to do.
-                 GO_HOME, GO_NOTES, GO_DIARY, GO_CONTACTS, GO_SUMS, GO_DOS, GO_CLOCK, GO_BUTTONS, GO_WEB, GO_TERM,
+                 GO_HOME, GO_NOTES, GO_DIARY, GO_CONTACTS, GO_SUMS, GO_DOS, GO_CLOCK, GO_BUTTONS, GO_WEB, GO_TERM, GO_WORDS, GO_SHEET,
                  DO_MENU, DO_CLIP, DO_BIGGER, DO_SMALLER, DO_OFF, DO_END };
 inline bool isGo(int key) { return key >= GO_HOME && key < DO_MENU; }
 struct Event {
@@ -43,6 +44,7 @@ extern bool (*watch)();                              // called whenever anything
 extern void (*felt)(uint32_t, uint32_t);              // called with whatever someone does to it
 extern bool sounding;                                // the alarm's sound, while waiting
 Event wait();
+void poll();                                         // for something long: keys pressed meanwhile are kept for wait
 void active();                                       // something's going on, so it isn't being left alone
 void settle();                                       // forgets keys that are down
 
