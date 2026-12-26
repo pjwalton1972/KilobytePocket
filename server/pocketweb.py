@@ -38,6 +38,24 @@ def wish(url, what, why):
             'body': f'\x011LOL, you wish!\n\x01p{what}? On a Psion? {why}\n\x01pIt does run on two AA batteries, though.\n\x01p\x02000Try it anyway\x03'}
 
 
+def thin(got):
+    """There's next to nothing on it."""
+    return not got['pics'] and not got['fields'] and len(got['links']) < 2 and len(re.sub(r'[\x00-\x20]', '', got['body'])) < 25
+
+
+def refused(url, search):
+    """Google's page for things it takes for robots, and a way to look for the same words elsewhere."""
+    u = urllib.parse.urlsplit(url)
+    if not re.search(r'(^|\.)google\.[a-z.]+$', u.hostname or '') or not u.path.startswith('/sorry'):
+        return None
+    wanted = urllib.parse.parse_qs(u.query).get('continue', [''])[0]
+    words = urllib.parse.parse_qs(urllib.parse.urlsplit(wanted).query).get('q', [''])[0]
+    other = search.replace('%s', urllib.parse.quote_plus(words)) if words else 'https://duckduckgo.com/html/'
+    return {'title': 'Google said no', 'url': url, 'links': [other], 'fields': [], 'pics': [],
+            'body': '\x011Google said no\n\x01pIt has noticed that a program is opening its pages for you, and wants proof that you\u2019re a person. That can\u2019t be done from here.'
+                    '\n\x01p\x02000' + ('Look for \u201c' + re.sub(r'[\x00-\x1f]', ' ', words)[:80] + '\u201d elsewhere' if words else 'Search somewhere else') + '\x03'}
+
+
 def hopeless(url):
     u = urllib.parse.urlsplit(url)
     if u.fragment == 'pocketanyway':
@@ -222,6 +240,16 @@ class Tab:
                 return
 
     async def read(self, whole):
+        await self.look(whole)
+        # A question that has to be answered first, about cookies say, hides everything else: show that.
+        if not whole and thin(self.got):
+            await self.look(True)
+        self.page = int.from_bytes(os.urandom(4), 'little') | 1
+        self.seen[self.page] = (self.got['url'], whole, [(f['kind'], f['hint']) for f in self.got['fields']])
+        while len(self.seen) > 30:
+            del self.seen[next(iter(self.seen))]
+
+    async def look(self, whole):
         with open(os.path.join(HERE, 'page.js')) as f:
             script = f.read()
         for _ in range(3):
@@ -235,10 +263,6 @@ class Tab:
             raise Trouble("That page can't be read")
         if self.got['url'].startswith('chrome'):
             raise Trouble("That page wouldn't open")
-        self.page = int.from_bytes(os.urandom(4), 'little') | 1
-        self.seen[self.page] = (self.got['url'], whole, [(f['kind'], f['hint']) for f in self.got['fields']])
-        while len(self.seen) > 30:
-            del self.seen[next(iter(self.seen))]
 
     async def fill(self, values, press):
         """Puts what was typed into the page's own boxes, and presses one of its buttons, or Enter."""
@@ -555,7 +579,9 @@ class Psion:
                     raise Trouble("The web server doesn't understand that")
                 # Nothing but a program that draws for itself, with not a word to send.
                 g = tab.got
-                if not g['pics'] and not g['fields'] and len(g['links']) < 2 and len(re.sub(r'[\x00-\x20]', '', g['body'])) < 25 and not g['url'].endswith('#pocketanyway'):
+                if r := refused(g['url'], self.server.options.search):
+                    g = r
+                elif thin(g) and not g['url'].endswith('#pocketanyway'):
                     g = wish(g['url'], g['title'] or 'That', 'There\u2019s nothing on that page but moving parts: no words that I could find to send you.')
                 data, pics = pack(g, tab.page, part or 1)
                 self.add(ord('P'), deflate(data))

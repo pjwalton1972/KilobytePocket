@@ -59,7 +59,7 @@
     for (const el of document.querySelectorAll('main,[role=main],article')) { const n = words(el); if (n > most) { most = n; best = el; } }
     if (best && most > 250 && most > all * 0.25) root = best;
   }
-  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'CANVAS', 'VIDEO', 'AUDIO', 'IFRAME', 'OBJECT', 'EMBED', 'HEAD', 'DATALIST', 'MAP', 'DIALOG']);
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'CANVAS', 'VIDEO', 'AUDIO', 'IFRAME', 'OBJECT', 'EMBED', 'HEAD', 'DATALIST', 'MAP']);
   const AROUND = new Set(['NAV', 'FOOTER', 'ASIDE']);
   const BLOCK = /^(block|flex|grid|table|table-row|table-caption|list-item|flow-root|-webkit-box)$/;
 
@@ -98,7 +98,7 @@
     const el = node, tag = el.tagName.toUpperCase();
     if (SKIP.has(tag)) return;
     if (tag === 'BR') { if (!pending) pending = 'n'; return; }
-    if (tag === 'WBR') return;
+    if (tag === 'WBR' || (tag === 'DIALOG' && !(whole && el.open))) return;
     const st = getComputedStyle(el);
     if (hidden(el, st)) return;
     if (!whole && el !== root) {
