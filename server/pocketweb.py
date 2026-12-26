@@ -11,6 +11,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PART = 36000            # letters in one part of a long page
 CHUNK, WINDOW = 512, 24
 QUIET = 600             # seconds before a Psion's page is closed
+# Most websites are told it's Chromium, which it is, and what they send depends on that. These are for old machines alone,
+# and are told what's really asking.
+OLD_ONLY = ('frogfind.com',)
+OLD_NAME = 'KilobytePocket/1.0 (Psion Series 5mx)'
 PIC_W, PIC_H, PIC_MOST, PIC_BYTES = 420, 260, 12, 120000
 
 
@@ -210,6 +214,9 @@ class Tab:
 
     async def go(self, url, guessed=False):
         loads = self.loads
+        host = (urllib.parse.urlsplit(url).hostname or '').lower()
+        old = any(host == h or host.endswith('.' + h) for h in OLD_ONLY)
+        await self.do('Emulation.setUserAgentOverride', userAgent=OLD_NAME if old else '')
         try:
             r = await self.do('Page.navigate', url=url, wait=45)
         except RuntimeError:
