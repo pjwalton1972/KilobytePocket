@@ -3,14 +3,24 @@
 # Copyright (C) 2026 Pete Walton
 """Kilobyte Pocket's web server: opens pages in Chromium, and boils them down for a Psion Series 5mx.
 
-It listens for the Psion, which calls through a WiFi modem or the emulator's. For Debian, with only Debian's own
-packages: chromium and python3-pil. What passes between them isn't encrypted, so it only talks to private addresses."""
+It listens for the Psion, which calls through a WiFi modem or the emulator's, and answers only those that have been paired
+with it. What passes between them is encrypted (secure.py). For Debian, with only Debian's own packages: chromium,
+python3-pil and python3-cryptography."""
 import argparse, asyncio, base64, io, ipaddress, json, os, re, shutil, signal, struct, sys, time, unicodedata, urllib.parse, zipfile, zlib
+try:
+    from cryptography.exceptions import InvalidTag
+    from secure import PAIRING, Settings, Tunnel, Watch, at_home
+    from fence import Fence
+    from settings import Page
+except ImportError as e:
+    sys.exit(f'Something is missing ({e}). Run the installer again:\n  wget -qO- https://raw.githubusercontent.com/pjwalton1972/KilobytePocket/main/server/install.sh | sh')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PART = 36000            # letters in one part of a long page
 CHUNK, WINDOW = 512, 24
 QUIET = 600             # seconds before a Psion's page is closed
+TABS = 6                # how many have pages open at once
+SETTINGS_PORT = 7756
 # Most websites are told it's Chromium, which it is, and what they send depends on that. These are for old machines alone,
 # and are told what's really asking.
 FILE_MOST = 1 << 20      # the biggest that Pocket can put on a card
@@ -22,12 +32,12 @@ OLD_NAME = 'KilobytePocket/1.0 (Psion Series 5mx)'
 PIC_W, PIC_H, PIC_MOST, PIC_BYTES = 420, 260, 12, 120000
 
 
-def heavy():
-    """The websites in heavy.txt, and in the person's own list."""
+def heavy(settings):
+    """The websites in heavy.txt, and in the person's own lists: the one on the settings page, and a file if there is one."""
     sites = {}
-    for name in (os.path.join(HERE, 'heavy.txt'), '/etc/pocketweb-heavy.txt'):
+    for name in ([os.path.join(HERE, 'heavy.txt')] if settings['heavy'] else []) + ['/etc/pocketweb-heavy.txt', None]:
         try:
-            with open(name, encoding='utf-8', errors='replace') as f:
+            with open(name, encoding='utf-8', errors='replace') if name else io.StringIO(settings['blocked']) as f:
                 for l in f:
                     site, _, what = l.partition('#')[0].strip().partition(' ')
                     site = re.sub(r'^(https?://)?(www\.)?', '', site.lower().replace('\t', ' ').strip()).rstrip('/')
@@ -68,12 +78,12 @@ def refused(got, search):
                     '\n\x01p\x02000' + ('Look for \u201c' + re.sub(r'[\x00-\x1f]', ' ', words)[:80] + '\u201d with something friendlier' if words else 'Search with something friendlier') + '\x03'}
 
 
-def hopeless(url):
+def hopeless(url, settings):
     u = urllib.parse.urlsplit(url)
     if u.fragment == 'pocketanyway':
         return None
     host, path = (u.hostname or '').lower(), (u.path or '/').lower() + '/'
-    for site, what in heavy().items():
+    for site, what in heavy(settings).items():
         h, _, p = site.partition('/')
         if (host == h or host.endswith('.' + h)) and (not p or path.startswith('/' + p + '/')):
             return wish(url, what, 'It has four greys, a speaker that beeps, and a line that carries 11 KB a second. That\u2019s about one second of YouTube every minute.')
@@ -87,8 +97,8 @@ class Trouble(Exception):
 # ------------------------------------------------------------ Chromium, by its own debugging messages down a pipe
 
 class Chromium:
-    def __init__(self, program, folder, extra):
-        self.program, self.folder, self.extra = program, folder, extra
+    def __init__(self, program, folder, extra, fence):
+        self.program, self.folder, self.extra, self.fence = program, folder, extra, fence
         self.process = None
         self.starting = asyncio.Lock()
 
@@ -106,7 +116,8 @@ class Chromium:
             self.process = await asyncio.create_subprocess_exec(
                 self.program, '--headless=new', '--remote-debugging-pipe', f'--user-data-dir={self.folder}', '--no-first-run', '--no-default-browser-check',
                 '--mute-audio', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--hide-scrollbars',
-                '--window-size=800,1200', '--host-resolver-rules=MAP localhost ~NOTFOUND, MAP *.localhost ~NOTFOUND, MAP 127.0.0.1 ~NOTFOUND, MAP [::1] ~NOTFOUND',
+                '--window-size=800,1200',
+                f'--proxy-server=http://127.0.0.1:{self.fence.port}', '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
                 *self.extra, 'about:blank', preexec_fn=wires, close_fds=False, stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             os.close(to_read); os.close(from_write)
@@ -209,8 +220,9 @@ class Chromium:
 
 class Tab:
     """One Psion's page, left open so that its boxes can be filled in."""
-    def __init__(self, chromium):
+    def __init__(self, chromium, jar, home):
         self.c, self.session, self.page, self.used = chromium, None, 0, time.time()
+        self.jar, self.home = jar, home     # the file with this Psion's cookies, which no other's pages see; and whether it may open what's at home
         self.got = None
         self.coming = self.file = None  # a download that has begun, and the last that finished
         self.seen = {}                  # the last few pages' numbers, to open them again for someone who's gone back
@@ -223,7 +235,14 @@ class Tab:
             return
         await self.c.ready()
         self.process = self.c.process
-        self.target = (await self.c.say('Target.createTarget', url='about:blank'))['targetId']
+        self.context = (await self.c.say('Target.createBrowserContext'))['browserContextId']
+        await self.c.say('Browser.setDownloadBehavior', behavior='allowAndName', browserContextId=self.context, downloadPath=self.c.files, eventsEnabled=True)
+        try:
+            with open(self.jar) as f:
+                await self.c.say('Storage.setCookies', browserContextId=self.context, cookies=json.load(f))
+        except (OSError, ValueError, RuntimeError):
+            pass
+        self.target = (await self.c.say('Target.createTarget', url='about:blank', browserContextId=self.context))['targetId']
         self.session = (await self.c.say('Target.attachToTarget', targetId=self.target, flatten=True))['sessionId']
         self.c.listeners[self.session] = self.event
         await self.do('Page.enable')
@@ -265,8 +284,12 @@ class Tab:
         if self.session:
             self.c.listeners.pop(self.session, None)
             try:
-                await self.c.say('Target.closeTarget', targetId=self.target, wait=5)
-            except (RuntimeError, Trouble):
+                k = (await self.c.say('Storage.getCookies', browserContextId=self.context, wait=5))['cookies']
+                k = [{n: c[n] for n in ('name', 'value', 'domain', 'path', 'secure', 'httpOnly', 'sameSite', 'expires') if n in c} for c in k if not c.get('session')]
+                with open(os.open(self.jar, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+                    json.dump(k, f)
+                await self.c.say('Target.disposeBrowserContext', browserContextId=self.context, wait=5)
+            except (RuntimeError, OSError, Trouble):
                 pass
         self.session = None
 
@@ -275,6 +298,11 @@ class Tab:
         host = (urllib.parse.urlsplit(url).hostname or '').lower()
         old = any(host == h or host.endswith('.' + h) for h in OLD_ONLY)
         self.coming = None
+        fence = self.c.fence
+        if self.home() and await fence.is_home(host):
+            fence.home.add(host)
+        fence.why.pop(host, None)
+        fence.last = None
         await self.do('Emulation.setUserAgentOverride', userAgent=OLD_NAME if old else '')
         try:
             r = await self.do('Page.navigate', url=url, wait=45)
@@ -286,11 +314,14 @@ class Tab:
                 if self.coming:
                     return
                 await asyncio.sleep(0.1)
+        if e in ('net::ERR_TUNNEL_CONNECTION_FAILED', 'net::ERR_HTTP_RESPONSE_CODE_FAILURE', 'net::ERR_EMPTY_RESPONSE'):       # it's the fence that knows
+            e = {'name': 'net::ERR_NAME_NOT_RESOLVED', 'refused': 'net::ERR_CONNECTION_REFUSED', 'late': 'net::ERR_CONNECTION_TIMED_OUT', 'home': 'home', 'no': 'no'}.get(fence.why.get(host) or fence.last, e)
         if guessed and e in ('net::ERR_SSL_PROTOCOL_ERROR', 'net::ERR_CONNECTION_REFUSED', 'net::ERR_CONNECTION_TIMED_OUT') and url.startswith('https://'):
             return await self.go('http://' + url[8:])        # it only has the older kind
         if e:
             raise Trouble({'net::ERR_NAME_NOT_RESOLVED': "There's no website by that name", 'net::ERR_ABORTED': "That's a file, not a page", 'net::ERR_CONNECTION_REFUSED': "That website isn't answering",
-                           'net::ERR_INTERNET_DISCONNECTED': "The web server isn't online", 'net::ERR_BLOCKED_BY_CLIENT': "That page can't be opened"}.get(e, "That page wouldn't open (" + e.replace('net::ERR_', '').replace('_', ' ').lower() + ')'))
+                           'net::ERR_INTERNET_DISCONNECTED': "The web server isn't online", 'net::ERR_BLOCKED_BY_CLIENT': "That page can't be opened",
+                           'net::ERR_HTTP_RESPONSE_CODE_FAILURE': "That website only sent an error", 'net::ERR_CONNECTION_TIMED_OUT': "That website isn't answering", 'home': "That's on the home network. The server's settings page can allow it", 'no': "That address can't be opened"}.get(e, "That page wouldn't open (" + e.replace('net::ERR_', '').replace('_', ' ').lower() + ')'))
         await self.settle(loads)
 
     async def settle(self, loads):
@@ -622,8 +653,10 @@ def check(b):
     return c ^ 0xFFFF
 
 
-def frame(kind, request, index, data=b''):
+def frame(kind, request, index, data=b'', tunnel=None):
     b = struct.pack('<BBH', kind, request, index) + data
+    if tunnel:
+        b = b'C' + tunnel.seal(b)
     b += struct.pack('<H', check(b))
     out = bytearray(b'\x7e')
     for x in b:
@@ -641,6 +674,48 @@ class Psion:
         self.request, self.pieces, self.sent, self.had = -1, [], 0, 0
         self.more = asyncio.Event()
         self.job = None
+        self.who = writer.get_extra_info('peername')[0]
+        self.tunnel = self.start = None     # what it said first, and what came of that
+        self.new = False                    # it's being paired
+        self.id = None                      # which it is, once it's sure
+
+    def say(self, kind, request, index, data=b''):
+        self.writer.write(frame(kind, request, index, data, self.tunnel))
+
+    def knock(self, request, start):
+        """A Psion says who it is, and proves it. False to hang up."""
+        if self.tunnel:
+            if start == self.start:         # it didn't hear
+                self.writer.write(frame(ord('n'), request, 0, self.tunnel.reply))
+            return True
+        key = self.server.settings.key(start[:8]) if len(start) == 56 else None
+        try:
+            if not key:
+                raise InvalidTag
+            self.tunnel = Tunnel(start, key)
+        except InvalidTag:
+            self.server.watch.fail(self.who)
+            print(f"Someone at {self.who} isn't paired, or had the wrong code", flush=True)
+            return False
+        self.start, self.new = start, start[:8] == PAIRING
+        if not self.new:
+            self.id = start[:8].hex()
+        self.writer.write(frame(ord('n'), request, 0, self.tunnel.reply))
+        return True
+
+    def sure(self):
+        """The first thing that only the real one could have said has come."""
+        s = self.server
+        if self.new:
+            if not s.settings.live_code():
+                return False
+            p = s.settings.pair(self.tunnel)
+            self.id, self.new = p['id'], False
+            print(f"Paired with {p['name']}, at {self.who}", flush=True)
+        s.watch.fine(self.who)
+        s.settings.seen(self.id, self.who)
+        s.on_line[self] = self.id
+        return True
 
     def add(self, kind, data):
         n = max(1, (len(data) + CHUNK - 1) // CHUNK)
@@ -654,19 +729,22 @@ class Psion:
                 self.more.clear()
                 await self.more.wait()
             kind, data = self.pieces[self.sent]
-            self.writer.write(frame(kind, self.request, self.sent, data))
+            self.say(kind, self.request, self.sent, data)
             self.sent += 1
             await self.writer.drain()
 
     async def talk(self):
         sender = asyncio.create_task(self.send())
         buffer = bytearray()
+        began = time.time()
         try:
             while True:
-                b = await asyncio.wait_for(self.reader.read(4096), QUIET)
+                b = await asyncio.wait_for(self.reader.read(4096), QUIET if self in self.server.on_line else max(0.1, began + 40 - time.time()))
                 if not b:
                     return
                 buffer += b
+                if self not in self.server.on_line and len(buffer) > 2000 and b'\x7e' not in buffer:
+                    return
                 if len(buffer) > 20000:
                     del buffer[:-10000]
                 while (end := buffer.find(b'\x7e')) >= 0:
@@ -684,12 +762,29 @@ class Psion:
                     if len(out) < 6 or check(out[:-2]) != struct.unpack('<H', out[-2:])[0]:
                         continue
                     kind, request, index = struct.unpack('<BBH', out[:4])
+                    if kind == ord('N'):
+                        if not self.knock(request, bytes(out[4:-2])):
+                            return
+                        continue
+                    if kind == ord('Q') and not self.tunnel and at_home(self.who):
+                        self.writer.write(frame(ord('E'), request, 0, b'This needs the newer version of Pocket, and then pairing with the web server'))
+                        await self.writer.drain()
+                        return
+                    if kind != ord('C') or not self.tunnel:
+                        continue
+                    out = self.tunnel.open(bytes(out[1:-2]))
+                    if not out or len(out) < 4:
+                        continue
+                    if self not in self.server.on_line and not self.sure():
+                        return
+                    out += b'..'
+                    kind, request, index = struct.unpack('<BBH', out[:4])
                     if kind == ord('X'):
                         return
                     if kind == ord('Q'):
                         if request == self.request:     # it wasn't sure that we'd heard
                             self.sent = self.had
-                            self.writer.write(frame(ord('H'), request, 0))
+                            self.say(ord('H'), request, 0)
                             self.more.set()
                             continue
                         if self.job:
@@ -700,7 +795,7 @@ class Psion:
                         self.had = max(self.had, index)
                         if kind == ord('R'):
                             self.sent = min(self.sent, index)
-                            self.writer.write(frame(ord('H'), self.request, 0))        # still here
+                            self.say(ord('H'), self.request, 0)        # still here
                         self.more.set()
         except (asyncio.TimeoutError, ConnectionError):
             pass
@@ -708,6 +803,7 @@ class Psion:
             sender.cancel()
             if self.job:
                 self.job.cancel()
+            self.server.on_line.pop(self, None)
             self.writer.close()
 
     async def answer(self, text):
@@ -717,15 +813,22 @@ class Psion:
             lines = text.split('\n')
             if len(lines) < 4 or lines[0] != 'POCKET1':
                 raise Trouble('The Psion and the web server are different versions')
-            who, wants, what = lines[1][:40], lines[2], lines[3]
-            tab = self.server.tab(who)
+            wants, what = lines[2], lines[3]
+            settings = self.server.settings
+            if what == 'H':                 # just to see that it's all right
+                self.add(ord('D'), b'')
+                return
+            if not settings['pictures']:
+                wants = wants.replace('p', '')
+            tab = await self.server.tab(self.id)
             async with tab.lock:
                 tab.used = time.time()
-                await tab.open()
                 part = 1
                 if m := re.fullmatch(r'O pocketfile:(\d+)/(\w+)', what):
                     if not tab.file or tab.file.number != int(m.group(1)):
                         raise Trouble('That file has gone. Open the page again')
+                    if not settings['files']:
+                        raise Trouble("The web server isn't set to send files")
                     if 'd' not in wants:
                         raise Trouble("This version of Pocket can't save files: there's a newer one")
                     for n, (count, folder, name, data) in enumerate(tab.file.wanted(m.group(2))):
@@ -737,10 +840,11 @@ class Psion:
                     return
                 if what.startswith('O '):
                     url, part = self.server.address(what[2:])
-                    if joke := hopeless(url):
+                    if joke := hopeless(url, self.server.settings):
                         self.add(ord('P'), deflate(pack(joke, 0, 1)[0]))
                         self.add(ord('D'), b'')
                         return
+                    await tab.open()
                     if not (part and tab.got and tab.got['url'].split('#')[0] == url.split('#')[0]):
                         say('Opening ' + urllib.parse.urlsplit(url).netloc)
                         await tab.go(url, not what[2:].strip().lower().startswith('http') or urllib.parse.urlsplit(url).hostname in OLD_ONLY)
@@ -748,6 +852,7 @@ class Psion:
                         await tab.read('w' in wants)
                 elif what.startswith('F '):
                     page, press = map(int, what[2:].split())
+                    await tab.open()
                     if page != tab.page:
                         if page not in tab.seen:
                             raise Trouble('That page has gone. Open it again')
@@ -766,12 +871,13 @@ class Psion:
                     raise Trouble("The web server doesn't understand that")
                 # Nothing but a program that draws for itself, with not a word to send.
                 g = tab.got
-                if r := refused(g, self.server.options.search):
+                if r := refused(g, settings['search']):
                     g = r
                 elif thin(g) and not g['url'].endswith('#pocketanyway'):
                     g = wish(g['url'], g['title'] or 'That', 'There\u2019s nothing on that page but moving parts: no words that I could find to send you.')
                 data, pics = pack(g, tab.page, part or 1)
                 self.add(ord('P'), deflate(data))
+                self.server.opened += 1
                 total = 0
                 if 'p' in wants:
                     for i, n in enumerate(pics[:PIC_MOST]):
@@ -798,13 +904,45 @@ class Psion:
 class Server:
     def __init__(self, options):
         self.options = options
-        self.chromium = Chromium(options.browser, os.path.join(options.data, 'chromium'), options.browser_option)
-        self.tabs = {}
+        self.settings, self.watch = Settings(options.data), Watch()
+        self.fence = Fence((options.port, options.settings_port))
+        self.chromium = Chromium(options.browser, os.path.join(options.data, 'chromium'), options.browser_option, self.fence)
+        self.tabs, self.on_line, self.calls = {}, {}, {}
+        self.began, self.opened = time.time(), 0
 
-    def tab(self, who):
-        if who not in self.tabs:
-            self.tabs[who] = Tab(self.chromium)
-        return self.tabs[who]
+    def jar(self, ident):
+        return os.path.join(self.options.data, 'cookies-' + ident + '.json')
+
+    async def tab(self, ident):
+        if ident not in self.tabs:
+            if len(self.tabs) >= TABS:      # whoever's been quiet for longest makes way
+                old = min((k for k, t in self.tabs.items() if not t.lock.locked()), key=lambda k: self.tabs[k].used, default=None)
+                if not old:
+                    raise Trouble('The web server has its hands full. Try again in a minute')
+                await self.tabs.pop(old).close()
+            self.tabs[ident] = Tab(self.chromium, self.jar(ident), lambda: self.settings['home'])
+        return self.tabs[ident]
+
+    def hang_up(self, ident):
+        for p, i in list(self.on_line.items()):
+            if i == ident:
+                p.writer.close()
+
+    def home_only(self):
+        for p in list(self.on_line):
+            if not at_home(p.who):
+                p.writer.close()
+
+    def forget(self, ident):
+        """Everything of a Psion's that's been removed."""
+        async def gone(tab):
+            if tab:
+                await tab.close()
+            try:
+                os.remove(self.jar(ident))
+            except OSError:
+                pass
+        self.going = asyncio.ensure_future(gone(self.tabs.pop(ident, None)))
 
     def address(self, s):
         """A page's address, or a search if it isn't one; and which part of it, or None for one that's to be opened afresh."""
@@ -818,7 +956,7 @@ class Server:
                 raise Trouble('Only web pages can be opened')
             host = re.split(r'[/?#]', s)[0]
             if ' ' in s or not re.fullmatch(r'([^\s.]+\.)+[^\s.:]{2,}(:\d+)?|\d+\.\d+\.\d+\.\d+(:\d+)?', host):
-                return self.options.search.replace('%s', urllib.parse.quote_plus(s)), part
+                return self.settings['search'].replace('%s', urllib.parse.quote_plus(s)), part
             # Things at home seldom have the secure kind.
             s = ('http://' if re.match(r'(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.', host) or host.split(':')[0].endswith(('.local', '.lan', '.home.arpa')) else 'https://') + s
         # What FrogFind has found, itself: we can show more of it than FrogFind's own version would.
@@ -830,13 +968,52 @@ class Server:
         return s, part
 
     async def call(self, reader, writer):
-        who = writer.get_extra_info('peername')[0]
-        a = ipaddress.ip_address(who.split('%')[0])
-        a = getattr(a, 'ipv4_mapped', None) or a
-        if not (a.is_private or a.is_loopback or a.is_link_local):
+        who = (writer.get_extra_info('peername') or ['0.0.0.0'])[0]
+        n = self.calls.get(who, 0)
+        # Nothing's said to anyone who isn't wanted, or who has too much going on.
+        if not (self.settings['internet'] or at_home(who)) or self.watch.out(who) or n >= 6 or sum(self.calls.values()) >= 60:
             writer.close()
             return
-        await Psion(self, reader, writer).talk()
+        self.calls[who] = n + 1
+        try:
+            await Psion(self, reader, writer).talk()
+        finally:
+            self.calls[who] -= 1
+            if not self.calls[who]:
+                del self.calls[who]
+
+    async def control(self, reader, writer):
+        """What the installer asks for, by way of a file that only root and this can open."""
+        try:
+            what, _, more = (await reader.readline()).decode().strip().partition(' ')
+            if what == 'pair':
+                r = self.settings.new_code(more)
+            elif what == 'password':
+                r = await asyncio.get_running_loop().run_in_executor(None, self.settings.new_password)
+            elif what == 'state':
+                r = f"{len(self.settings['psions'])} {1 if self.settings['password'] else 0}"
+            elif what == 'try':
+                tab = Tab(self.chromium, self.jar('try'), lambda: True)
+                try:
+                    url, part = self.address(more)
+                    await tab.open()
+                    await tab.go(url)
+                    await tab.read(False)
+                    r = f"It works: it opened \u201c{tab.got['title']}\u201d, which is {len(deflate(pack(tab.got, tab.page, 1)[0]))} bytes for the Psion"
+                except (Trouble, RuntimeError) as e:
+                    r = f'! {e}'
+                finally:
+                    await tab.close()
+                    if os.path.exists(self.jar('try')):
+                        os.remove(self.jar('try'))
+            else:
+                r = '! What?'
+            writer.write(r.encode() + b'\n')
+            await writer.drain()
+        except (OSError, UnicodeError, ValueError):
+            pass
+        finally:
+            writer.close()
 
     async def tidy(self):
         while True:
@@ -849,61 +1026,56 @@ class Server:
                 await self.chromium.stop()          # it needn't sit there
 
     async def run(self):
-        s = await asyncio.start_server(self.call, self.options.listen or None, self.options.port)
-        print(f'Ready for a Psion on port {self.options.port}', flush=True)
+        o = self.options
+        await self.fence.start()
+        s = [await asyncio.start_server(self.call, o.listen or None, o.port)]
+        if o.settings_port:
+            s.append(await asyncio.start_server(Page(self).call, o.listen or None, o.settings_port))
+        way = os.path.join(o.data, 'control')
+        if os.path.exists(way):
+            os.remove(way)
+        s.append(await asyncio.start_unix_server(self.control, way))
+        os.chmod(way, 0o600)
+        print(f"Ready for Psions on port {o.port}: {len(self.settings['psions'])} paired. Settings are on port {o.settings_port}", flush=True)
         stop = asyncio.Event()
         for n in (signal.SIGTERM, signal.SIGINT):
             asyncio.get_running_loop().add_signal_handler(n, stop.set)
         tidy = asyncio.create_task(self.tidy())
         await stop.wait()
         tidy.cancel()
-        s.close()
+        for x in s:
+            x.close()
+        for t in self.tabs.values():        # which keeps their cookies
+            await t.close()
         await self.chromium.stop()
 
 
-async def attempt(port, url):
+async def ask(o, what):
+    """Has the one that's running here do something."""
     try:
-        reader, writer = await asyncio.open_connection('127.0.0.1', port)
+        reader, writer = await asyncio.open_unix_connection(os.path.join(o.data, 'control'))
     except OSError:
-        print("The web server isn't running")
+        print("The web server isn't running, or this isn't root", file=sys.stderr)
         return 1
-    writer.write(frame(ord('Q'), 1, 0, f'POCKET1\ntry\n\nO {url}'.encode()))
-    whole = b''
-    try:
-        while True:
-            raw = (await asyncio.wait_for(reader.readuntil(b'\x7e'), 90))[:-1]
-            b = re.sub(b'\x7d(.)', lambda m: bytes([m.group(1)[0] ^ 0x20]), raw, flags=re.S)
-            if len(b) < 6:
-                continue
-            kind, whole = b[0], whole + b[4:-2]
-            if kind & 0x80:
-                continue
-            if kind == ord('E'):
-                print(whole.decode())
-                return 1
-            if kind == ord('P'):
-                page = zlib.decompress(whole[8:], -15)
-                print(f"It works: it opened \u201c{page[4:].split(bytes(1))[0].decode()}\u201d, which is {len(whole)} bytes for the Psion")
-                writer.write(frame(ord('X'), 1, 0))
-                return 0
-            whole = b''
-    except (asyncio.TimeoutError, asyncio.IncompleteReadError):
-        print("The web server didn't answer")
-        return 1
+    writer.write(what.encode() + b'\n')
+    r = (await reader.read()).decode().strip()
+    print(r.lstrip('! '))
+    return 1 if not r or r.startswith('!') else 0
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--port', type=int, default=7755)
+    p.add_argument('--settings-port', type=int, default=SETTINGS_PORT, help='for the settings page, or 0 for none')
     p.add_argument('--listen', default='', help='only on this address')
-    p.add_argument('--search', default='https://frogfind.com/?q=%s', help='where to look things up; %%s is the words')
     p.add_argument('--browser', default=shutil.which('chromium') or 'chromium')
     p.add_argument('--browser-option', action='append', default=[], help='something more to start it with')
     p.add_argument('--data', default=os.environ.get('STATE_DIRECTORY') or os.path.expanduser('~/.local/share/pocketweb'))
-    p.add_argument('--try', dest='attempt', metavar='ADDRESS', help='ask the one that is running here for a page, and say how it went')
+    p.add_argument('--ask', nargs='+', metavar='WHAT', help='have the one that is running here do something: pair [NAME], password, state, or try ADDRESS')
     o = p.parse_args()
-    if o.attempt:
-        sys.exit(asyncio.run(attempt(o.port, o.attempt)))
+    if o.ask:
+        sys.exit(asyncio.run(ask(o, ' '.join(o.ask))))
+    os.umask(0o077)
     os.makedirs(o.data, exist_ok=True)
     asyncio.run(Server(o).run())
 

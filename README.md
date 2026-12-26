@@ -108,10 +108,21 @@ app the modem is a pretend one, so there's nothing to buy.
 
     wget -qO- https://raw.githubusercontent.com/pjwalton1972/KilobytePocket/main/server/install.sh | sh
 
-It installs Debian's Chromium, starts by itself from then on, and says what address to give the Psion. Run it again to bring it up to date, or
-`sh /opt/pocketweb/install.sh remove` to take it off. What passes between it and the Psion isn't encrypted, and it opens pages for anyone who asks, so
-it only answers private addresses: keep it on a network that you trust, and don't open its port (7755) to the internet. It doesn't pass on
-passwords. Websites that are hopeless on a Psion, such as YouTube, are listed in `heavy.txt` there; your own additions go in `/etc/pocketweb-heavy.txt`.
+It installs Debian's Chromium and starts by itself from then on. It ends by saying where its settings page is and the password for that, and gives you a
+**pairing code**. On the Psion, choose *Web*, *Menu*, *The web server*, and put the server's address and the code. That's only needed once. Run it again to bring
+the server up to date. As root, `sh /opt/pocketweb/install.sh pair` gives another code, `password` instead makes a new password for the settings page, and `remove` takes it all off.
+
+* **Who can use it:** only Psions that have been paired. Each has a key of its own, and the settings page can pause one or take it off. Anyone else is hung up on, and kept out
+  for a while if they go on trying.
+* **What passes between them is encrypted**, on the Psion itself, with new keys for every call: Noise's `NNpsk0` pattern with Curve25519, ChaCha20-Poly1305 and SHA-256.
+* **From outside:** turn on *Answer Psions that call from the internet* on the settings page and have your router forward port 7755, and nothing else, to the server.
+  On the Psion, put both of the server's addresses with a comma between, such as `192.168.1.50, home.example.com`: it uses whichever answers.
+* **The settings page** (port 7756) only answers private addresses, and has no encryption of its own. From elsewhere, use `ssh -L 7756:localhost:7756` to the server and open `http://localhost:7756`.
+* **Your home network** can't be reached by way of a web page. The settings page can let Psions open what's there, but only what they ask for by its address.
+* Each Psion has cookies of its own. The server doesn't pass on passwords, and doesn't note down which pages were opened.
+
+Websites that are hopeless on a Psion, such as YouTube, are listed in `heavy.txt` there, and you can add your own on the settings page. The lock is our own work and new:
+it's tested against an independent version of Noise and against people being awkward, but no one else has looked it over.
 
 **On the Psion**, type an address or some words to look for. (It looks with [FrogFind](http://frogfind.com), which is made for old computers. Google and DuckDuckGo
 take the server for a robot, which is fair enough.) Tab goes from link to link, Enter opens one, Space reads on and Esc goes back. Menu has bookmarks, and

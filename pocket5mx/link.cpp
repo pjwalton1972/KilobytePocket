@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Pete Walton
 #include "link.h"
 #include "hardware.h"
+#include "random.h"
 #include <cstring>
 
 // ------------------------------------------------------------ unpacking
@@ -146,21 +147,38 @@ void Link::trouble(const std::string& s) {
 }
 
 void Link::close() {
-    if (call.through()) frame('X', 0, "");
+    if (call.through() && tunnel.ready()) frame('X', 0, "");
     call.hangUp();
+    tunnel.forget();
     want = false;
 }
 
-void Link::ask(const std::string& to, const std::string& what) {
+void Link::ask(const std::string& to, const Pass& who, const std::string& what) {
     messages.clear(); coming.clear(); held = false;
     request = what;
-    const std::string server = to.find(':') == std::string::npos ? to + ":7755" : to;
+    std::vector<std::string> all{""};
+    for (char c : to) if (c == ',' || c == ' ') { if (!all.back().empty()) all.push_back(""); } else all.back() += c;
+    if (all.back().empty() && all.size() > 1) all.pop_back();
+    for (auto& s : all) if (s.find(':') == std::string::npos) s += ":7755";
+    const bool same = all == servers && who.id == pass.id && who.key == pass.key;
+    if (!same) { servers = all; which = 0; }
     want = true; asked = false;
     next = 0;
     if (!++number) number = 1;
-    if (call.through() && server == call.number() && hw::serialLive()) return;
-    if (call.through()) frame('X', 0, "");
-    call.to(server, "the web server");
+    if (same && call.through() && tunnel.ready() && hw::serialLive()) return;
+    if (call.through() && tunnel.ready()) frame('X', 0, "");
+    pass = who;
+    left = int(servers.size()); unknown = false;
+    dial();
+}
+void Link::dial() { left--; tunnel.forget(); call.to(servers[which], "the web server"); }
+
+// On to the next address, if there's one that hasn't been tried.
+bool Link::another() {
+    if (!want || left <= 0) return false;
+    which = (which + 1) % servers.size();
+    dial();
+    return true;
 }
 
 bool Link::take(Message& m) {
@@ -174,6 +192,10 @@ bool Link::take(Message& m) {
 void Link::frame(char kind, uint16_t index, const std::string& data) {
     std::string b{kind, char(number), char(index & 0xFF), char(index >> 8)};
     b += data;
+    raw("C" + tunnel.seal(b));
+}
+void Link::raw(const std::string& s) {
+    std::string b = s;
     uint16_t c = 0xFFFF;
     for (char x : b) c = check(c, uint8_t(x));
     c = uint16_t(~c);
@@ -198,6 +220,17 @@ void Link::piecesDone() {
     uint16_t c = 0xFFFF;
     for (uint8_t b : piece) c = check(c, b);
     if (piece.size() < 6 || c != 0xF0B8) { if (piece.size() > 5) missed(); return; }
+    if (piece[0] == 'n' && !tunnel.ready() && piece.size() > 6) {
+        if (!tunnel.finish({reinterpret_cast<const char*>(piece.data()) + 4, piece.size() - 6})) return;
+        if (pass.id == std::string("pairing", 8)) { paired = tunnel.own(); pass = paired; }
+        asked = false;
+        return;
+    }
+    if (piece[0] == 'E' && !tunnel.ready()) return;  // no one can say anything that isn't in the tunnel
+    std::string s;
+    if (piece[0] != 'C' || !tunnel.open({reinterpret_cast<const char*>(piece.data()) + 1, piece.size() - 3}, s) || s.size() < 4) return;
+    s += "..";
+    piece.assign(s.begin(), s.end());
     const uint8_t kind = piece[0];
     const uint16_t index = uint16_t(piece[2] | piece[3] << 8);
     if (piece[1] != number || !want) return;
@@ -226,8 +259,18 @@ void Link::hear(uint8_t b) {
 bool Link::poll() {
     switch (call.poll()) {
         case Call::SAID: messages.push_back({'S', call.text}); break;
-        case Call::FAILED: if (want) trouble(call.text); break;
-        case Call::THROUGH: piece.clear(); hidden = gone = asked = false; at = hw::ticks(); break;
+        case Call::FAILED:
+            if (call.text.compare(0, 11, "Can't reach") == 0 && another()) break;
+            if (want) trouble(unknown ? "The web server doesn't know this Psion: it needs pairing" : servers.size() > 1 && call.text[0] == 'C' ? "Can't reach the web server at any of its addresses" : call.text);
+            break;
+        case Call::THROUGH: {
+            uint8_t fresh[32];
+            rnd::bytes(fresh, 32);
+            knock = tunnel.start(pass, fresh);
+            for (uint8_t& b : fresh) b = 0;
+            piece.clear(); hidden = gone = asked = false; tries = 0; at = hw::ticks();
+            break;
+        }
         default: break;
     }
     if (!call.through()) return !messages.empty();
@@ -235,10 +278,25 @@ bool Link::poll() {
     const uint32_t since = hw::ticks() - at;
     if (gone) {
         const bool w = want;
-        call.hangUp(); want = gone = false;
-        if (w) messages.push_back({'E', "The web server hung up"});
+        const bool in = tunnel.ready();
+        call.hangUp(); tunnel.forget(); gone = false;
+        unknown |= !in;
+        if (!in && another()) return !messages.empty();
+        want = false;
+        if (w && !in) messages.push_back({'E', "The web server doesn't know this Psion: it needs pairing"});
+        else if (w) messages.push_back({'E', "The web server hung up"});
     }
     else if (!want) { if (since > SECOND * 20) close(); }
+    else if (!tunnel.ready()) {
+        if (asked && since < SECOND * 3) return !messages.empty();
+        if (asked && ++tries > 4) {
+            call.hangUp();
+            if (!another()) trouble("That isn't the web server, or it needs updating");
+            return !messages.empty();
+        }
+        asked = true; at = hw::ticks();
+        raw(std::string{'N', char(number), 0, 0} + knock);
+    }
     else if (!asked) { asked = true; tries = 0; at = hw::ticks(); frame('Q', 0, request); }
     else if (since > SECOND * 3) {
         at = hw::ticks();

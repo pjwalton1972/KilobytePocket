@@ -7,6 +7,7 @@
 #include "hardware.h"
 #include "link.h"
 #include "page.h"
+#include "secrets.h"
 #include "ui.h"
 #include <algorithm>
 #include <cstdlib>
@@ -14,7 +15,7 @@
 
 namespace {
 using namespace ui;
-constexpr const char* FOLDER = "WEB";
+constexpr const char *FOLDER = "WEB", *KEY = "KEY.DAT";
 constexpr const char* LIST = "WEB.TXT";
 constexpr int TOP = 24, FOOT = 220, ROW = 21, FIRST = TOP + 38, ROWS = (FOOT - FIRST) / ROW;
 constexpr size_t PAGE_MOST = 240000, KEPT_MOST = 700000, SAVED_MOST = 400000;
@@ -68,42 +69,62 @@ struct Book {
 
 std::string plain(std::string s) { for (char& c : s) if (uint8_t(c) < 32) c = ' '; return s; }
 
-bool askServer(Book& book, Fat& card, int& go) {
-    Field f;
-    f.set(book.server);
-    f.most = 60;
+// Where the web server is, and the code that it's giving out if this Psion's new to it. True if they were given.
+bool askServer(Book& book, Fat& card, const Pass& pass, std::string& code, int& go) {
+    Field f[2];
+    f[0].set(book.server); f[0].most = 120;
+    f[1].most = 20;
+    int on = book.server.empty() ? 0 : 1;
+    const char* wrong = nullptr;
+    constexpr int Y[2] = {54, 135};
+    auto fields = [&] {
+        f[0].draw(24, Y[0], 420, on == 0, "192.168.1.50");
+        f[1].draw(24, Y[1], 220, on == 1);
+        fill(256, Y[1], W - 256, 24, 0);
+        if (wrong) ui::text(256, Y[1] + 2, wrong, SMALL);
+        else if (!pass.id.empty()) ui::text(256, Y[1] + 2, "Leave it empty to stay paired as it is.", SMALL, 2);
+    };
     auto draw = [&] {
         fill(0, 0, W, H, 0);
         ui::text(10, 0, "The web server", BOLD);
         invert(0, 0, W, TOP - 1);
-        ui::text(24, 40, "What's its address?", BOLD);
-        ui::text(24, 104, "It's the computer at home that gets pages ready for this one, such as 192.168.1.50", SMALL, 2);
-        ui::text(24, 122, "The installer there says what to put.", SMALL, 2);
-        ui::text(24, 146, "What passes between them isn't encrypted, so it's for a network that you trust.", SMALL, 2);
+        ui::text(24, 30, "Its address", BOLD);
+        ui::text(24, 79, "It's the computer that gets pages ready for this one. If it has another for when you're away", SMALL, 2);
+        ui::text(24, 93, "from home, put both, with a comma between.", SMALL, 2);
+        ui::text(24, 111, "Pairing code", BOLD);
+        ui::text(24, 162, "Its settings page and its installer give you one. Dashes and capitals don't matter.", SMALL, 2);
+        ui::text(24, 184, "No one else can read what passes between them, or use it without a code of their own.", SMALL, 2);
         fill(0, FOOT, W, 1, 2);
-        ui::text(10, FOOT + 1, "Enter saves    Esc leaves it as it was", SMALL, 2);
+        ui::text(10, FOOT + 1, "Enter saves    Tab goes to the other box    Esc leaves it as it was", SMALL, 2);
         ui::text(W - 14 - width("Save", SMALL), FOOT + 1, "Save", SMALL);
-        f.draw(24, 68, 360, true);
+        fields();
     };
     draw();
     for (;;) {
         Event e = wait();
         bool done = e.kind == Event::PEN && e.y >= FOOT && e.x > W - 80;
+        if (e.kind == Event::PEN && !done) { on = e.y >= 105; fields(); }
         if (e.kind == Event::KEY) {
             if (e.key == DO_CLIP || e.key == DO_MENU) e = clipMenu();
             if (isGo(e.key) && e.key != GO_WEB) { go = e.key; return false; }
             if (e.key == ESC) return false;
-            if (e.key == ENTER) done = true;
-            else if (e.key && f.key(e)) f.draw(24, 68, 360, true);
+            if (e.key == ENTER) { if (on == 0 && f[1].text.empty() && pass.id.empty()) { on = 1; fields(); } else done = true; }
+            else if (e.key == TAB || e.key == UP || e.key == DOWN) { on = !on; fields(); }
+            else if (e.key && f[on].key(e)) { wrong = nullptr; fields(); }
         }
         if (!done) continue;
         std::string s;
-        for (char c : f.text) if (uint8_t(c) > 32 && c != '"') s += c;
-        if (s.compare(0, 7, "http://") == 0) s.erase(0, 7);
-        while (!s.empty() && s.back() == '/') s.pop_back();
+        for (char c : f[0].text) if (uint8_t(c) > 32 && c != '"') s += c; else if (c == ' ' && !s.empty() && s.back() != ',') s += ',';
+        for (size_t i; (i = s.find("http://")) != std::string::npos;) s.erase(i, 7);
+        for (size_t i; (i = s.find('/')) != std::string::npos;) s.erase(i, 1);
+        while (!s.empty() && s.back() == ',') s.pop_back();
+        if (s.empty()) { on = 0; fields(); continue; }
+        if (!f[1].text.empty() && pairing(f[1].text).id.empty()) { wrong = "A code is twelve letters and numbers"; on = 1; fields(); continue; }
+        if (f[1].text.empty() && pass.id.empty()) { wrong = "It needs one, the first time"; on = 1; fields(); continue; }
         book.server = s;
-        if (!book.save(card)) { ask("That couldn't be saved", "The card may be full, locked or out of its slot.", "OK"); }
-        return !s.empty();
+        code = f[1].text;
+        if (!book.save(card)) ask("That couldn't be saved", "The card may be full, locked or out of its slot.", "OK");
+        return true;
     }
 }
 
@@ -113,13 +134,19 @@ bool heard() { static size_t was = 0; link.poll(); const size_t n = link.waiting
 
 class Web {
 public:
-    explicit Web(Fat& f) : card(f) { book.load(card); }
+    explicit Web(Fat& f) : card(f) {
+        book.load(card);
+        std::string s;
+        if (card.read(FOLDER, KEY, s, 44) && s.size() == 44 && s.compare(0, 4, "KPW1") == 0) pass = {s.substr(4, 8), s.substr(12)};
+    }
     ~Web() { watch = nullptr; link.close(); }
 
-    int run() {
+    int run(bool asks) {
         watch = heard;
         address.most = 1000;
         draw();
+        if (asks) server();
+        if (go) return go;
         for (;;) {
             Event e = wait();
             switch (e.kind) {
@@ -142,6 +169,9 @@ public:
     }
 
 private:
+    Pass pass;                                       // what this Psion's known by
+    std::string code;                                // or the pairing code that's to be tried
+    bool greeting = false;
     Fat& card;
     Book book;
     int go = 0;
@@ -293,7 +323,12 @@ private:
         const Item I[] = {{"Go to an address", 'l', true}, {"Delete this one", 'd', true}, {book.pictures ? "Pictures: on" : "Pictures: off", 'p', true}, {"The web server", 'u', true}, {"Home", GO_HOME}};
         return menu(I, 5);
     }
-    void server() { askServer(book, card, go); draw(); }
+    void server() {
+        if (keepGetting()) return;
+        const bool good = askServer(book, card, pass, code, go);
+        draw();
+        if (good && !code.empty()) { greeting = true; request("H"); }       // to see that it's right
+    }
     void keep() { if (!book.save(card)) ask("That couldn't be saved", "The card may be full, locked or out of its slot.", "OK"); }
     void pictures() { book.pictures = !book.pictures; keep(); draw(); say(book.pictures ? "Pictures are on" : "Pictures are off, from the next page"); }
     void say(const std::string& s) { note = s; foot(); }
@@ -379,20 +414,26 @@ private:
 
     void request(const std::string& what) {
         if (keepGetting()) return;
-        if (book.server.empty() && !askServer(book, card, go)) { if (!go) draw(); return; }
+        if ((book.server.empty() || (pass.id.empty() && code.empty())) && !askServer(book, card, pass, code, go)) { if (!go) draw(); return; }
+        if (!secrets(card)) { draw(); return; }
         taking = false; note.clear();
         status = "Calling the web server";
-        link.ask(book.server, "POCKET1\n" + book.me + "\n" + (book.pictures ? "p" : "") + (book.whole ? "w" : "") + "d\n" + what);
+        link.ask(book.server, code.empty() ? pass : pairing(code), "POCKET1\n" + book.me + "\n" + (book.pictures ? "p" : "") + (book.whole ? "w" : "") + "d\n" + what);
         draw();
     }
-    void open(const std::string& what, bool onwards) { forward = onwards; wanted = what; request("O " + plain(what)); }
+    void open(const std::string& what, bool onwards) { greeting = false; forward = onwards; wanted = what; request("O " + plain(what)); }
     void stop() { const bool part = file.on; file = Getting(); link.close(); taking = false; say(part ? "Stopped. What hadn't all come wasn't kept" : "Stopped"); }
 
     void arrived() {
+        if (!link.paired.id.empty()) {
+            pass = link.paired; link.paired = {}; code.clear();
+            if (!card.write(FOLDER, KEY, "KPW1" + pass.id + pass.key, now().dos)) ask("The pairing couldn't be saved", "The card may be full, locked or out of its slot.", "OK");
+            keepSecrets(card);
+        }
         Link::Message m;
         while (link.take(m)) switch (m.kind) {
             case 'S': status = m.data; foot(); break;
-            case 'E': file = Getting(); draw(); say(m.data); break;
+            case 'E': file = Getting(); greeting = false; draw(); say(m.data); break;
             case 'F': begin(m.data); break;
             case 'B': more(m.data); break;
             case 'P': {
@@ -408,7 +449,7 @@ private:
                     const std::string s = file.count > 1 ? std::to_string(file.count) + " files are on the card, in " + file.folder : file.name + " is on the card, in " + file.folder;
                     file = Getting();
                     say(s);
-                } else foot();
+                } else if (greeting) { greeting = false; say("They're paired. Type an address, or something to look for"); } else foot();
                 break;
         }
     }
@@ -706,5 +747,4 @@ private:
 };
 }
 
-int web(Fat& card) { auto w = Web(card); return w.run(); }
-void webServer(Fat& card) { Book b; b.load(card); int go = 0; askServer(b, card, go); }
+int web(Fat& card, bool server) { auto w = Web(card); return w.run(server); }

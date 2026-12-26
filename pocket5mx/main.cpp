@@ -303,7 +303,7 @@ void open(int n) {
             }
             case CLOCK_PAGE: setTheClock(); break;
             case PEN_PAGE: setUpPen(); break;
-            default: webServer(card);
+            default: then = web(card, true);
         }
         keepSettings();
         settle();
