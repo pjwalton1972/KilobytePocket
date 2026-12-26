@@ -89,7 +89,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, the **web**, an SSH **terminal** and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, the **web**, an SSH **terminal** and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
 
@@ -109,6 +109,18 @@ every five minutes for half an hour if nobody answers. (In the app, it only ring
 * `* ` or `1. ` at the start of a line begins a list. Tab and Shift+Tab move it in and out.
 * It saves by itself when you pause, and keeps enough to undo a long way back.
 * Pictures, tables, footnotes, fonts and colours aren't shown and can't be kept. If a document has any, the first change asks whether to leave the original as it is and change a copy.
+
+### Sheet
+
+*Sheet* is a small spreadsheet, and like Words it puts keeping up first: only what depends on a change is worked out again. On the emulated 5mx the cursor moves in about a hundredth of a
+second, and a sheet of 600 rows with 1,200 sums in it opens in two seconds and works everything out again in a third of one.
+
+* It reads and writes **Excel's `.xlsx`**, **OpenOffice's and LibreOffice's `.ods`** and **`.csv`**, sums and all, in the card's `SHEETS` folder. An older Excel's `.xls` won't open: save it as `.xlsx` first.
+* Up to 9,999 rows and 256 columns, with 15,000 cells filled in, and several tables to a file, whose sums can use each other.
+* Nearly 90 functions, among them SUM, AVERAGE, IF, COUNTIF, SUMIF, VLOOKUP, INDEX, MATCH, ROUND, PMT, dates and words. The Menu key offers the usual ones while you type a sum. After `=`, tap a cell or drag over some to put them in it, or use the arrows.
+* Pounds, per cent, dates, times and decimals; bold and italic; left, centre and right; copying down and across; putting rows and columns in and taking them out; sorting; headings that stay in sight; and finding.
+* Choose some cells and the bottom of the screen says what they come to. It saves by itself, and undoes a long way back.
+* Charts, colours, borders and macros aren't shown and can't be kept. As with Words, it asks before it changes a file that has any.
 
 ### The web
 
@@ -173,6 +185,8 @@ DOS has a serial port, COM1, on the 5mx and on the 200LX in the app. Two things 
 
 It's made for the batteries. In the emulator the 5mx's processor is stopped for 99.9% of the time while you read, about 99% while you type and about 90%
 at DOS's prompt, and it switches itself off after three minutes alone. DOS runs a small test program about one and a half times as fast as a 200LX.
+
+DOS's C: is the real card, so it's guarded: FORMAT, FDISK and anything else that tries to write over how the card is laid out is refused, and can't write anything more until DOS is started again.
 
 To put it on a real 5mx, write `Pocket card.img` to a CompactFlash card (this wipes the card), open the card on the Psion's
 System screen and tap `POCKET.EXE`. **It takes over the whole machine, so everything on the Psion's C: is lost**; copy what you

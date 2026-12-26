@@ -274,7 +274,8 @@ bool Fat::write(const std::string& folder, const std::string& name, const std::s
     std::vector<uint16_t> whole;
     if (had) { if (e[11] & 0x11) return false; old = get16(e + 26); }
     else {
-        if (!packName(name, want)) {                 // it needs a long one, and one of DOS's that's nothing else's
+        if (packName(name, want)) { if (std::any_of(name.begin(), name.end(), [](char c) { return c >= 'a' && c <= 'z'; })) whole = widen(name); }       // to keep its small letters
+        else {                 // it needs a long one, and one of DOS's that's nothing else's
             whole = widen(name);
             if (name.empty() || whole.size() > 120 || name.back() == '.' || name.back() == ' ' || name[0] == ' ') return false;
             for (char c : name) if (uint8_t(c) < ' ' || strchr("\"*/:<>?\\|", c)) return false;

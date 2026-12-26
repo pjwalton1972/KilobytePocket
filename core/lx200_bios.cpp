@@ -491,7 +491,7 @@ void Lx200::diskService() {
             }
             if (fn == 3 && k) d.dirty = true;
             setAl(uint8_t(k));
-            done(k == count ? 0 : 0x04);
+            done(k == count ? 0 : fn == 3 && d.outside ? 0x03 : 0x04);       // (3: it's protected)
             return;
         }
         case 0x05: {                                 // format a track: the sectors are always there, so blank them

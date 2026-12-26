@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+// A spreadsheet for Sheet: its cells, working them out, and reading and writing it as Excel does (.xlsx), as OpenOffice does (.ods),
+// or as commas between things (.csv). Only what depends on a change is worked out again.
+#pragma once
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct Book {
+    static constexpr int ROWS = 9999, COLUMNS = 256;
+    static constexpr size_t MOST = 15000;            // cells
+    enum Type : uint8_t { EMPTY, NUMBER, WORDS, TRUTH, WRONG };
+    enum Wrong { DIVIDE = 1, VALUE, REFERENCE, NAME, NUMERIC, MISSING, ROUND_AND_ROUND };
+    enum Format : uint8_t { PLAIN, FIXED, POUNDS, DOLLARS, EUROS, PERCENT, DATE, TIME };        // FIXED has commas in its thousands
+    enum Align : uint8_t { USUAL, LEFT, CENTRE, RIGHT };
+
+    struct Look {
+        uint8_t format = PLAIN, places = 2, align = USUAL; bool bold = false, slope = false;
+        bool operator==(const Look&) const = default;
+    };
+    struct Area { int16_t table; uint16_t r0, r1; uint8_t c0, c1; bool one; };
+    struct Op { uint8_t what, count; uint16_t at; double n; };
+    struct Formula { std::vector<Op> ops; std::vector<Area> areas; std::vector<std::string> words; bool today = false; };
+    struct Cell {
+        std::string text;                            // words, or a formula from its = on
+        double n = 0;                                // a number, a truth, or which Wrong
+        Type type = EMPTY;
+        Look look;
+        uint8_t state = 0;                           // 0: worked out. 1: not yet. 2: being
+        bool kept = false;                           // a formula with something in it that isn't known here, so its answer's the one that came with it
+        std::unique_ptr<Formula> formula;
+        std::string answer;                          // of a formula, if it's words
+        mutable std::string shown; mutable bool fresh = false;
+        bool isFormula() const { return !text.empty() && text[0] == '=' && (formula || kept); }
+        const std::string& words() const { return isFormula() ? answer : text; }
+        Cell copy() const;
+        bool plain() const { return type == EMPTY && text.empty() && look == Look(); }
+    };
+    static uint32_t key(int r, int c) { return uint32_t(c) << 16 | uint32_t(r); }
+    static int rowOf(uint32_t k) { return int(k & 0xFFFF); }
+    static int columnOf(uint32_t k) { return int(k >> 16); }
+    struct Table {
+        std::string name;
+        std::map<uint32_t, Cell> cells;              // down each column in turn
+        std::map<int, uint16_t> widths;              // in letters, times ten, where they aren't the usual
+        int stillRows = 0, stillColumns = 0;         // that stay in sight
+        const Cell* at(int r, int c) const { auto i = cells.find(key(r, c)); return i == cells.end() ? nullptr : &i->second; }
+        void size(int& rows, int& columns) const;
+    };
+    static constexpr int USUAL_WIDTH = 90;
+    std::vector<Table> tables;                       // always at least one
+    std::string lost;                                // what was in the file that can't be here
+    static double today;                             // and the time, as a number of days
+    static void (*breathe)();
+
+    void fresh();                                    // one empty table
+    size_t count() const;
+
+    // What someone types, or what's in a file. Its look changes if it's a date, say, and had none.
+    void enter(int t, int r, int c, std::string_view typed);
+    void put(int t, int r, int c, Cell&& cell);      // as it is: a formula's been prepared. Then:
+    void changed(int t, int r, int c);               // works out what depends on it
+    void changedArea(int t, int r0, int c0, int r1, int c1);
+    void workOut();                                  // everything
+    std::string typed(const Cell& c) const;          // as it would be typed
+    const std::string& show(const Cell& c) const;
+    static std::string showNumber(double n, const Look& l);
+
+    void insert(int t, bool rows, int at, int n);    // rows or columns; and n below 0 takes them away
+    void addTable(const std::string& name);
+    void removeTable(int t);
+    void renameTable(int t, const std::string& name);
+    int tableOf(std::string_view name) const;
+
+    static int order(const Cell& a, const Cell& b);                        // for sorting: numbers, then words
+    static std::string columnName(int c);
+    static std::string cellName(int r, int c) { return columnName(c) + std::to_string(r + 1); }
+    static std::string quoted(const std::string& name);                     // a table's, as formulas have it
+    // A formula with its places moved, as when it's copied to somewhere else. Those with $ stay.
+    static std::string moved(std::string_view formula, int rows, int columns);
+    bool reads(int t, std::string_view formula) const;                     // whether it makes sense
+    void prepare(int t, Cell& c) const;              // reads its formula, from its text
+
+    enum Kind { XLSX, ODS, CSV, OTHER };
+    static Kind kindOf(const std::string& name);
+    const char* read(const std::string& file, Kind kind);
+    std::string write(Kind kind, uint32_t when) const;
+    static double days(int y, int m, int d);         // since the end of 1899. m and d from 1
+    static void date(double n, int& y, int& m, int& d);
+    static bool number(std::string_view s, double& n, Look* look);         // whether it's one, or a date or a time or so on
+
+private:
+    void spread(std::vector<std::pair<int, uint32_t>>& queue);
+    void settleAll();
+    void settle(int t, uint32_t k);
+    void work(int t, Cell& c, uint32_t k);
+    const char* readXlsx(const std::string& file);
+    const char* readOds(const std::string& file);
+    std::string writeXlsx(uint32_t when) const;
+    std::string writeOds(uint32_t when) const;
+};
+
+// The names of what can go in formulas, for the menu.
+extern const char* const SHEET_FUNCTIONS;

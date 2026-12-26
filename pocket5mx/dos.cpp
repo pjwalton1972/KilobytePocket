@@ -40,6 +40,7 @@ public:
             uint8_t mbr[512];
             const uint32_t n = hw::cardSectors();
             if (hw::cardSector(0, mbr, false) && geometry(INTERNAL, mbr, size_t(n) * 512)) disks[INTERNAL].outside = n;
+            guard(mbr);
         }
         for (uint32_t i = 0; i < 256; i++) {
             uint32_t two = 0, one = 0;
@@ -65,7 +66,32 @@ public:
     }
 
 protected:
-    bool driveSector(int, uint32_t at, uint8_t* p, bool write) override { quiet = 0; return hw::cardSector(at, p, write); }
+    // C: is the real card, with everybody's notes on it, so FDISK and FORMAT mustn't have it: nothing that DOS runs can write the table of
+    // the card's parts or where a part begins, or spoil the start of its list of what's used. Whatever tries can't
+    // write anything else either, till DOS is next started.
+    static uint32_t get(const uint8_t* p, int n) { uint32_t v = 0; while (n--) v = v << 8 | p[n]; return v; }
+    bool locked = false;
+    uint32_t begins[4] = {}, lists[4][2] = {};
+    void guard(const uint8_t* mbr) {
+        uint8_t b[512];
+        for (int i = 0; i < 4; i++) {
+            const uint8_t* e = mbr + 0x1BE + i * 16;
+            begins[i] = e[4] ? get(e + 8, 4) : 0;
+            if (!begins[i] || !hw::cardSector(begins[i], b, false) || get(b + 11, 2) != 512) continue;
+            lists[i][0] = begins[i] + get(b + 14, 2);
+            lists[i][1] = b[16] > 1 ? lists[i][0] + get(b + 22, 2) : 0;
+        }
+    }
+    static int used(const uint8_t* p) { int n = 0; for (int i = 4; i < 512; i++) n += p[i] != 0; return n; }
+    bool allowed(uint32_t at, const uint8_t* p) {
+        if (!at) return false;
+        for (int i = 0; i < 4; i++) {
+            if (at == begins[i]) return false;
+            if (lists[i][0] && (at == lists[i][0] || at == lists[i][1])) { uint8_t was[512]; if (!hw::cardSector(at, was, false) || p[0] != was[0] || (used(p) < 8 && used(was) >= 32)) return false; }
+        }
+        return true;
+    }
+    bool driveSector(int, uint32_t at, uint8_t* p, bool write) override { quiet = 0; if (write && (locked = locked || !allowed(at, p))) return false; return hw::cardSector(at, p, write); }
 
     uint8_t in(uint16_t port) override {
         if (port == 0x3DA) { beam++; return uint8_t(0xF0 | (beam & 1) | (beam & 32 ? 9 : 0)); }

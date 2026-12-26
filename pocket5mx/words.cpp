@@ -6,12 +6,12 @@
 #include "document.h"
 #include "fat.h"
 #include "files.h"
+#include "styles.h"
 #include "ui.h"
 #include <algorithm>
 #include <cstring>
 
 namespace {
-#include "styles.inc"
 using namespace ui;
 using D = Document;
 constexpr int TOP = 24, FOOT = 220, LEFT_EDGE = 14, RIGHT_EDGE = W - 18, VIEW = TOP + 2, TALL = FOOT - VIEW - 1;
@@ -19,8 +19,8 @@ constexpr int INDENT = 24, MOST_ROWS = 16;
 constexpr size_t UNDO_MOST = 500000;
 const FileUse USE = {"Words", "WORDS", "New document", {{".docx", "Word"}, {".odt", "OpenOffice"}, {".txt", "Plain text"}}, GO_WORDS};
 
-const Font* const FONTS[4][4] = {{&SMALL, &TEXT, &BIG, &HUGE_}, {&BOLD14, &::BOLD, &BOLD22, &BOLD28}, {&SLOPE14, &SLOPE17, &SLOPE22, &SLOPE28}, {&BOTH14, &BOTH17, &BOTH22, &BOTH28}};
-constexpr int LINE[4] = {16, 20, 26, 32}, UP_BY[4] = {-2, -2, -1, -3};
+constexpr auto& LINE = STYLED_LINE;
+constexpr auto& UP_BY = STYLED_UP;
 
 struct Pos { int p = 0; uint32_t i = 0; auto operator<=>(const Pos&) const = default; };
 
@@ -145,7 +145,7 @@ private:
     // ------------------------------------------------ letters
 
     static int sizeOf(int kind) { const int z = std::min<int>(settings.size, 3); return kind == D::TITLE ? std::min(z + 2, 3) : kind == D::HEAD1 ? std::min(z + 1, 3) : z; }
-    static const Font& fontOf(int kind, int m) { if (kind) m |= kind == D::HEAD3 ? 3 : 1; return *FONTS[m & 3][sizeOf(kind)]; }
+    static const Font& fontOf(int kind, int m) { if (kind) m |= kind == D::HEAD3 ? 3 : 1; return *STYLED[m & 3][sizeOf(kind)]; }
     static int lineOf(const D::Para& p) { return LINE[sizeOf(p.kind)]; }
     static int gapOf(const D::Para& p) { return p.list ? 1 : p.kind ? 3 : 5; }              // under a paragraph
     static int indentOf(const D::Para& p) { return p.list ? INDENT * (p.level + 1) : 0; }
@@ -693,7 +693,7 @@ private:
             const bool on = i == 0 ? state & D::BOLD : i == 1 ? state & D::SLOPE : i == 2 ? state & D::UNDER : i == 3 ? p.kind : i == 4 ? p.list == D::BULLET : i == 5 ? p.list == D::NUMBER : p.align;
             fill(x, 1, w, TOP - 3, 0);
             if (i == 0) ui::text(x + 6, 0, "B", ::BOLD);
-            else if (i == 1) ui::text(x + 8, 0, "I", SLOPE17);
+            else if (i == 1) ui::text(x + 8, 0, "I", *STYLED[2][1]);
             else if (i == 2) { ui::text(x + 6, -1, "U"); fill(x + 6, 18, 11, 1, 3); }
             else if (i == 3) ui::text(x + (w - width(KINDS[p.kind], SMALL)) / 2, 2, KINDS[p.kind], SMALL);
             else if (i == 4) for (int k = 0; k < 3; k++) { fill(x + 4, 5 + k * 5, 2, 2, 3); fill(x + 9, 5 + k * 5, 9, 2, 3); }

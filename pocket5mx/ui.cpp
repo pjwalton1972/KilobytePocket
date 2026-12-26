@@ -291,7 +291,7 @@ Settings settings = {};
 bool settingsChanged = false;
 #define USE(k) uint8_t((k) - GO_HOME)
 const uint8_t USUAL[ICONS] = {USE(DO_MENU), USE(DO_CLIP), USE(GO_WEB), USE(DO_BIGGER), USE(DO_SMALLER),
-                              USE(GO_HOME), USE(GO_WORDS), 255, USE(GO_CONTACTS), USE(GO_DIARY), 255, USE(GO_SUMS), USE(GO_NOTES), USE(GO_BUTTONS)};
+                              USE(GO_HOME), USE(GO_WORDS), USE(GO_SHEET), USE(GO_CONTACTS), USE(GO_DIARY), 255, USE(GO_SUMS), USE(GO_NOTES), USE(GO_BUTTONS)};
 #undef USE
 std::string clip;
 
