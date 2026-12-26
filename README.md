@@ -123,6 +123,16 @@ what's in it, in a folder, or just one of its files. Names are cut to fit DOS, a
 **A real WiFi modem** (a WiRSa, say) needs to be on your WiFi, at 115200 baud, and a null modem adapter between it and Psion's own cable. If it's at another speed, Pocket tries
 to set it. None of this has been tried with a real one yet.
 
+### DOS online
+
+DOS has a serial port, COM1, on the 5mx and on the 200LX in the app. Two things use it, and it's only on while they do:
+
+- **`TERM`** is a small terminal for bulletin boards and the like: `ATDTexample.com:23` calls one, and Alt+X leaves. (Alt is *Menu* on a 5mx.) It knows ANSI's
+  colours and positions. `TERM 9600` is for something slower.
+- **A network card**, as far as DOS programs can tell: there's a packet driver at interrupt 60h, with nothing to load. It dials 777 on the WiFi modem when a program first uses
+  it, and hangs up a minute after the last one. [mTCP](http://www.brutman.com/mTCP) has telnet, FTP, web downloads, IRC and more for it. Put it in `C:\MTCP` (*Web* can download
+  the zip) and type `NET`, which gets it an address.
+
 It's made for the batteries. In the emulator the 5mx's processor is stopped for 99.9% of the time while you read, about 99% while you type and about 90%
 at DOS's prompt, and it switches itself off after three minutes alone. DOS runs a small test program about one and a half times as fast as a 200LX.
 
@@ -156,7 +166,7 @@ start OUT 0x20000 run 60 ppm OUT.ppm` runs it with no window. `build/core86` com
 
 ## Not done yet
 
-For the 200LX: HP's ROM and its built-in programs, HP's zoom modes for DOS programs, expanded memory, the serial and infrared ports,
+For the 200LX: HP's ROM and its built-in programs, HP's zoom modes for DOS programs, expanded memory, the infrared port,
 printing, save states, and versions for other systems.
 
 ## Building

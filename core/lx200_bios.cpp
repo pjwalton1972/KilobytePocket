@@ -29,7 +29,7 @@ void Lx200::service(int n) {
         case 2: cpu.r[I8088::AX] = word(0x410); break;
         case 3: cpu.r[I8088::AX] = word(0x413); break;
         case 4: diskService(); break;
-        case 5: setAh(0x80); break;                  // INT 14h: no serial port yet, so it times out
+        case 5: serialService(); break;
         case 6: keyService(); break;
         case 7: setAh(0x01); break;                  // INT 17h: nor a printer
         case 8: clockService(); break;
@@ -55,6 +55,7 @@ void Lx200::service(int n) {
         }
         case 11: keyInterrupt(); break;
         case 14: graphics(); break;
+        case 15: packetService(); break;
         case 12: if (boot()) return; break;
         case 13:
             for (const char* s = "\r\nThere is nothing to start on the internal drive or the card.\r\n"; *s; s++) teletype(uint8_t(*s), 0, 7, false);
@@ -63,20 +64,137 @@ void Lx200::service(int n) {
     }
 }
 
+// INT 14h. A byte that hasn't come is a timeout at once: programs that use this ask first.
+void Lx200::serialService() {
+    if (cpu.r[I8088::DX]) { setAh(0x80); return; }
+    auto status = [&] { return uint8_t(com.in(5)); };
+    switch (ah()) {
+        case 0: {
+            static const uint16_t DIVISORS[8] = {1047, 768, 384, 192, 96, 48, 24, 12};
+            const uint16_t d = DIVISORS[al() >> 5];
+            com.out(3, 0x80); com.out(0, uint8_t(d)); com.out(1, uint8_t(d >> 8));
+            com.out(3, al() & 0x1F); com.out(1, 0); com.out(4, 3);
+            break;
+        }
+        case 1: com.out(4, com.in(4) | 3); com.out(0, al()); ports(now); setAh(status()); return;
+        case 2: com.out(4, com.in(4) | 1); ports(now); if (status() & 1) { setAl(com.in(0)); setAh(0); } else setAh(0x80); return;
+        case 3: ports(now); break;
+        default: setAh(0x80); return;
+    }
+    ports(now);
+    setAh(status()); setAl(com.in(6));
+}
+
+// Which program the packet that's waiting is for. If it isn't for any, it's gone.
+bool Lx200::netWaiting() {
+    while (const auto* f = net.waiting()) {
+        for (packetFor = 0; packetFor < 6; packetFor++) { const Handle& h = handles[packetFor]; if (h.used && !memcmp(h.type, f->data() + 12, size_t(h.size))) return true; }
+        net.taken();
+    }
+    packetFor = -1;
+    return false;
+}
+
+// INT 60h: the packet driver specification's calls, and two that are the BIOS's own.
+void Lx200::packetService() {
+    auto& r = cpu.r;
+    using C = I8088;
+    auto fail = [&](int e) { cpu.setR8(6, uint8_t(e)); callerFlag(C::CF, true); };       // DH
+    auto at = [&](int seg, uint16_t o) { return cpu.linear(seg, o); };
+    if (r[C::AX] == 0x5A01) {
+        r[C::DX] = 0;
+        if (!netWaiting()) { irq(3, false); return; }
+        const Handle& h = handles[packetFor];
+        r[C::DX] = h.seg; r[C::BP] = h.at; r[C::BX] = uint16_t(packetFor + 1);
+        r[C::CX] = uint16_t(net.waiting()->size());
+        return;
+    }
+    if (r[C::AX] == 0x5A02) {
+        const auto* f = net.waiting();
+        if (!f || !(cpu.sr[C::ES] | r[C::DI])) r[C::DX] = 0;
+        else {
+            for (size_t i = 0; i < f->size(); i++) write(at(C::ES, uint16_t(r[C::DI] + i)), (*f)[i]);
+            cpu.sr[C::DS] = cpu.sr[C::ES]; r[C::SI] = r[C::DI];
+        }
+        if (f) net.taken();
+        return;
+    }
+    callerFlag(C::CF, false);
+    const int n = r[C::BX] - 1;
+    const bool good = n >= 0 && n < 6 && handles[n].used;
+    switch (ah()) {
+        case 1: {                                    // what it is: Ethernet, from the BIOS's own memory
+            static const char NAME[] = "Pocket";
+            memcpy(rom + 0xFF00, NAME, sizeof NAME);
+            r[C::BX] = 11; r[C::CX] = 0x0100; r[C::DX] = 1; cpu.sr[C::DS] = 0xF000; r[C::SI] = 0xFF00; setAl(1);
+            return;
+        }
+        case 2: {
+            const int size = r[C::CX];
+            if (al() != 1) { fail(2); return; }
+            if (r[C::BX] != 0xFFFF && r[C::BX] != 1) { fail(3); return; }
+            if (size > 8) { fail(5); return; }
+            Handle h{};
+            for (int i = 0; i < size; i++) h.type[i] = read(at(C::DS, uint16_t(r[C::SI] + i)));
+            h.size = size; h.seg = cpu.sr[C::ES]; h.at = r[C::DI]; h.used = true;
+            int room = -1;
+            for (int i = 0; i < 6; i++) if (!handles[i].used) { if (room < 0) room = i; } else if (handles[i].size == size && !memcmp(handles[i].type, h.type, size_t(size))) { fail(10); return; }
+            if (room < 0) { fail(9); return; }
+            if (com.inUse()) com.out(4, 0);          // whatever had the port has left it open
+            handles[room] = h;
+            pic.imr &= uint8_t(~8); noticed();
+            net.use(true);
+            r[C::AX] = uint16_t(room + 1);
+            return;
+        }
+        case 3: {
+            if (!good) { fail(1); return; }
+            handles[n].used = false;
+            bool any = false;
+            for (const Handle& h : handles) any |= h.used;
+            if (!any) net.use(false);
+            return;
+        }
+        case 4: {
+            const int size = r[C::CX];
+            if (size > 1514) { fail(12); return; }
+            std::vector<uint8_t> f(size_t(size) + 0);
+            for (int i = 0; i < size; i++) f[size_t(i)] = read(at(C::DS, uint16_t(r[C::SI] + i)));
+            net.sendFrame(f.data(), f.size());
+            ports(now);
+            return;
+        }
+        case 5: fail(7); return;                     // it can't be taken out of memory
+        case 6:
+            if (!good) { fail(1); return; }
+            if (r[C::CX] < 6) { fail(9); return; }
+            for (int i = 0; i < 6; i++) write(at(C::ES, uint16_t(r[C::DI] + i)), NetCard::ME[i]);
+            r[C::CX] = 6;
+            return;
+        case 7: if (!good) fail(1); return;
+        case 20: if (r[C::CX] != 3 && r[C::CX] != 2) fail(8); return;
+        case 21: r[C::AX] = 3; return;
+        default: fail(11); return;
+    }
+}
+
 void Lx200::start() {
     const uint8_t* t = rom + BIOS_TABLE;
     auto handler = [&](int i) { return unsigned(t[i * 2] | t[i * 2 + 1] << 8); };
-    enum { I10, I11, I12, I13, I14, I15, I16, I17, I18, I19, I1A, I8, I9, IRQN, NONE, I5F };
+    enum { I10, I11, I12, I13, I14, I15, I16, I17, I18, I19, I1A, I8, I9, IRQN, NONE, I5F, PKT, PKTIRQ };
     for (int i = 0; i < 256; i++) { setWord(uint32_t(i * 4), handler(NONE)); setWord(uint32_t(i * 4 + 2), 0xF000); }
     auto vec = [&](int n, unsigned at) { setWord(uint32_t(n * 4), at); };
     for (int i = 0x0A; i <= 0x0F; i++) vec(i, handler(IRQN));
+    vec(0x0B, handler(PKTIRQ));
     vec(8, handler(I8)); vec(9, handler(I9));
     for (int i = 0; i <= 10; i++) vec(0x10 + i, handler(I10 + i));
     vec(0x5F, handler(I5F));
     vec(0x1D, VIDEO); vec(0x1E, 0xEFC7); vec(0x1F, 0xE000);
     for (int i = 0x60; i < 0x68; i++) { vec(i, 0); setWord(uint32_t(i * 4 + 2), 0); }   // for programs to claim
+    vec(0x60, handler(PKT)); setWord(0x60 * 4 + 2, 0xF000);
 
-    setWord(0x410, 0x0021);                          // one floppy drive, 80 column CGA
+    setWord(0x400, 0x3F8);
+    setWord(0x410, 0x0221);                          // one floppy drive, 80 column CGA, a serial port
     setWord(0x413, 640);
     setWord(0x41A, 0x1E); setWord(0x41C, 0x1E); setWord(0x480, 0x1E); setWord(0x482, 0x3E);
     ram[0x475] = uint8_t(disks[INTERNAL].there() + (disks[INTERNAL].there() && disks[BIGCARD].there()));

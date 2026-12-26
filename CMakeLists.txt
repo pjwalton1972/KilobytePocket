@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
-add_library(core STATIC core/i8088.cpp core/lx200.cpp core/lx200_bios.cpp core/lx200_graphics.cpp core/pcdisk.cpp core/drives.cpp
+add_library(core STATIC core/i8088.cpp core/lx200.cpp core/uart.cpp core/netcard.cpp core/pppline.cpp core/lx200_bios.cpp core/lx200_graphics.cpp core/pcdisk.cpp core/drives.cpp
     core/arm.cpp core/s1d13506.cpp core/jornada.cpp core/cfcard.cpp core/psion5mx.cpp
     core/internet.cpp core/ppp.cpp core/modem.cpp)
 find_package(Threads REQUIRED)
@@ -22,6 +22,8 @@ target_link_libraries(jornada core)
 enable_testing()
 add_test(NAME boots COMMAND headless run 60 want "Kilobyte Pocket" want "C:\\>")
 add_test(NAME graphics COMMAND headless files ${CMAKE_SOURCE_DIR}/tests/dos run 60 type "a:gfx\\n" run 120 want "INT 5F: OK")
+add_test(NAME comport COMMAND headless modem run 60 type "term\\n" run 30 type "ati\\n" run 30 want "Kilobyte Pocket WiFi modem")
+add_test(NAME netcard COMMAND headless files ${CMAKE_SOURCE_DIR}/tests/dos modem run 60 type "a:ping\\n" run 500 want "PING: OK")
 
 add_executable(psion tests/psion.cpp)
 target_link_libraries(psion core)

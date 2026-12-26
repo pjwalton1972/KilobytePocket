@@ -205,6 +205,7 @@ class MainActivity : Activity() {
         started = true
         closePanel()
         val last = prefs.getString("card", null)?.let { File(it) }
+        Native.setModem(prefs.getBoolean("modem", true))
         if (last != null && last.exists()) insert(last, quiet = true) else Native.reset()
         openPending()
         updateRunning()
@@ -405,7 +406,7 @@ class MainActivity : Activity() {
                 Native.setPace(n)
                 again()
             }
-            if (psion) toggle("WiFi modem", "modem", true, if (machine == Machine.POCKET5MX) "In its serial port, for Web. It uses this device's connection" else "In its serial port. Dial 777 for the internet, using this device's") { Native.setModem(prefs.getBoolean("modem", true)) }
+            if (psion) toggle("WiFi modem", "modem", true, if (machine == Machine.POCKET5MX) "In its serial port, for Web and DOS. It uses this device's connection" else "In its serial port. Dial 777 for the internet, using this device's") { Native.setModem(prefs.getBoolean("modem", true)) }
             if (psion) screenRow()
         } else {
             rows += Row("Restart the 200LX") { Native.reset(); closePanel() }
@@ -416,6 +417,7 @@ class MainActivity : Activity() {
                 Native.setSpeed(n)
                 again()
             }
+            toggle("WiFi modem", "modem", true, "On COM1, and as a network card for DOS. It uses this device's connection") { Native.setModem(prefs.getBoolean("modem", true)) }
             rows += Row("Zoom: " + ZOOMS[prefs.getInt("zoom", 0)], "Or Fn and the space bar. Drag the screen to look around") { nextZoom(); again() }
             screenRow()
         }

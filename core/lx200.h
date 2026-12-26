@@ -6,6 +6,8 @@
 // needed; HP's built-in programs are in that ROM, so they aren't here yet.
 #pragma once
 #include "i8088.h"
+#include "netcard.h"
+#include "uart.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -38,6 +40,7 @@ public:
     void key(int code, bool down);
     // Types a character, whatever state the Shift key is in.
     void type(char c);
+    void plug(SerialPlug* p) { cable = p; net.plug(p); com.plug(p); }           // into its serial port, or null
     bool started() const { return !booting; }
 
     uint8_t read(uint32_t a) override;
@@ -97,6 +100,16 @@ protected:
     uint8_t pitRead(int ch);
     void pitTick(int ch, int n);
     void pitOut(int ch, bool v);
+
+    SerialPlug* cable = nullptr;
+    Uart com{CLOCK};                                 // COM1, on IRQ 4
+    void serialService();
+    NetCard net;                                     // INT 60h, on IRQ 3
+    struct Handle { uint8_t type[8]; int size; uint16_t seg, at; bool used; } handles[6]{};
+    int packetFor = -1;
+    void packetService();
+    bool netWaiting();
+    void ports(int64_t t) { com.poll(t); const bool on = com.interrupt(); if (on != bool(pic.lines & 16)) irq(4, on); if (net.active()) { net.poll(t / (CLOCK / 1000)); if (net.waiting() && netWaiting() != bool(pic.lines & 8)) irq(3, !(pic.lines & 8)); } }
 
     uint8_t portB = 0, kbLatch = 0;
     bool kbFull = false;

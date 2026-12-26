@@ -36,6 +36,8 @@ void Lx200::reset() {
     frames = 0; frameCycles = 0; now = 0; waitUntil = -1;
     diskStatus = 0; cardChanged = false;
     booting = true; waited = asked = false; askedFor = 0;
+    com.reset();
+    net.hangUp(); memset(handles, 0, sizeof handles); packetFor = -1;
     cpu.reset();
     render();
 }
@@ -191,6 +193,7 @@ void Lx200::type(char c) {
 // ------------------------------------------------------------ ports
 
 uint8_t Lx200::in(uint16_t port) {
+    if ((port & 0xFFF8) == 0x3F8) { const uint8_t v = com.in(port & 7); ports(now); return v; }
     switch (port) {
         case 0x20: return pic.readIsr ? pic.isr : pic.irr;
         case 0x21: return pic.imr;
@@ -228,8 +231,9 @@ void Lx200::picWrite(uint16_t port, uint8_t v) {
 }
 
 void Lx200::out(uint16_t port, uint8_t v) {
-    if (port >= 0xE0 && port <= 0xEE) { if (cpu.sr[I8088::CS] == 0xF000) service(port - 0xE0); return; }
+    if (port >= 0xE0 && port <= 0xEF) { if (cpu.sr[I8088::CS] == 0xF000) service(port - 0xE0); return; }
     if (port == 0x20 || port == 0x21) { picWrite(port, v); noticed(); return; }
+    if ((port & 0xFFF8) == 0x3F8) { if (net.active() && (port & 7) == 4 && (v & 1)) { net.hangUp(); } com.out(port & 7, v); ports(now); return; }        // a program wants the port itself
     switch (port) {
         case 0x40: case 0x41: case 0x42: case 0x43: pitWrite(port & 3, v); return;
         case 0x61:
@@ -255,6 +259,7 @@ void Lx200::devices(int cycles) {
         pitFrac -= int64_t(n) * CLOCK;
         for (int i = 0; i < 3; i++) pitTick(i, n);
     }
+    ports(now);
     if (kbGap > 0) kbGap -= cycles;
     else if (!kbFull && !kbQueue.empty() && !(portB & 0x80)) {
         kbLatch = kbQueue.front();
@@ -282,6 +287,7 @@ void Lx200::devices(int cycles) {
 }
 
 void Lx200::runFrame(std::vector<int16_t>& audio) {
+    if (cable) cable->frame(uint64_t(now / (CLOCK / 1000)));
     // Until a program first waits for a key, start-up runs flat out and silently.
     const int times = booting ? 20 : 1;
     for (int k = 0; k < times; k++) {

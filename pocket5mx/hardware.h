@@ -28,6 +28,9 @@ bool pen(int& x, int& y);                        // what the panel says, 0 to 40
 // The serial port. It uses power, and lets interrupts in, so it's off unless there's something to do with it.
 void serialOn(uint32_t baud);
 void serialOff();
+uint32_t serialWaiting();                        // how many bytes there are to read
+void serialBaud(uint32_t baud);                  // changes it, without hanging up
+int serialLines();                               // 1: clear to send, 2: ready, 4: it has a carrier
 bool serialLive();                               // off() turns it off as well
 int serialRead();                                // a byte, or -1
 void serialWrite(const uint8_t* p, uint32_t n);

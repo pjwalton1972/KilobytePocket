@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Pete Walton
 // The home screen on a bare Psion Series 5mx: the time, and what there is to use.
 #include "alarms.h"
+#include "../core/extras.h"
 #include "buttons.h"
 #include "contacts.h"
 #include "diary.h"
@@ -260,6 +261,18 @@ void setTheClock() {
     }
 }
 
+// A card from before there was a serial port hasn't got what goes with it.
+void extras() {
+    std::vector<Fat::Entry> there;
+    if (!card.list("", there)) return;
+    auto add = [&](const char* name, const char* p, size_t n) {
+        if (std::none_of(there.begin(), there.end(), [&](const Fat::Entry& f) { return f.name == name; })) card.write("", name, std::string(p, n), now().dos);
+    };
+    add("TERM.COM", reinterpret_cast<const char*>(TERM_COM), sizeof TERM_COM);
+    add("NET.BAT", NET_BAT, sizeof NET_BAT - 1);
+    add("MTCP.CFG", MTCP_CFG, sizeof MTCP_CFG - 1);
+}
+
 void open(int n) {
     for (;;) {
         if (n < ITEMS) chosen = n;
@@ -273,7 +286,7 @@ void open(int n) {
             case DIARY: then = diary(dates); break;
             case PEOPLE: then = contacts(card); break;
             case SUMS: then = sums(); break;
-            case PC: dos(); findCard(); break;
+            case PC: extras(); dos(); findCard(); break;
             case BUTTONS: then = buttons(); break;
             case WEB: then = web(card); break;
             case SET_UP: {

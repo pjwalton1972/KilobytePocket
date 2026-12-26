@@ -31,6 +31,52 @@ start:  cli
         service int1a, 8
         service int5f, 14
 
+; DOS programs' way to a network card, as the packet driver specification has it.
+pkt:    jmp short .go
+        nop
+        db "PKT DRVR", 0
+.go:    out T+15, al
+        iret
+
+; IRQ 3: packets have come. The program that they're for is asked where each can go, and told when it's there.
+pktirq: pusha
+        push ds
+        push es
+        cld
+.next:  mov ax, 5A01h
+        out T+15, al            ; the receiver is DX:BP, or DX is 0 if that's all
+        or dx, dx
+        jz .done
+        push bx
+        push cx
+        push dx
+        push bp
+        xor ax, ax
+        call .to                ; and it says ES:DI
+        pop bp
+        pop dx
+        pop cx
+        pop bx
+        mov ax, 5A02h
+        out T+15, al            ; copies it there, and DS:SI is the same; or DX is 0 if it wasn't wanted
+        or dx, dx
+        jz .next
+        mov ax, 1
+        call .to
+        jmp .next
+.to:    push cs
+        push .back
+        push dx
+        push bp
+        retf
+.back:  ret
+.done:  mov al, 20h
+        out 20h, al
+        pop es
+        pop ds
+        popa
+        iret
+
 int15:  out T+9, al
         iret
         hlt
@@ -73,7 +119,7 @@ int18:  out T+13, al            ; or says there is nothing to start
         jmp .stop
 
         align 16
-table:  dw int10, int11, int12, int13, int14, int15, int16, int17, int18, int19, int1a, int8, int9, irqn, none, int5f
+table:  dw int10, int11, int12, int13, int14, int15, int16, int17, int18, int19, int1a, int8, int9, irqn, none, int5f, pkt, pktirq
 
         times 0EFC7h-($-$$) db 0
 diskparm: db 0DFh, 02h, 25h, 02h, 18, 1Bh, 0FFh, 54h, 0F6h, 0Fh, 08h
@@ -88,5 +134,5 @@ font:   times 1024 db 0         ; characters 0-127, put here by the emulator
 
         times 0FFF0h-($-$$) db 0
         jmp 0F000h:start
-        db "12/25/26"
+        db "12/26/26"
         db 0, 0FEh, 0           ; an XT, as far as programs asking are concerned

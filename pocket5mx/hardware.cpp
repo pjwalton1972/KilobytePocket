@@ -196,11 +196,17 @@ void serialOff() {
 }
 
 bool serialLive() { return serial; }
+uint32_t serialWaiting() { return (serialIn - serialOut) & 0xFFFF; }
+void serialBaud(uint32_t baud) { if (serial && baud) { while (reg(0x710) & 8) {} reg(0x708) = 7372800 / 16 / baud - 1; } }
+int serialLines() { const uint32_t f = reg(0x710); return serial ? int((f & 1 ? 0 : 1) | (f & 2 ? 2 : 0) | (f & 4 ? 0 : 4)) : 0; }
 
 int serialRead() {
     if (serialOut == serialIn) return -1;
     const uint8_t b = serialRing[serialOut];
     serialOut = (serialOut + 1) & 0xFFFF;
+    // Whoever's reading may be slow: with the ring mostly full, the other end is asked to wait.
+    if (const uint32_t n = serialWaiting(); n > 48000 && !(reg8(0xE08) & 1)) reg8(0xE08) = reg8(0xE08) | 1;
+    else if (n < 16000 && reg8(0xE08) & 1) reg8(0xE08) = reg8(0xE08) & ~1;
     return b;
 }
 

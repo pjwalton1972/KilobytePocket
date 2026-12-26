@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
 #include "drives.h"
+#include "extras.h"
 #include <algorithm>
 
 namespace drives {
@@ -12,6 +13,9 @@ std::vector<uint8_t> internal(const std::vector<uint8_t>& freedos, std::string& 
     if (!pcdisk::listFiles(freedos, from, true)) { err = "The FreeDOS disk is damaged"; return {}; }
     for (auto& f : from) if (f.path == "KERNEL.SYS" || f.path == "COMMAND.COM") files.push_back(f);
     files.push_back({"CONFIG.SYS", text("SWITCHES=/F\r\nVERSION=5.0\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\nFILES=30\r\nBUFFERS=20\r\nLASTDRIVE=J\r\n")});
+    files.push_back({"TERM.COM", {TERM_COM, TERM_COM + sizeof TERM_COM}});
+    files.push_back({"NET.BAT", text(NET_BAT)});
+    files.push_back({"MTCP.CFG", text(MTCP_CFG)});
     files.push_back({"AUTOEXEC.BAT", text("@ECHO OFF\r\nPROMPT $P$G\r\nPATH C:\\;A:\\\r\nECHO Kilobyte Pocket: HP 200LX with FreeDOS\r\nECHO C: is the internal drive. Cards you open are A: (or D: if they're large).\r\nECHO.\r\n")});
     return pcdisk::makeHardDisk(10, files, "INTERNAL", err);
 }

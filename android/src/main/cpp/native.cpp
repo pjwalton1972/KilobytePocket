@@ -217,6 +217,13 @@ struct Engine {
     std::unique_ptr<Whole> whole;             // when it's one of those, instead of pc
     std::string wholeRom, wholeState, wholeCard;
     bool modem = true;
+    std::unique_ptr<WifiModem> pcModem;       // in pc's serial port
+    void plugPc() {
+        if (modem == bool(pcModem)) return;
+        pc->plug(nullptr);
+        pcModem = modem ? std::make_unique<WifiModem>() : nullptr;
+        pc->plug(pcModem.get());
+    }
     uint32_t light = 0x99AA88, dark = 0x101410;
     bool wholeRan = false;                  // since it was last saved
     uint64_t pausedAt = 0;                    // or 0 when it's running
@@ -526,7 +533,7 @@ JNI(void, restartWhole)(JNIEnv*, jobject, jboolean clear) {
     if (!e.whole) return;
     e.whole->restart(clear);
 }
-JNI(void, setModem)(JNIEnv*, jobject, jboolean on) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); e.modem = on; if (e.whole) e.whole->setModem(on); }
+JNI(void, setModem)(JNIEnv*, jobject, jboolean on) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); e.modem = on; if (e.whole) e.whole->setModem(on); e.plugPc(); }
 JNI(void, ownKey)(JNIEnv*, jobject, jint code, jboolean down) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); if (e.whole) e.whole->key(code, down); }
 JNI(jboolean, asleep)(JNIEnv*, jobject) { Engine& e = engine(); std::lock_guard<std::mutex> l(e.machine); return e.whole && e.whole->asleep(); }
 JNI(void, pen)(JNIEnv*, jobject, jfloat x, jfloat y, jboolean down) {

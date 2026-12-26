@@ -13,4 +13,5 @@ struct SerialPlug {
     virtual uint8_t give() = 0;
     virtual int lines() const = 0;
     virtual void setLines(bool dtr, bool rts) = 0;   // what the computer tells it
+    virtual void setBaud(uint32_t) {}
 };

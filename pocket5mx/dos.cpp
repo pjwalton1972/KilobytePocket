@@ -17,9 +17,25 @@ extern "C" { volatile uint32_t batches, rests; }
 namespace {
 constexpr int OFF_AFTER = 3 * 60 * 64;           // ticks: three minutes
 
+// The serial port with the cable. It takes power, so it's only on while a program says it's ready.
+struct Cable : SerialPlug {
+    uint32_t baud = 115200;
+    bool wanted = false, busy = false;           // busy: something has gone through it
+    void wake() { if (wanted && !hw::serialLive()) hw::serialOn(baud); }
+    void frame(uint64_t) override {}
+    void take(uint8_t b) override { if (!wanted) { wanted = true; wake(); } busy = true; hw::serialWrite(&b, 1); }
+    bool ready() const override { return hw::serialWaiting(); }
+    uint8_t give() override { busy = true; const int b = hw::serialRead(); return b < 0 ? 0 : uint8_t(b); }
+    // Few cables have all the wires, and programs wait for these two for ever.
+    int lines() const override { return hw::serialLive() ? CTS | DSR | (hw::serialLines() & 4) : 0; }
+    void setLines(bool dtr, bool rts) override { wanted = dtr || rts; if (wanted) wake(); else hw::serialOff(); }
+    void setBaud(uint32_t b) override { if (b == baud || b < 110) return; baud = b; hw::serialBaud(b); }
+};
+
 class Dos : public Lx200 {
 public:
     void begin() {
+        plug(&port);
         if (hw::cardSectors()) {
             uint8_t mbr[512];
             const uint32_t n = hw::cardSectors();
@@ -42,6 +58,7 @@ public:
             batches = batches + 1;
             passed();
             if (hw::tick()) sixtyFourth();
+            if (port.busy) { port.busy = false; quiet = 0; }
             if (cpu.halted && !attention) { hw::rest(); rests = rests + 1; }
             else if (askedFor > 40 && asked) doze();
         }
@@ -60,6 +77,7 @@ protected:
     }
 
 private:
+    Cable port;
     uint16_t fine[256], wide[256];
     uint8_t was[0x4000];
     uint32_t last = 0, fraction = 0, tone = 0;
@@ -108,6 +126,7 @@ private:
         now += int64_t(d) * CLOCK / int64_t(hw::TIMER);
         while (true) { pitTick(0, int(n)); break; }
         pitTick(2, int(n));
+        ports(now);
         if (kbGap > 0) kbGap--;
         else if (!kbFull && !kbQueue.empty() && !(portB & 0x80)) {
             kbLatch = kbQueue.front();
@@ -141,6 +160,7 @@ private:
         hw::keys(held);
         again = 0;
         tone = 0xFFFFFFFF; sound();
+        port.wake();
         quiet = 0;
         last = hw::ticks();
         // The time of day has gone on without us.
@@ -273,5 +293,6 @@ void dos() {
     d->begin();
     d->go();
     d->~Dos();
+    hw::serialOff();
     hw::beep(0);
 }
