@@ -113,7 +113,8 @@ It installs Debian's Chromium, starts by itself from then on, and says what addr
 it only answers private addresses: keep it on a network that you trust, and don't open its port (7755) to the internet. It doesn't pass on
 passwords. Websites that are hopeless on a Psion, such as YouTube, are listed in `heavy.txt` there; your own additions go in `/etc/pocketweb-heavy.txt`.
 
-**On the Psion**, type an address or some words to look for. Tab goes from link to link, Enter opens one, Space reads on and Esc goes back. Menu has bookmarks, and
+**On the Psion**, type an address or some words to look for. (It looks with [FrogFind](http://frogfind.com), which is made for old computers. Google and DuckDuckGo
+take the server for a robot, which is fair enough.) Tab goes from link to link, Enter opens one, Space reads on and Esc goes back. Menu has bookmarks, and
 *Keep it on the card*, for reading later with nothing plugged in. The port goes off 20 seconds after the last page.
 
 **A real WiFi modem** (a WiRSa, say) needs to be on your WiFi, at 115200 baud, and a null modem adapter between it and Psion's own cable. If it's at another speed, Pocket tries

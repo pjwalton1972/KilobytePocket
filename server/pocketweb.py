@@ -47,17 +47,21 @@ def thin(got):
     return not got['pics'] and not got['fields'] and len(got['links']) < 2 and len(re.sub(r'[\x00-\x20]', '', got['body'])) < 25
 
 
-def refused(url, search):
-    """Google's page for things it takes for robots, and a way to look for the same words elsewhere."""
-    u = urllib.parse.urlsplit(url)
-    if not re.search(r'(^|\.)google\.[a-z.]+$', u.hostname or '') or not u.path.startswith('/sorry'):
+def refused(got, search):
+    """The page that a search site has for what it takes for robots, and a way to look for the same words elsewhere."""
+    u = urllib.parse.urlsplit(got['url'])
+    host, asked = u.hostname or '', urllib.parse.parse_qs(u.query)
+    if re.search(r'(^|\.)google\.[a-z.]+$', host) and u.path.startswith('/sorry'):
+        who = 'Google'
+        asked = urllib.parse.parse_qs(urllib.parse.urlsplit(asked.get('continue', [''])[0]).query)
+    elif re.search(r'(^|\.)duckduckgo\.com$', host) and re.search(r'bots use DuckDuckGo', got['body'], re.I):
+        who = 'DuckDuckGo'
+    else:
         return None
-    wanted = urllib.parse.parse_qs(u.query).get('continue', [''])[0]
-    words = urllib.parse.parse_qs(urllib.parse.urlsplit(wanted).query).get('q', [''])[0]
-    other = search.replace('%s', urllib.parse.quote_plus(words)) if words else 'https://duckduckgo.com/html/'
-    return {'title': 'Google said no', 'url': url, 'links': [other], 'fields': [], 'pics': [],
-            'body': '\x011Google said no\n\x01pIt has noticed that a program is opening its pages for you, and wants proof that you\u2019re a person. That can\u2019t be done from here.'
-                    '\n\x01p\x02000' + ('Look for \u201c' + re.sub(r'[\x00-\x1f]', ' ', words)[:80] + '\u201d elsewhere' if words else 'Search somewhere else') + '\x03'}
+    words = asked.get('q', [''])[0]
+    return {'title': who + ' said no', 'url': got['url'], 'links': [search.replace('%s', urllib.parse.quote_plus(words)) if words else 'https://frogfind.com/'], 'fields': [], 'pics': [],
+            'body': '\x011' + who + ' said no\n\x01pIt has noticed that a program is opening its pages for you, and wants proof that you\u2019re a person. That can\u2019t be done from here.'
+                    '\n\x01p\x02000' + ('Look for \u201c' + re.sub(r'[\x00-\x1f]', ' ', words)[:80] + '\u201d with something friendlier' if words else 'Search with something friendlier') + '\x03'}
 
 
 def hopeless(url):
@@ -563,7 +567,7 @@ class Psion:
                         return
                     if not (part and tab.got and tab.got['url'].split('#')[0] == url.split('#')[0]):
                         say('Opening ' + urllib.parse.urlsplit(url).netloc)
-                        await tab.go(url, not what[2:].strip().lower().startswith('http'))
+                        await tab.go(url, not what[2:].strip().lower().startswith('http') or urllib.parse.urlsplit(url).hostname in OLD_ONLY)
                         say('Reading it')
                         await tab.read('w' in wants)
                 elif what.startswith('F '):
@@ -586,7 +590,7 @@ class Psion:
                     raise Trouble("The web server doesn't understand that")
                 # Nothing but a program that draws for itself, with not a word to send.
                 g = tab.got
-                if r := refused(g['url'], self.server.options.search):
+                if r := refused(g, self.server.options.search):
                     g = r
                 elif thin(g) and not g['url'].endswith('#pocketanyway'):
                     g = wish(g['url'], g['title'] or 'That', 'There\u2019s nothing on that page but moving parts: no words that I could find to send you.')
@@ -641,6 +645,12 @@ class Server:
                 return self.options.search.replace('%s', urllib.parse.quote_plus(s)), part
             # Things at home seldom have the secure kind.
             s = ('http://' if re.match(r'(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.', host) or host.split(':')[0].endswith(('.local', '.lan', '.home.arpa')) else 'https://') + s
+        # What FrogFind has found, itself: we can show more of it than FrogFind's own version would.
+        u = urllib.parse.urlsplit(s)
+        if u.hostname in OLD_ONLY and u.path == '/read.php':
+            found = urllib.parse.parse_qs(u.query).get('a', [''])[0]
+            if re.match(r'https?://', found, re.I):
+                s = found
         return s, part
 
     async def call(self, reader, writer):
@@ -710,7 +720,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--port', type=int, default=7755)
     p.add_argument('--listen', default='', help='only on this address')
-    p.add_argument('--search', default='https://html.duckduckgo.com/html/?q=%s', help='where to look things up; %%s is the words')
+    p.add_argument('--search', default='https://frogfind.com/?q=%s', help='where to look things up; %%s is the words')
     p.add_argument('--browser', default=shutil.which('chromium') or 'chromium')
     p.add_argument('--browser-option', action='append', default=[], help='something more to start it with')
     p.add_argument('--data', default=os.environ.get('STATE_DIRECTORY') or os.path.expanduser('~/.local/share/pocketweb'))
