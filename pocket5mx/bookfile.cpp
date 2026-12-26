@@ -23,6 +23,22 @@ std::string exact(double n) { char s[40]; snprintf(s, sizeof s, "%.15g", n); if 
 std::string n2(int n) { return std::to_string(n); }
 bool has(std::string_view s, std::string_view w) { return s.find(w) != s.npos; }
 std::string plainText(Xml& x) { std::string t; while (x.next() == Xml::TEXT) Xml::plain(x.raw, t); return t; }
+std::string half(int n) { return n2(n / 2) + (n & 1 ? ".5" : ""); }
+std::string escaped(const std::string& s) { std::string o; Xml::put(o, s); return o; }
+}
+std::string Book::partOf(const std::string& all, char side) {
+    std::string o; char on = 'C';
+    for (size_t i = 0; i < all.size(); i++) {
+        if (all[i] != '&' || i + 1 == all.size()) { if (on == side) o += all[i]; continue; }
+        const char c = all[++i];
+        if (c == 'L' || c == 'C' || c == 'R') on = c;
+        else if (c == '"') { i = std::min(all.find('"', i + 1), all.size() - 1); }                                           // a font
+        else if (c >= '0' && c <= '9') { while (i + 1 < all.size() && all[i + 1] >= '0' && all[i + 1] <= '9') i++; }        // its size
+        else if (strchr("PNDAF&", c)) { if (on == side) { o += '&'; o += c; } }
+    }
+    return o;
+}
+namespace {
 void clean(std::string& s) { for (char& c : s) if (c == '\n' || c == '\t' || c == '\r') c = ' '; }
 
 // Excel's ways of showing numbers, by their numbers, or by how they're written.
@@ -35,8 +51,10 @@ B::Look lookOf(int id, const std::string& code) {
             case 9: l.format = B::PERCENT; break; case 10: l.format = B::PERCENT; l.places = 2; break;
             case 14: case 15: case 16: case 17: case 22: l.format = B::DATE; break; case 18: case 19: case 20: case 21: case 45: case 46: case 47: l.format = B::TIME; break;
             case 5: case 6: case 41: case 42: l.format = B::POUNDS; break; case 7: case 8: case 43: case 44: l.format = id == 43 ? B::FIXED : B::POUNDS; l.places = 2; break;
+            case 11: l.format = B::SCIENCE; l.places = 2; break; case 48: l.format = B::SCIENCE; l.places = 1; break;
             default: l.places = 2;
         }
+        if (id == 14 || id == 22) l.places = 1; else if (id == 17) l.places = 3;
         return l;
     }
     std::string s;                                   // without what's quoted, and without colours
@@ -48,10 +66,12 @@ B::Look lookOf(int id, const std::string& code) {
     }
     const size_t dot = s.find('.');
     if (dot != s.npos) for (size_t i = dot + 1; i < s.size() && (s[i] == '0' || s[i] == '#'); i++) l.places++;
+    if (code == ";;;") { l.format = B::HIDDEN; l.places = 0; return l; }
     if (has(s, "%")) l.format = B::PERCENT;
     else if (has(s, "\xC2\xA3")) l.format = B::POUNDS; else if (has(s, "\xE2\x82\xAC")) l.format = B::EUROS; else if (has(s, "$")) l.format = B::DOLLARS;
+    else if (has(s, "E+") || has(s, "E-") || has(s, "e+")) l.format = B::SCIENCE;
     else if (has(s, "0") || has(s, "#")) l.format = B::FIXED;
-    else if (has(s, "y") || has(s, "d") || has(s, "Y") || has(s, "D")) { l.format = B::DATE; l.places = 0; }
+    else if (has(s, "y") || has(s, "d") || has(s, "Y") || has(s, "D")) { for (char& c : s) if (c >= 'A' && c <= 'Z') c = char(c + 32); l.format = B::DATE; l.places = has(s, "ddd") ? has(s, "y") ? 0 : 4 : has(s, "mmmm") ? 2 : !has(s, "d") ? 3 : has(s, "mmm") ? 0 : 1; }
     else if (has(s, "h") || has(s, "H") || has(s, "ss")) { l.format = B::TIME; l.places = 0; }
     else l.places = 2;
     return l;
@@ -64,14 +84,25 @@ std::string codeOf(const B::Look& l) {
         case B::DOLLARS: return "[$$-409]#,##0" + p;
         case B::EUROS: return "[$\xE2\x82\xAC-2]#,##0" + p;
         case B::PERCENT: return "0" + p + "%";
-        case B::DATE: return "d\\ mmm\\ yyyy";
+        case B::DATE: return l.places == 1 ? "dd/mm/yyyy" : l.places == 2 ? "d\\ mmmm\\ yyyy" : l.places == 3 ? "mmm\\ yyyy" : l.places == 4 ? "ddd\\ d\\ mmm" : "d\\ mmm\\ yyyy";
+        case B::SCIENCE: return "0" + p + "E+00";
+        case B::HIDDEN: return ";;;";
         case B::TIME: return "[hh]:mm";
         default: return "General";
     }
 }
+struct Size { int id, w, h; };                      // Excel's numbers for them
+constexpr Size PAPERS[] = {{9, 11906, 16838}, {11, 8391, 11906}, {8, 16838, 23811}, {13, 9978, 14173}, {1, 12240, 15840}, {5, 12240, 20160}, {27, 6236, 12472}};
 B::Cell answerOf(const B::Cell& x) { B::Cell c; c.type = x.type; c.n = x.n; c.look = x.look; return c; }
 // Every look that's used, once.
 int lookAt(std::vector<B::Look>& all, const B::Look& l) { for (size_t i = 0; i < all.size(); i++) if (all[i] == l) return int(i); all.push_back(l); return int(all.size()) - 1; }
+}
+
+// Names have to be of places that are there, and say which table they're in.
+void Book::tidyNames() {
+    std::vector<Name> l;
+    std::swap(l, names);
+    for (auto& n : l) { Range r; if (range(0, n.place, r)) names.push_back({n.name, placeOf(r)}); else lose(*this, "some names for places"); }
 }
 
 // ------------------------------------------------------------ Excel's
@@ -93,7 +124,12 @@ const char* Book::readXlsx(const std::string& file) {
         while (x.next() != Xml::END) {
             if (x.kind != Xml::OPEN) continue;
             if (x.is("workbookPr") && x.has("date1904") && yes(x.at("date1904"))) since = 1462;
-            else if (x.is("definedName")) { if (x.at("name").compare(0, 6, "_xlnm.") != 0) lose(*this, "names for places"); }
+            else if (x.is("definedName")) {
+                const std::string n = x.at("name");
+                const bool ours = x.has("localSheetId") || x.has("hidden");
+                const std::string to = Document::tidy(plainText(x));
+                if (n.compare(0, 6, "_xlnm.") == 0) {} else if (ours || !canName(n) || names.size() >= 200) lose(*this, "some names for places"); else names.push_back({n, to});
+            }
             else if (x.is("sheet") && tables.size() < 30) {
                 const std::string id = x.at("r:id");
                 std::string to;
@@ -104,6 +140,7 @@ const char* Book::readXlsx(const std::string& file) {
         }
     }
     if (tables.empty()) return "There's nothing in it";
+    tidyNames();
     std::vector<Look> looks;
     if (z.get("xl/styles.xml", s, XML_MOST)) {
         struct Code { int id; std::string code; };
@@ -152,6 +189,8 @@ const char* Book::readXlsx(const std::string& file) {
                 borders.back().lines = uint8_t(borders.back().lines | (k.empty() || k == "none" ? 0 : k == "double" ? 3 : k == "medium" || k == "thick" || k.compare(0, 6, "medium") == 0 ? 2 : 1) << side * 2);
             }
             else if (inFonts && x.is("font")) fonts.push_back({});
+            else if (inFonts && !fonts.empty() && x.is("name")) { const std::string n = Document::tidy(x.at("val")); if (fonts.size() == 1) usualFace = n; else if (n != usualFace) fonts.back().face = face(n); }
+            else if (inFonts && !fonts.empty() && x.is("sz")) { const int k = std::clamp(int(strtod(x.at("val").c_str(), nullptr) * 2 + 0.5), 8, 240); if (fonts.size() == 1) usualSize = uint8_t(k); else if (k != usualSize) { fonts.back().size = uint8_t(k); sized = true; } }
             else if (inFonts && !fonts.empty() && x.is("u")) { if (yes(x.at("val"))) fonts.back().under = true; }
             else if (inFonts && !fonts.empty() && x.is("color")) { const int32_t c = colourIn(x); fonts.back().ink = c > 0 ? colour(c) : 0; }
             else if (inFonts && !fonts.empty() && x.is("b")) { if (yes(x.at("val"))) fonts.back().bold = true; }
@@ -161,11 +200,12 @@ const char* Book::readXlsx(const std::string& file) {
                 std::string code;
                 for (auto& c : codes) if (c.id == id) code = c.code;
                 Look l = lookOf(id, code == "General" ? "" : code);
-                if (const size_t f = size_t(whole(x.at("fontId"))); f < fonts.size()) { l.bold = fonts[f].bold; l.slope = fonts[f].slope; l.under = fonts[f].under; l.ink = fonts[f].ink; }
+                if (const size_t f = size_t(whole(x.at("fontId"))); f < fonts.size()) { l.bold = fonts[f].bold; l.slope = fonts[f].slope; l.under = fonts[f].under; l.ink = fonts[f].ink; l.face = fonts[f].face; l.size = fonts[f].size; }
                 if (const size_t f = size_t(whole(x.at("fillId"))); f < fills.size() && fills[f] >= 0 && fills[f] != 0xFFFFFF) l.shade = colour(fills[f]);
                 if (const size_t f = size_t(whole(x.at("borderId"))); f < borders.size()) l.lines = borders[f].lines;
                 looks.push_back(l);
-            } else if (inXfs && x.is("alignment") && !looks.empty()) { const std::string h = x.at("horizontal"); looks.back().align = h == "center" ? CENTRE : h == "right" ? RIGHT : h == "left" ? LEFT : USUAL; }
+            } else if (inXfs && x.is("protection") && !looks.empty()) { if (x.has("locked") && !yes(x.at("locked"))) looks.back().open = true; }
+            else if (inXfs && x.is("alignment") && !looks.empty()) { const std::string h = x.at("horizontal"); looks.back().align = h == "center" ? CENTRE : h == "right" ? RIGHT : h == "left" ? LEFT : USUAL; }
         }
     }
     std::vector<std::string> shared;
@@ -229,6 +269,16 @@ const char* Book::readXlsx(const std::string& file) {
                 const double w = strtod(x.at("width").c_str(), nullptr);
                 if (w > 0 && e - a < COLUMNS - 1) for (int c = std::max(a, 0); c <= e; c++) tables[t].widths[c] = uint16_t(std::clamp(w * 10, 20.0, 600.0));
             } else if (x.is("pane")) { if (x.at("state") == "frozen") { tables[t].stillRows = std::clamp(whole(x.at("ySplit")), 0, 4); tables[t].stillColumns = std::clamp(whole(x.at("xSplit")), 0, 3); } }
+            else if (x.is("sheetProtection")) {
+                if (!x.has("sheet") || !yes(x.at("sheet"))) continue;
+                tables[t].locked = true;
+                for (const char* a : {"password", "algorithmName", "hashValue", "saltValue", "spinCount"}) if (x.has(a)) { std::string& k = tables[t].lockedBy; if (k.empty()) k = "xlsx"; k += std::string(" ") + a + "=\""; Xml::put(k, x.at(a)); k += '"'; }
+            } else if (x.is("pageSetUpPr")) tables[t].paper.fit = x.has("fitToPage") && yes(x.at("fitToPage"));
+            else if (x.is("printOptions")) { tables[t].paper.grid = x.has("gridLines") && yes(x.at("gridLines")); tables[t].paper.heads = x.has("headings") && yes(x.at("headings")); }
+            else if (x.is("pageMargins")) { Paper& p = tables[t].paper; auto inch = [&](const char* a, int was) { return x.has(a) ? std::clamp(int(strtod(x.at(a).c_str(), nullptr) * 1440 + 0.5), 0, 5000) : was; }; p.left = inch("left", p.left); p.right = inch("right", p.right); p.top = inch("top", p.top); p.bottom = inch("bottom", p.bottom); }
+            else if (x.is("pageSetup")) { Paper& p = tables[t].paper; p.wide = x.at("orientation") == "landscape"; const int k = x.has("paperSize") ? whole(x.at("paperSize")) : 9; for (auto& q : PAPERS) if (q.id == k) { p.w = q.w; p.h = q.h; } }
+            else if (x.is("oddHeader")) tables[t].paper.over = Document::tidy(plainText(x));
+            else if (x.is("oddFooter")) tables[t].paper.under = Document::tidy(plainText(x));
             else if (x.is("mergeCell")) lose(*this, "joined cells");
             else if (x.is("drawing")) drawings.push_back({int(t), graphfile::follow(z, files[t], x.at("r:id"))});
             else if (x.is("conditionalFormatting")) { lose(*this, "looks that change by themselves"); x.skip(); }
@@ -258,14 +308,19 @@ std::string Book::writeXlsx(uint32_t when) const {
     auto drawn = [&](size_t t) { return !tables[t].graphs.empty(); };
     z.add("_rels/.rels", std::string(HEAD) + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
     z.add("xl/_rels/workbook.xml.rels", r + "<Relationship Id=\"rId" + n2(int(tables.size()) + 1) + "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>");
-    z.add("xl/workbook.xml", w + "</sheets><calcPr calcId=\"191029\" fullCalcOnLoad=\"1\"/></workbook>");
+    w += "</sheets>";
+    std::string named;
+    for (auto& n : names) { named += "<definedName name=\"" + n.name + "\">"; Xml::put(named, n.place); named += "</definedName>"; }
+    for (size_t t = 0; t < tables.size(); t++) if (const int n = tables[t].stillRows) { named += "<definedName name=\"_xlnm.Print_Titles\" localSheetId=\"" + n2(int(t)) + "\">"; Xml::put(named, quoted(tables[t].name) + "!$1:$" + n2(n)); named += "</definedName>"; }
+    if (!named.empty()) w += "<definedNames>" + named + "</definedNames>";
+    z.add("xl/workbook.xml", w + "<calcPr calcId=\"191029\" fullCalcOnLoad=\"1\"/></workbook>");
     std::vector<Look> looks{Look()};
     for (size_t t = 0; t < tables.size(); t++) {
         const Table& tab = tables[t];
         s = HEAD;
-        s += "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheetViews><sheetView workbookViewId=\"0\"" + std::string(t ? "" : " tabSelected=\"1\"") + ">";
+        s += "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" + std::string(tab.paper.fit ? "<sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr>" : "") + "<sheetViews><sheetView workbookViewId=\"0\"" + std::string(t ? "" : " tabSelected=\"1\"") + ">";
         if (tab.stillRows || tab.stillColumns) s += "<pane" + (tab.stillColumns ? " xSplit=\"" + n2(tab.stillColumns) + "\"" : "") + (tab.stillRows ? " ySplit=\"" + n2(tab.stillRows) + "\"" : "") + " topLeftCell=\"" + cellName(tab.stillRows, tab.stillColumns) + "\" activePane=\"" + (tab.stillRows && tab.stillColumns ? "bottomRight" : tab.stillRows ? "bottomLeft" : "topRight") + "\" state=\"frozen\"/>";
-        s += "</sheetView></sheetViews><sheetFormatPr defaultRowHeight=\"15\"/>";
+        s += "</sheetView></sheetViews><sheetFormatPr defaultColWidth=\"10.3109375\" defaultRowHeight=\"15\"/>";
         if (!tab.widths.empty()) {
             s += "<cols>";
             for (auto& [c, wide] : tab.widths) { const std::string n = n2(c + 1); s += "<col min=\"" + n + "\" max=\"" + n + "\" width=\"" + n2(wide / 10) + "." + n2(wide % 10) + "\" customWidth=\"1\"/>"; }
@@ -296,6 +351,15 @@ std::string Book::writeXlsx(uint32_t when) const {
         }
         if (row >= 0) s += "</row>";
         s += "</sheetData>";
+        if (tab.locked) s += "<sheetProtection" + (tab.lockedBy.compare(0, 4, "xlsx") == 0 ? tab.lockedBy.substr(4) : std::string()) + " sheet=\"1\" objects=\"1\" scenarios=\"1\"/>";
+        const Paper& p = tab.paper;
+        auto inch = [](int v) { char b[16]; snprintf(b, sizeof b, "%.4g", v / 1440.0); return std::string(b); };
+        if (p.grid || p.heads) s += std::string("<printOptions") + (p.heads ? " headings=\"1\"" : "") + (p.grid ? " gridLines=\"1\"" : "") + "/>";
+        s += "<pageMargins left=\"" + inch(p.left) + "\" right=\"" + inch(p.right) + "\" top=\"" + inch(p.top) + "\" bottom=\"" + inch(p.bottom) + "\" header=\"0.3\" footer=\"0.3\"/>";
+        int size = 9;
+        for (auto& q : PAPERS) if (q.w == p.w && q.h == p.h) size = q.id;
+        s += "<pageSetup paperSize=\"" + n2(size) + "\"" + (p.fit ? " fitToHeight=\"0\"" : "") + (p.wide ? " orientation=\"landscape\"/>" : " orientation=\"portrait\"/>");
+        if (!p.over.empty() || !p.under.empty()) { s += "<headerFooter>"; if (!p.over.empty()) { s += "<oddHeader>"; Xml::put(s, p.over); s += "</oddHeader>"; } if (!p.under.empty()) { s += "<oddFooter>"; Xml::put(s, p.under); s += "</oddFooter>"; } s += "</headerFooter>"; }
         if (drawn(t)) {
             const std::string n = n2(int(t) + 1);
             s += "<drawing r:id=\"rId1\"/>";
@@ -312,17 +376,22 @@ std::string Book::writeXlsx(uint32_t when) const {
     std::vector<Look> fonts{Look()};
     std::vector<uint8_t> fills{0, 0}, borders{0};
     auto place = [](auto& v, const auto& x, size_t from) { for (size_t i = from; i < v.size(); i++) if (v[i] == x) return int(i); v.push_back(x); return int(v.size()) - 1; };
-    auto fontOf = [](const Look& l) { Look f; f.bold = l.bold; f.slope = l.slope; f.under = l.under; f.ink = l.ink; return f; };
+    auto fontOf = [](const Look& l) { Look f; f.bold = l.bold; f.slope = l.slope; f.under = l.under; f.ink = l.ink; f.face = l.face; f.size = l.size; return f; };
     auto rgb = [](uint8_t c) { char b[12]; snprintf(b, sizeof b, "FF%06X", unsigned(colours[c]) & 0xFFFFFF); return std::string(b); };
     std::string xfs;
     for (size_t i = 0; i < looks.size(); i++) {
         const Look& l = looks[i];
         const int f = place(fonts, fontOf(l), 0), k = l.shade ? place(fills, l.shade, 2) : 0, b = place(borders, l.lines, 0);
         xfs += "<xf numFmtId=\"" + n2(l.format == PLAIN ? 0 : int(i) + 170) + "\" fontId=\"" + n2(f) + "\" fillId=\"" + n2(k) + "\" borderId=\"" + n2(b) + "\" xfId=\"0\"" + (l.format ? " applyNumberFormat=\"1\"" : "") + (f ? " applyFont=\"1\"" : "") + (k ? " applyFill=\"1\"" : "") + (b ? " applyBorder=\"1\"" : "");
-        xfs += l.align ? std::string(" applyAlignment=\"1\"><alignment horizontal=\"") + (l.align == LEFT ? "left" : l.align == CENTRE ? "center" : "right") + "\"/></xf>" : "/>";
+        if (l.align) xfs += " applyAlignment=\"1\"";
+        if (l.open) xfs += " applyProtection=\"1\"";
+        xfs += '>';
+        if (l.align) xfs += std::string("<alignment horizontal=\"") + (l.align == LEFT ? "left" : l.align == CENTRE ? "center" : "right") + "\"/>";
+        if (l.open) xfs += "<protection locked=\"0\"/>";
+        xfs += "</xf>";
     }
     s += "</numFmts><fonts count=\"" + n2(int(fonts.size())) + "\">";
-    for (auto& f : fonts) s += std::string("<font>") + (f.bold ? "<b/>" : "") + (f.slope ? "<i/>" : "") + (f.under ? "<u/>" : "") + "<sz val=\"11\"/>" + (f.ink ? "<color rgb=\"" + rgb(f.ink) + "\"/>" : "") + "<name val=\"Calibri\"/></font>";
+    for (auto& f : fonts) s += std::string("<font>") + (f.bold ? "<b/>" : "") + (f.slope ? "<i/>" : "") + (f.under ? "<u/>" : "") + "<sz val=\"" + half(f.size ? f.size : usualSize) + "\"/>" + (f.ink ? "<color rgb=\"" + rgb(f.ink) + "\"/>" : "") + "<name val=\"" + escaped(f.face ? faces[f.face] : usualFace) + "\"/></font>";
     s += "</fonts><fills count=\"" + n2(int(fills.size())) + "\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>";
     for (size_t i = 2; i < fills.size(); i++) s += "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"" + rgb(fills[i]) + "\"/><bgColor indexed=\"64\"/></patternFill></fill>";
     s += "</fills><borders count=\"" + n2(int(borders.size())) + "\">";
@@ -420,17 +489,61 @@ const char* Book::readOds(const std::string& file) {
     Unzip z;
     if (!z.open(file)) return "It's damaged, or not what it says it is";
     std::string s;
-    struct Style { std::string name, based, data; int bold = -1, slope = -1, align = -1, under = -1, shade = -1, ink = -1, lines = -1; double wide = 0; };
+    struct Style { std::string name, based, data; int bold = -1, slope = -1, align = -1, under = -1, shade = -1, ink = -1, lines = -1, open = -1, size = -1; std::string face, page; double wide = 0; };
     std::vector<Style> styles;
     struct Data { std::string name; Look look; };
     std::vector<Data> datas;
+    struct Font { std::string name, family; };
+    std::vector<Font> decls;
+    struct Sheet { std::string name, layout; Paper paper; };
+    std::vector<Sheet> layouts, masters;             // of pages: the paper, and what's at the top and bottom of it
+    auto family = [](std::string f) { f = f.substr(0, f.find(',')); std::erase(f, '\''); return Document::tidy(f); };
+    // What's at the top or the bottom, in Excel's letters.
+    auto edge = [&](Xml& x) {
+        std::string o, t;
+        const std::string end(x.name);
+        while (x.next() != Xml::END && !(x.kind == Xml::CLOSE && x.name == end)) {
+            if (x.kind == Xml::TEXT) { std::string q; Xml::plain(x.raw, q); for (char c : q) { if (c == '&') t += c; t += c; } continue; }
+            if (x.kind == Xml::CLOSE && x.is("text:p") && !t.empty()) { if (o.empty() || o.back() != '\x01') o += "&C"; else o.pop_back(); o += t; t.clear(); }
+            if (x.kind != Xml::OPEN) continue;
+            if (x.is("text:s")) { t += ' '; continue; }
+            const char* is = x.is("text:page-number") ? "&P" : x.is("text:page-count") ? "&N" : x.is("text:date") ? "&D" : x.is("text:sheet-name") ? "&A" : x.is("text:title") || x.is("text:file-name") ? "&F" : nullptr;
+            if (is) { t += is; x.skip(); }
+            else if (x.is("style:region-left")) o += "&L\x01"; else if (x.is("style:region-center")) o += "&C\x01"; else if (x.is("style:region-right")) o += "&R\x01";
+        }
+        // (Those with nothing in them.)
+        std::string q;
+        for (size_t i = 0; i < o.size(); i++) if (o[i] == '\x01') { if (q.size() > 1) q.resize(q.size() - 2); } else q += o[i];
+        return Document::tidy(q);
+    };
     auto readStyles = [&](std::string_view text) {
         Xml x(text);
         while (x.next() != Xml::END) {
             if (x.kind != Xml::OPEN) continue;
             if (x.is("office:body")) return;
-            if (x.is("style:style")) styles.push_back({x.at("style:name"), x.at("style:parent-style-name"), x.at("style:data-style-name")});
+            if (x.is("style:font-face")) decls.push_back({x.at("style:name"), family(x.at("svg:font-family"))});
+            else if (x.is("style:default-style")) { styles.push_back({}); styles.back().name = x.at("style:family") == "table-cell" ? "\x01" : "\x02"; }
+            else if (x.is("style:page-layout")) { layouts.push_back({}); layouts.back().name = x.at("style:name"); }
+            else if (x.is("style:page-layout-properties") && !layouts.empty()) {
+                Paper& p = layouts.back().paper;
+                auto size = [&](const char* a, int was) { return x.has(a) ? std::clamp(int(widthOf(x.at(a)) * 567 + 0.5), 0, 40000) : was; };
+                p.wide = x.at("style:print-orientation") == "landscape";
+                const int w = size("fo:page-width", p.wide ? p.h : p.w), h = size("fo:page-height", p.wide ? p.w : p.h);
+                p.w = std::max(2000, p.wide ? h : w); p.h = std::max(2000, p.wide ? w : h);
+                for (auto& q : PAPERS) if (std::abs(q.w - p.w) < 30 && std::abs(q.h - p.h) < 30) { p.w = q.w; p.h = q.h; }
+                const int all = size("fo:margin", -1);
+                if (all >= 0) p.top = p.left = p.right = p.bottom = all;
+                p.top = size("fo:margin-top", p.top); p.bottom = size("fo:margin-bottom", p.bottom); p.left = size("fo:margin-left", p.left); p.right = size("fo:margin-right", p.right);
+                const std::string k = x.at("style:print");
+                p.grid = has(k, "grid"); p.heads = has(k, "headers"); p.fit = whole(x.at("style:scale-to-X")) == 1;
+            } else if (x.is("style:master-page")) { masters.push_back({}); masters.back().name = x.at("style:name"); masters.back().layout = x.at("style:page-layout-name"); }
+            else if (x.is("style:header") && !masters.empty()) { const bool on = x.at("style:display") != "false"; const std::string e = edge(x); if (on) masters.back().paper.over = e; }
+            else if (x.is("style:footer") && !masters.empty()) { const bool on = x.at("style:display") != "false"; const std::string e = edge(x); if (on) masters.back().paper.under = e; }
+            else if (x.is("style:header-left") || x.is("style:footer-left") || x.is("style:header-first") || x.is("style:footer-first")) x.skip();
+            else if (x.is("style:style")) { styles.push_back({}); Style& y = styles.back(); y.name = x.at("style:name"); y.based = x.at("style:parent-style-name"); y.data = x.at("style:data-style-name"); y.page = x.at("style:master-page-name"); }
             else if (x.is("style:text-properties") && !styles.empty()) {
+                if (x.has("fo:font-size")) styles.back().size = std::clamp(int(strtod(x.at("fo:font-size").c_str(), nullptr) * 2 + 0.5), 8, 240);
+                if (x.has("fo:font-family")) styles.back().face = family(x.at("fo:font-family")); else if (x.has("style:font-name")) { const std::string n = x.at("style:font-name"); styles.back().face = n; for (auto& d : decls) if (d.name == n) styles.back().face = d.family; }
                 if (x.has("fo:font-weight")) styles.back().bold = x.at("fo:font-weight") == "bold";
                 if (x.has("fo:font-style")) styles.back().slope = x.at("fo:font-style") != "normal";
                 if (x.has("style:text-underline-style")) styles.back().under = x.at("style:text-underline-style") != "none";
@@ -439,6 +552,7 @@ const char* Book::readOds(const std::string& file) {
             else if (x.is("style:table-column-properties") && !styles.empty()) styles.back().wide = widthOf(x.at("style:column-width"));
             else if (x.is("style:table-cell-properties") && !styles.empty()) {
                 Style& y = styles.back();
+                if (x.has("style:cell-protect")) y.open = x.at("style:cell-protect") == "none";
                 if (x.has("fo:background-color")) { const std::string c = x.at("fo:background-color"); const int32_t v = c.size() == 7 && c[0] == '#' ? int32_t(strtoul(c.c_str() + 1, nullptr, 16)) : -1; y.shade = v == 0xFFFFFF ? 0 : colour(v); }
                 auto line = [](const std::string& v) { return v.empty() || has(v, "none") ? 0 : has(v, "double") ? 3 : strtod(v.c_str(), nullptr) * (has(v, "cm") ? 28.3 : has(v, "in") ? 72 : 1) > 1.2 ? 2 : 1; };
                 if (x.has("fo:border")) y.lines = line(x.at("fo:border")) * 0x55;
@@ -449,13 +563,18 @@ const char* Book::readOds(const std::string& file) {
                 Data d{x.at("style:name"), Look()};
                 d.look.places = 0;
                 d.look.format = x.is("number:number-style") ? PLAIN : x.is("number:percentage-style") ? PERCENT : x.is("number:currency-style") ? POUNDS : x.is("number:date-style") ? DATE : TIME;
+                bool words = false, whole2 = false, day = false, week = false, year = false;
                 const std::string end(x.name);
                 while (x.next() != Xml::END && !(x.kind == Xml::CLOSE && x.name == end)) {
                     if (x.kind != Xml::OPEN) continue;
+                    if (x.is("number:month")) { words = x.at("number:textual") == "true"; whole2 = x.at("number:style") == "long"; } else if (x.is("number:day")) day = true; else if (x.is("number:day-of-week")) week = true; else if (x.is("number:year")) year = true;
+                    else if (x.is("number:scientific-number")) { d.look.format = SCIENCE; d.look.places = uint8_t(std::clamp(whole(x.at("number:decimal-places")), 0, 9)); }
                     if (x.is("number:number")) { const bool fixed = x.has("number:decimal-places"); if (fixed) { d.look.places = uint8_t(std::clamp(whole(x.at("number:decimal-places")), 0, 9)); if (d.look.format == PLAIN) d.look.format = FIXED; } if (x.at("number:grouping") == "true" && d.look.format == PLAIN) d.look.format = FIXED; }
                     else if (x.is("number:text") && d.look.format <= FIXED) { const std::string c = plainText(x); if (has(c, "\xC2\xA3")) d.look.format = POUNDS; else if (has(c, "$")) d.look.format = DOLLARS; else if (has(c, "\xE2\x82\xAC")) d.look.format = EUROS; }
                     else if (x.is("number:currency-symbol")) { const std::string c = plainText(x); if (has(c, "$")) d.look.format = DOLLARS; else if (has(c, "\xE2\x82\xAC")) d.look.format = EUROS; }
                 }
+                if (d.look.format == DATE) d.look.places = week && !year ? 4 : !day ? 3 : !words ? 1 : whole2 ? 2 : 0;
+                if (d.look.format == PLAIN && d.name.size() > 1 && d.name.back() == 'H' && d.name[0] == 'N') d.look.format = HIDDEN;
                 if (d.look.format == PLAIN) d.look.places = 2;
                 datas.push_back(d);
             }
@@ -464,11 +583,12 @@ const char* Book::readOds(const std::string& file) {
     if (z.get("styles.xml", s, XML_MOST)) readStyles(s);
     if (!z.get("content.xml", s, 1800000)) return z.has("content.xml") ? "It's too big to open here" : "It isn't an OpenOffice spreadsheet";
     readStyles(s);
-    auto look = [&](const std::string& name) {
+    auto look = [&](const std::string& name, bool usual = false) {
         Look l;
         std::string at = name, data;
-        int bold = -1, slope = -1, align = -1, under = -1, shade = -1, ink = -1, lines = -1;
-        for (int n = 0; n < 6 && !at.empty(); n++) {
+        int bold = -1, slope = -1, align = -1, under = -1, shade = -1, ink = -1, lines = -1, open = -1, size = -1;
+        std::string family;
+        for (int n = 0; n < 7 && !at.empty(); n++) {
             auto i = std::find_if(styles.rbegin(), styles.rend(), [&](const Style& t) { return t.name == at; });
             if (i == styles.rend()) break;
             if (bold < 0) bold = i->bold;
@@ -479,13 +599,18 @@ const char* Book::readOds(const std::string& file) {
             if (ink < 0) ink = i->ink;
             if (lines < 0) lines = i->lines;
             if (data.empty()) data = i->data;
-            at = i->based;
+            if (open < 0) open = i->open;
+            if (size < 0) size = i->size;
+            if (family.empty()) family = i->face;
+            at = at == "\x01" ? "" : i->based.empty() ? "\x01" : i->based;
         }
         for (auto i = datas.rbegin(); i != datas.rend() && !data.empty(); ++i) if (i->name == data) { l = i->look; break; }
         l.bold = bold > 0; l.slope = slope > 0; l.align = uint8_t(std::max(align, 0));
-        l.under = under > 0; l.shade = uint8_t(std::max(shade, 0)); l.ink = uint8_t(std::max(ink, 0)); l.lines = uint8_t(std::max(lines, 0));
+        l.under = under > 0; l.shade = uint8_t(std::max(shade, 0)); l.ink = uint8_t(std::max(ink, 0)); l.lines = uint8_t(std::max(lines, 0)); l.open = open > 0;
+        if (usual) { if (size > 0) usualSize = uint8_t(size); if (!family.empty()) usualFace = family; } else { if (size > 0 && size != usualSize) { l.size = uint8_t(size); sized = true; } if (!family.empty() && family != usualFace) l.face = face(family); }
         return l;
     };
+    look("Default", true);
     std::vector<std::pair<std::string, Look>> known;         // looking takes a while, and there are only a few
     auto lookFor = [&](const std::string& n) { for (auto& k : known) if (k.first == n) return k.second; known.push_back({n, look(n)}); return known.back().second; };
     const size_t from = s.find("<office:spreadsheet");
@@ -522,7 +647,15 @@ const char* Book::readOds(const std::string& file) {
     while (x.next() != Xml::END) {
         if (x.kind == Xml::CLOSE) { if (x.is("table:table-row")) row += times; continue; }
         if (x.kind != Xml::OPEN) continue;
-        if (x.is("table:table")) { if (tables.size() >= 30) break; tables.emplace_back(); tables.back().name = Document::tidy(x.at("table:name")); row = across = 0; usual.assign(COLUMNS, ""); }
+        if (x.is("table:table")) { if (tables.size() >= 30) break; tables.emplace_back(); tables.back().name = Document::tidy(x.at("table:name")); row = across = 0; usual.assign(COLUMNS, "");
+            Table& t = tables.back();
+            t.locked = x.at("table:protected") == "true";
+            if (t.locked && x.has("table:protection-key")) { t.lockedBy = "ods"; for (const char* a : {"table:protection-key", "table:protection-key-digest-algorithm"}) if (x.has(a)) { t.lockedBy += std::string(" ") + a + "=\""; Xml::put(t.lockedBy, x.at(a)); t.lockedBy += '"'; } }
+            std::string page = "Default";
+            const std::string st = x.at("table:style-name");
+            for (auto& y : styles) if (y.name == st && !y.page.empty()) page = y.page;
+            for (auto& m : masters) if (m.name == page) { t.paper = m.paper; for (auto& l : layouts) if (l.name == m.layout) { std::string a = t.paper.over, b = t.paper.under; t.paper = l.paper; t.paper.over = a; t.paper.under = b; } }
+        }
         else if (tables.empty()) continue;
         else if (x.is("table:table-column")) {
             const int n = x.has("table:number-columns-repeated") ? whole(x.at("table:number-columns-repeated")) : 1;
@@ -568,11 +701,13 @@ const char* Book::readOds(const std::string& file) {
             column += n;
         } else if (x.is("draw:frame")) found(0, 0, false);
         else if (x.is("draw:custom-shape") || x.is("draw:rect") || x.is("draw:line")) { lose(*this, "pictures"); x.skip(); }
-        else if (x.is("table:named-range")) lose(*this, "names for places");
+        else if (x.is("table:named-range")) { const std::string n = x.at("table:name"); if (!canName(n) || names.size() >= 200) lose(*this, "some names for places"); else names.push_back({n, fromOds("of:=[" + x.at("table:cell-range-address") + "]").substr(1)}); }
+        else if (x.is("table:named-expression")) lose(*this, "some names for places");
         else if (x.is("calcext:conditional-format")) lose(*this, "looks that change by themselves");
         else if (x.is("table:tracked-changes")) x.skip();
     }
     if (tables.empty()) return "There's nothing in it";
+    tidyNames();
     for (auto& f : graphs) {
         Graph g;
         g.r = std::min(f.r, ROWS - 1); g.c = std::min(f.c, COLUMNS - 1); g.w = f.w; g.h = f.h;
@@ -605,13 +740,42 @@ const char* Book::readOds(const std::string& file) {
 
 std::string Book::writeOds(uint32_t when) const {
     Zip z(when);
+    std::string s_;
     z.add("mimetype", "application/vnd.oasis.opendocument.spreadsheet");
     std::string objects;
     int graph = 0;
     for (auto& t : tables) for (size_t i = 0; i < t.graphs.size(); i++) { const std::string o = "<manifest:file-entry manifest:full-path=\"Object " + n2(++graph); objects += o + "/\" manifest:media-type=\"application/vnd.oasis.opendocument.chart\"/>" + o + "/content.xml\" manifest:media-type=\"text/xml\"/>"; }
     graph = 0;
     z.add("META-INF/manifest.xml", std::string(HEAD) + "<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" manifest:version=\"1.2\"><manifest:file-entry manifest:full-path=\"/\" manifest:version=\"1.2\" manifest:media-type=\"application/vnd.oasis.opendocument.spreadsheet\"/><manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/><manifest:file-entry manifest:full-path=\"styles.xml\" manifest:media-type=\"text/xml\"/><manifest:file-entry manifest:full-path=\"settings.xml\" manifest:media-type=\"text/xml\"/>" + objects + "</manifest:manifest>");
-    z.add("styles.xml", std::string(HEAD) + "<office:document-styles " NAMESPACES "><office:styles><style:default-style style:family=\"table-cell\"><style:text-properties fo:font-family=\"Calibri, Carlito, sans-serif\" fo:font-size=\"11pt\"/></style:default-style><style:style style:name=\"Default\" style:family=\"table-cell\"/></office:styles></office:document-styles>");
+    s_ = HEAD;
+    s_ += "<office:document-styles " NAMESPACES "><office:styles><style:default-style style:family=\"table-cell\"><style:text-properties fo:font-family=\"'" + escaped(usualFace) + "'\" fo:font-size=\"" + half(usualSize) + "pt\"/></style:default-style><style:style style:name=\"Default\" style:family=\"table-cell\"/></office:styles><office:automatic-styles>";
+    auto size = [](int v) { char b[20]; snprintf(b, sizeof b, "%.3fcm", v / 567.0); return std::string(b); };
+    for (size_t i = 0; i < tables.size(); i++) {
+        const Paper& p = tables[i].paper;
+        s_ += "<style:page-layout style:name=\"L" + n2(int(i)) + "\"><style:page-layout-properties fo:page-width=\"" + size(p.wide ? p.h : p.w) + "\" fo:page-height=\"" + size(p.wide ? p.w : p.h) + "\" style:print-orientation=\"" + (p.wide ? "landscape" : "portrait") + "\" fo:margin-top=\"" + size(p.top) + "\" fo:margin-bottom=\"" + size(p.bottom) + "\" fo:margin-left=\"" + size(p.left) + "\" fo:margin-right=\"" + size(p.right) + "\" style:print=\"" + (p.grid ? "grid " : "") + (p.heads ? "headers " : "") + "charts drawings objects zero-values\"" + (p.fit ? " style:scale-to-X=\"1\" style:scale-to-Y=\"0\"" : "") + "/><style:header-style><style:header-footer-properties fo:min-height=\"0.9cm\" fo:margin-bottom=\"0.3cm\"/></style:header-style><style:footer-style><style:header-footer-properties fo:min-height=\"0.9cm\" fo:margin-top=\"0.3cm\"/></style:footer-style></style:page-layout>";
+    }
+    s_ += "</office:automatic-styles><office:master-styles>";
+    auto region = [&](const std::string& all) {
+        for (char side : {'L', 'C', 'R'}) {
+            const std::string t = partOf(all, side);
+            s_ += side == 'L' ? "<style:region-left>" : side == 'C' ? "<style:region-center>" : "<style:region-right>";
+            s_ += "<text:p>";
+            for (size_t i = 0; i < t.size(); i++) {
+                if (t[i] != '&' || i + 1 == t.size()) { Xml::put(s_, t.substr(i, 1)); continue; }
+                switch (t[++i]) { case 'P': s_ += "<text:page-number>1</text:page-number>"; break; case 'N': s_ += "<text:page-count>1</text:page-count>"; break; case 'D': s_ += "<text:date/>"; break; case 'A': s_ += "<text:sheet-name>?</text:sheet-name>"; break; case 'F': s_ += "<text:file-name text:display=\"name\">?</text:file-name>"; break; case '&': s_ += "&amp;"; break; }
+            }
+            s_ += "</text:p>";
+            s_ += side == 'L' ? "</style:region-left>" : side == 'C' ? "</style:region-center>" : "</style:region-right>";
+        }
+    };
+    for (size_t i = 0; i < tables.size(); i++) {
+        const Paper& p = tables[i].paper;
+        s_ += "<style:master-page style:name=\"M" + n2(int(i)) + "\" style:page-layout-name=\"L" + n2(int(i)) + "\">";
+        if (p.over.empty()) s_ += "<style:header style:display=\"false\"/>"; else { s_ += "<style:header>"; region(p.over); s_ += "</style:header>"; }
+        if (p.under.empty()) s_ += "<style:footer style:display=\"false\"/>"; else { s_ += "<style:footer>"; region(p.under); s_ += "</style:footer>"; }
+        s_ += "</style:master-page>";
+    }
+    z.add("styles.xml", s_ + "</office:master-styles></office:document-styles>");
     std::string s = HEAD;
     s += "<office:document-settings " NAMESPACES "><office:settings><config:config-item-set config:name=\"ooo:view-settings\"><config:config-item-map-indexed config:name=\"Views\"><config:config-item-map-entry><config:config-item config:name=\"ViewId\" config:type=\"string\">view1</config:config-item><config:config-item-map-named config:name=\"Tables\">";
     for (auto& t : tables) {
@@ -629,34 +793,50 @@ std::string Book::writeOds(uint32_t when) const {
     s = HEAD;
     s += "<office:document-content " NAMESPACES "><office:automatic-styles><style:style style:name=\"co0\" style:family=\"table-column\"><style:table-column-properties style:column-width=\"2.258cm\"/></style:style>";
     for (int w : widths) { char b[40]; snprintf(b, sizeof b, "%.3f", w * LETTER / 10); s += "<style:style style:name=\"cw" + n2(w) + "\" style:family=\"table-column\"><style:table-column-properties style:column-width=\"" + b + "cm\"/></style:style>"; }
+    for (size_t i = 0; i < tables.size(); i++) s += "<style:style style:name=\"ta" + n2(int(i)) + "\" style:family=\"table\" style:master-page-name=\"M" + n2(int(i)) + "\"><style:table-properties table:display=\"true\"/></style:style>";
     for (size_t i = 0; i < looks.size(); i++) {
         const Look& l = looks[i];
-        const std::string n = n2(int(i)), num = "<number:number number:decimal-places=\"" + n2(l.places) + "\" number:min-decimal-places=\"" + n2(l.places) + "\" number:min-integer-digits=\"1\"" + (l.format == PERCENT ? "" : " number:grouping=\"true\"") + "/>";
+        const std::string n = n2(int(i)) + (l.format == HIDDEN ? "H" : ""), num = "<number:number number:decimal-places=\"" + n2(l.places) + "\" number:min-decimal-places=\"" + n2(l.places) + "\" number:min-integer-digits=\"1\"" + (l.format == PERCENT ? "" : " number:grouping=\"true\"") + "/>";
         switch (l.format) {
             case FIXED: s += "<number:number-style style:name=\"N" + n + "\">" + num + "</number:number-style>"; break;
             case PERCENT: s += "<number:percentage-style style:name=\"N" + n + "\">" + num + "<number:text>%</number:text></number:percentage-style>"; break;
             case POUNDS: case DOLLARS: case EUROS: s += "<number:currency-style style:name=\"N" + n + "\"><number:currency-symbol>" + (l.format == POUNDS ? "\xC2\xA3" : l.format == DOLLARS ? "$" : "\xE2\x82\xAC") + "</number:currency-symbol>" + num + "</number:currency-style>"; break;
-            case DATE: s += "<number:date-style style:name=\"N" + n + "\"><number:day/><number:text> </number:text><number:month number:textual=\"true\"/><number:text> </number:text><number:year number:style=\"long\"/></number:date-style>"; break;
+            case DATE: {
+                static const char* const D = "<number:day/>", *const DD = "<number:day number:style=\"long\"/>", *const GAP = "<number:text> </number:text>", *const SLASH = "<number:text>/</number:text>", *const MMM = "<number:month number:textual=\"true\"/>", *const Y = "<number:year number:style=\"long\"/>";
+                s += "<number:date-style style:name=\"N" + n + "\">";
+                if (l.places == 1) s += std::string(DD) + SLASH + "<number:month number:style=\"long\"/>" + SLASH + Y;
+                else if (l.places == 2) s += std::string(D) + GAP + "<number:month number:style=\"long\" number:textual=\"true\"/>" + GAP + Y;
+                else if (l.places == 3) s += std::string(MMM) + GAP + Y;
+                else if (l.places == 4) s += std::string("<number:day-of-week/>") + GAP + D + GAP + MMM;
+                else s += std::string(D) + GAP + MMM + GAP + Y;
+                s += "</number:date-style>";
+                break;
+            }
+            case SCIENCE: s += "<number:number-style style:name=\"N" + n + "\"><number:scientific-number number:decimal-places=\"" + n2(l.places) + "\" number:min-decimal-places=\"" + n2(l.places) + "\" number:min-integer-digits=\"1\" number:min-exponent-digits=\"2\"/></number:number-style>"; break;
+            case HIDDEN: s += "<number:number-style style:name=\"N" + n + "\"><number:text/></number:number-style>"; break;
             case TIME: s += "<number:time-style style:name=\"N" + n + "\" number:truncate-on-overflow=\"false\"><number:hours number:style=\"long\"/><number:text>:</number:text><number:minutes number:style=\"long\"/></number:time-style>"; break;
         }
-        s += "<style:style style:name=\"ce" + n + "\" style:family=\"table-cell\" style:parent-style-name=\"Default\"" + (l.format ? " style:data-style-name=\"N" + n + "\"" : "") + ">";
+        s += "<style:style style:name=\"ce" + n2(int(i)) + "\" style:family=\"table-cell\" style:parent-style-name=\"Default\"" + (l.format ? " style:data-style-name=\"N" + n + "\"" : "") + ">";
         auto rgb = [](uint8_t c) { char b[12]; snprintf(b, sizeof b, "#%06x", unsigned(colours[c]) & 0xFFFFFF); return std::string(b); };
-        if (l.align || l.shade || l.lines) {
+        if (l.align || l.shade || l.lines || l.open) {
             s += "<style:table-cell-properties";
             if (l.align) s += " style:text-align-source=\"fix\"";
+            if (l.open) s += " style:cell-protect=\"none\"";
             if (l.shade) s += " fo:background-color=\"" + rgb(l.shade) + "\"";
             static const char* const SIDES[] = {"top", "left", "bottom", "right"};
             for (int k = 0; k < 4; k++) if (const int w = l.lines >> k * 2 & 3) { s += std::string(" fo:border-") + SIDES[k] + "=\"" + (w == 1 ? "0.75pt solid #000000\"" : w == 2 ? "1.75pt solid #000000\"" : "2.5pt double #000000\""); if (w == 3) s += std::string(" style:border-line-width-") + SIDES[k] + "=\"0.75pt 1pt 0.75pt\""; }
             s += "/>";
         }
         if (l.align) s += std::string("<style:paragraph-properties fo:text-align=\"") + (l.align == LEFT ? "start" : l.align == CENTRE ? "center" : "end") + "\"/>";
-        if (l.bold || l.slope || l.under || l.ink) s += std::string("<style:text-properties") + (l.bold ? " fo:font-weight=\"bold\"" : "") + (l.slope ? " fo:font-style=\"italic\"" : "") + (l.under ? " style:text-underline-style=\"solid\" style:text-underline-width=\"auto\" style:text-underline-color=\"font-color\"" : "") + (l.ink ? " fo:color=\"" + rgb(l.ink) + "\"" : "") + "/>";
+        if (l.bold || l.slope || l.under || l.ink || l.face || l.size) s += std::string("<style:text-properties") + (l.bold ? " fo:font-weight=\"bold\"" : "") + (l.slope ? " fo:font-style=\"italic\"" : "") + (l.under ? " style:text-underline-style=\"solid\" style:text-underline-width=\"auto\" style:text-underline-color=\"font-color\"" : "") + (l.ink ? " fo:color=\"" + rgb(l.ink) + "\"" : "") + (l.size ? " fo:font-size=\"" + half(l.size) + "pt\"" : "") + (l.face ? " fo:font-family=\"'" + escaped(faces[l.face]) + "'\"" : "") + "/>";
         s += "</style:style>";
     }
     s += "</office:automatic-styles><office:body><office:spreadsheet>";
     int n = 0;
     for (auto& tab : tables) {
-        s += "<table:table table:name=\""; Xml::put(s, tab.name); s += "\">";
+        s += "<table:table table:name=\""; Xml::put(s, tab.name); s += "\" table:style-name=\"ta" + n2(int(&tab - tables.data())) + "\"";
+        if (tab.locked) s += " table:protected=\"true\"" + (tab.lockedBy.compare(0, 3, "ods") == 0 ? tab.lockedBy.substr(3) : std::string());
+        s += '>';
         if (!tab.graphs.empty()) { s += "<table:shapes>"; for (auto& g : tab.graphs) { const int t = int(&tab - tables.data()); s += graphfile::frame(*this, t, g, ++graph); graphfile::writeOds(z, *this, t, g, graph); breathe(); } s += "</table:shapes>"; }
         int at = 0;
         auto columns = [&](int k, const std::string& st) { if (k > 0) s += "<table:table-column table:style-name=\"" + st + "\"" + (k > 1 ? " table:number-columns-repeated=\"" + n2(k) + "\"" : "") + "/>"; };
@@ -701,6 +881,11 @@ std::string Book::writeOds(uint32_t when) const {
             s += "</table:table-cell>";
         }
         s += in ? "</table:table-row></table:table>" : "<table:table-row><table:table-cell/></table:table-row></table:table>";
+    }
+    if (!names.empty()) {
+        s += "<table:named-expressions>";
+        for (auto& k : names) { const std::string o = toOds("=" + k.place), at = o.size() > 6 ? escaped(o.substr(5, o.size() - 6)) : ""; s += "<table:named-range table:name=\"" + k.name + "\" table:base-cell-address=\"" + at.substr(0, at.find(":.")) + "\" table:cell-range-address=\"" + at + "\"/>"; }
+        s += "</table:named-expressions>";
     }
     z.add("content.xml", s + "</office:spreadsheet></office:body></office:document-content>");
     return std::move(z.done());

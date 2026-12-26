@@ -75,13 +75,22 @@ int preview(const Document& d, const std::string& date) {
     fill(0, FOOT + 1, W, H - FOOT - 1, 0);
     ui::text(10, FOOT + 1, "Setting out the pages", SMALL);
     pages::breathe = poll;
-    const auto starts = pages::starts(d);
-    const int n = int(starts.size());
+    struct Of : pages::Source {
+        const Document& d; const std::string& date; std::vector<pages::Start> s;
+        Of(const Document& q, const std::string& t) : d(q), date(t), s(pages::starts(q)) { w = d.page.w; h = d.page.h; }
+        int count() const override { return int(s.size()); }
+        void page(int i, pages::Taker& to) const override { pages::lay(d, s[size_t(i)], i + 1, int(s.size()), date, &to); }
+    };
+    return preview(Of(d, date));
+}
+
+int preview(const pages::Source& d) {
+    const int n = d.count();
     Screen s;
     int on = 0, down = 0;
     bool close = false;                              // near enough to read
-    const int tall = FOOT - TOP - 10, wide = std::max(20, d.page.w * tall / d.page.h), each = wide + 14, across = std::max(1, (W - 10) / each);
-    auto one = [&](int i) { pages::lay(d, starts[size_t(i)], i + 1, n, date, &s); };
+    const int tall = FOOT - TOP - 10, wide = std::max(20, d.w * tall / d.h), each = wide + 14, across = std::max(1, (W - 10) / each);
+    auto one = [&](int i) { d.page(i, s); };
     auto draw = [&] {
         fill(0, 0, W, H, 0);
         ui::text(10, 0, "The pages", BOLD);
@@ -92,7 +101,7 @@ int preview(const Document& d, const std::string& date) {
         ui::text(10, FOOT + 1, close ? "Up and down move    Left and right turn the page    Esc for all of them" : "Enter looks closer    Left and right move    Esc when you've seen them", SMALL, 2);
         above = TOP; below = FOOT;
         if (!close) {
-            s.big = tall; s.small = d.page.h;
+            s.big = tall; s.small = d.h;
             const int first = on / across * across, count = std::min(across, n - first), left = (W - count * each + 14) / 2;
             for (int i = 0; i < count; i++) {
                 s.ox = left + i * each; s.oy = TOP + 4;
@@ -102,8 +111,8 @@ int preview(const Document& d, const std::string& date) {
                 poll();
             }
         } else {
-            s.big = W - 40; s.small = d.page.w;
-            const int all = s.px(d.page.h);
+            s.big = W - 40; s.small = d.w;
+            const int all = s.px(d.h);
             down = std::clamp(down, 0, std::max(0, all - (FOOT - TOP) + 12));
             s.ox = 16; s.oy = TOP + 6 - down;
             one(on);
@@ -140,7 +149,7 @@ int preview(const Document& d, const std::string& date) {
             case UP: if (close) down = down ? std::max(0, down - 40) : 0; else on = std::max(0, on - across); break;
             case DOWN: if (close) down += 40; else on = std::min(n - 1, on + across); break;
             case PAGEUP: if (!close) on = std::max(0, on - across); else if (down) down = std::max(0, down - view + 24); else if (on) { on--; down = 100000; } break;
-            case PAGEDOWN: case ' ': if (!close) on = std::min(n - 1, on + across); else if (down + view < s.px(d.page.h)) down += view - 24; else if (on + 1 < n) { on++; down = 0; } break;
+            case PAGEDOWN: case ' ': if (!close) on = std::min(n - 1, on + across); else if (down + view < s.px(d.h)) down += view - 24; else if (on + 1 < n) { on++; down = 0; } break;
             case HOME: on = 0; down = 0; break;
             case END: on = n - 1; down = 0; break;
             default: continue;

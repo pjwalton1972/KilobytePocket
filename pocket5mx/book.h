@@ -16,12 +16,14 @@ struct Book {
     static constexpr size_t MOST = 15000;            // cells
     enum Type : uint8_t { EMPTY, NUMBER, WORDS, TRUTH, WRONG };
     enum Wrong { DIVIDE = 1, VALUE, REFERENCE, NAME, NUMERIC, MISSING, ROUND_AND_ROUND };
-    enum Format : uint8_t { PLAIN, FIXED, POUNDS, DOLLARS, EUROS, PERCENT, DATE, TIME };        // FIXED has commas in its thousands
+    enum Format : uint8_t { PLAIN, FIXED, POUNDS, DOLLARS, EUROS, PERCENT, DATE, TIME, SCIENCE, HIDDEN };        // FIXED has commas in its thousands. A DATE's places are which way it's written
     enum Align : uint8_t { USUAL, LEFT, CENTRE, RIGHT };
 
     struct Look {
         uint8_t format = PLAIN, places = 2, align = USUAL; bool bold = false, slope = false, under = false;
         uint8_t shade = 0, ink = 0;                  // in colours: 0 for none, and for black
+        uint8_t face = 0, size = 0;                  // in faces, and in half points. 0: the usual
+        bool open = false;                           // it can be changed even when the table's locked
         uint8_t lines = 0;                           // round it. Two bits each for the top, left, bottom and right: none, thin, thick, double
         bool operator==(const Look&) const = default;
     };
@@ -63,16 +65,35 @@ struct Book {
     struct Range { int t = 0, r0 = 0, c0 = 0, r1 = 0, c1 = 0; int size() const { return (r1 - r0 + 1) * (c1 - c0 + 1); } int row(int i) const { return r0 + i / (c1 - c0 + 1); } int column(int i) const { return c0 + i % (c1 - c0 + 1); } };
     static std::vector<int32_t> colours;             // the ones that there are looks with. The first's none
     static uint8_t colour(int32_t c);
+    static std::vector<std::string> faces;           // fonts, in the same way
+    static uint8_t face(const std::string& name);
+    static bool sized;                               // whether anything might have letters of another size
+    std::string usualFace = "Calibri"; uint8_t usualSize = 22;
+    // How it goes on paper. Sizes are in 20ths of a point, and the paper's the right way up whichever way the table goes on it.
+    struct Paper {
+        int w = 11906, h = 16838, top = 1080, right = 1008, bottom = 1080, left = 1008;
+        bool wide = false, grid = false, heads = false, fit = false;            // turned round; the lines between cells; A, B, C and 1, 2, 3; all its columns on one page
+        std::string over, under;                     // the top and bottom of each page, as Excel has them: &L, &C and &R, then &P, &N, &D, &A, &F
+        bool operator==(const Paper&) const = default;
+    };
+    struct Name { std::string name, place; };
+    std::vector<Name> names;                         // for places
+    int named(std::string_view name) const;          // which, or -1
+    static bool canName(std::string_view name);
+    void rename(int which, const std::string& name); // the sums that use it too. "" takes it away
+    void readAgain();                                // every formula, and works it all out
     struct Table {
         std::string name;
         std::map<uint32_t, Cell> cells;              // down each column in turn
         std::map<int, uint16_t> widths;              // in letters, times ten, where they aren't the usual
         int stillRows = 0, stillColumns = 0;         // that stay in sight
         std::vector<Graph> graphs;
+        Paper paper;
+        bool locked = false; std::string lockedBy;   // lockedBy: what the file says of its password, if it has one, and what it's from
         const Cell* at(int r, int c) const { auto i = cells.find(key(r, c)); return i == cells.end() ? nullptr : &i->second; }
         void size(int& rows, int& columns) const;
     };
-    static constexpr int USUAL_WIDTH = 90;
+    static constexpr int USUAL_WIDTH = 96;
     std::vector<Table> tables;                       // always at least one
     std::string lost;                                // what was in the file that can't be here
     static double today;                             // and the time, as a number of days
@@ -110,6 +131,7 @@ struct Book {
     bool reads(int t, std::string_view formula) const;                     // whether it makes sense
     void prepare(int t, Cell& c) const;              // reads its formula, from its text
 
+    static std::string partOf(const std::string& paper, char side);        // what a Paper has at the left, the middle or the right
     enum Kind { XLSX, ODS, CSV, OTHER };
     static Kind kindOf(const std::string& name);
     const char* read(const std::string& file, Kind kind);
@@ -124,6 +146,7 @@ private:
     void settleAll();
     void settle(int t, uint32_t k);
     void work(int t, Cell& c, uint32_t k);
+    void tidyNames();
     const char* readXlsx(const std::string& file);
     const char* readOds(const std::string& file);
     std::string writeXlsx(uint32_t when) const;

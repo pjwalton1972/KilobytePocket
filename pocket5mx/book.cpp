@@ -96,7 +96,9 @@ template <class F> std::string rewrite(std::string_view s, F f) {
 enum What : uint8_t { NUM, STR, BOOL, ERR, AREA, NONE_, CALL, NEG, PCT, ADD, SUB, MUL, DIV, POW, JOIN, EQ, NE, LT, GT, LE, GE };
 #define FUNCTIONS(F) F(SUM) F(AVERAGE) F(MIN) F(MAX) F(COUNT) F(COUNTA) F(COUNTBLANK) F(PRODUCT) F(MEDIAN) F(STDEV) F(IF) F(IFERROR) F(AND) F(OR) F(NOT) F(ROUND) F(ROUNDUP) F(ROUNDDOWN) F(INT) F(TRUNC) F(ABS) F(SIGN) F(SQRT) F(MOD) F(POWER) F(PI) F(EXP) F(LN) F(LOG) F(LOG10) \
     F(SIN) F(COS) F(TAN) F(ASIN) F(ACOS) F(ATAN) F(RADIANS) F(DEGREES) F(RAND) F(LEN) F(LEFT) F(RIGHT) F(MID) F(UPPER) F(LOWER) F(TRIM) F(CONCATENATE) F(CONCAT) F(FIND) F(SEARCH) F(SUBSTITUTE) F(REPT) F(VALUE) F(TODAY) F(NOW) F(DATE) F(TIME) F(YEAR) F(MONTH) F(DAY) F(WEEKDAY) F(HOUR) F(MINUTE) \
-    F(SUMIF) F(COUNTIF) F(AVERAGEIF) F(VLOOKUP) F(HLOOKUP) F(INDEX) F(MATCH) F(CHOOSE) F(ROW) F(COLUMN) F(ROWS) F(COLUMNS) F(ISBLANK) F(ISNUMBER) F(ISTEXT) F(ISERROR) F(PMT) F(FV) F(PV) F(LARGE) F(SMALL) F(RANK) F(SUMPRODUCT) F(TRUE) F(FALSE) F(NA)
+    F(SUMIF) F(COUNTIF) F(AVERAGEIF) F(VLOOKUP) F(HLOOKUP) F(INDEX) F(MATCH) F(CHOOSE) F(ROW) F(COLUMN) F(ROWS) F(COLUMNS) F(ISBLANK) F(ISNUMBER) F(ISTEXT) F(ISERROR) F(PMT) F(FV) F(PV) F(LARGE) F(SMALL) F(RANK) F(SUMPRODUCT) F(TRUE) F(FALSE) F(NA) \
+    F(VAR) F(VARP) F(STDEVP) F(SUMSQ) F(GEOMEAN) F(MODE) F(NPV) F(IRR) F(COUNTIFS) F(SUMIFS) F(AVERAGEIFS) F(XLOOKUP) F(IFNA) F(ISNA) F(ISEVEN) F(ISODD) F(XOR) F(SWITCH) F(IFS) F(TEXTJOIN) F(PROPER) F(EXACT) F(REPLACE) F(CHAR) F(CODE) F(FIXED) F(DATEVALUE) \
+    F(ATAN2) F(SINH) F(COSH) F(TANH) F(FACT) F(COMBIN) F(PERMUT) F(GCD) F(LCM) F(CEILING) F(FLOOR) F(MROUND) F(ODD) F(EVEN) F(QUOTIENT) F(RANDBETWEEN) F(SECOND) F(DAYS) F(EDATE) F(EOMONTH) F(WEEKNUM) F(NPER) F(RATE) F(SLN) F(SYD) F(DDB)
 enum Function : uint16_t {
 #define F(n) F_##n,
     FUNCTIONS(F)
@@ -122,6 +124,17 @@ Takes takes(int f) {
         case F_MID: case F_DATE: case F_TIME: return {3, 3};
         case F_VLOOKUP: case F_HLOOKUP: case F_SUBSTITUTE: return {3, 4};
         case F_PMT: case F_FV: case F_PV: return {3, 5};
+        case F_ISNA: case F_ISEVEN: case F_ISODD: case F_PROPER: case F_CHAR: case F_CODE: case F_DATEVALUE: case F_SINH: case F_COSH: case F_TANH: case F_FACT: case F_ODD: case F_EVEN: case F_SECOND: return {1, 1};
+        case F_IFNA: case F_EXACT: case F_ATAN2: case F_COMBIN: case F_PERMUT: case F_MROUND: case F_QUOTIENT: case F_RANDBETWEEN: case F_DAYS: case F_EDATE: case F_EOMONTH: case F_IFS: return {2, uint8_t(f == F_IFS ? 200 : 2)};
+        case F_CEILING: case F_FLOOR: case F_WEEKNUM: case F_IRR: case F_FIXED: return {1, uint8_t(f == F_FIXED ? 3 : 2)};
+        case F_COUNTIFS: case F_NPV: return {2, 200};
+        case F_SUMIFS: case F_AVERAGEIFS: case F_SWITCH: case F_TEXTJOIN: return {3, 200};
+        case F_XLOOKUP: return {3, 4};
+        case F_REPLACE: case F_SYD: return {4, 4};
+        case F_NPER: return {3, 5};
+        case F_RATE: return {3, 6};
+        case F_SLN: return {3, 3};
+        case F_DDB: return {4, 5};
         default: return {1, 200};
     }
 }
@@ -201,9 +214,17 @@ struct Reader {
         while (i < s.size() && (isLetter(s[i]) || isDigit(s[i]) || s[i] == '.' || s[i] == '_')) n += upper(s[i++]);
         if (n.empty()) { bad = true; return; }
         if (n.compare(0, 6, "_XLFN.") == 0) n.erase(0, 6);
-        if (n == "STDEV.S") n = "STDEV";
-        if (n == "RANK.EQ") n = "RANK";
-        if (look() != '(') { if (n == "TRUE" || n == "FALSE") op(BOOL, n == "TRUE"); else bad = true; return; }
+        static const char* const SAME[][2] = {{"STDEV.S", "STDEV"}, {"RANK.EQ", "RANK"}, {"STDEV.P", "STDEVP"}, {"VAR.S", "VAR"}, {"VAR.P", "VARP"}, {"MODE.SNGL", "MODE"}, {"CEILING.MATH", "CEILING"}, {"FLOOR.MATH", "FLOOR"}};
+        for (auto& k : SAME) if (n == k[0]) n = k[1];
+        if (look() != '(') {
+            if (n == "TRUE" || n == "FALSE") { op(BOOL, n == "TRUE"); return; }
+            const int k = book.named(n);
+            B::Range q;
+            if (k < 0 || !book.range(table, book.names[size_t(k)].place, q)) { bad = true; return; }
+            op(AREA, 0, uint16_t(f.areas.size()));
+            f.areas.push_back({int16_t(q.t), uint16_t(q.r0), uint16_t(q.r1), uint8_t(q.c0), uint8_t(q.c1), q.size() == 1});
+            return;
+        }
         i++;
         int id = 0;
         while (id < FUNCTION_COUNT && n != NAMES[id]) id++;
@@ -220,7 +241,7 @@ struct Reader {
         }
         const Takes k = takes(id);
         if (count < k.least || count > k.most) { bad = true; return; }
-        if (id == F_TODAY || id == F_NOW || id == F_RAND) f.today = true;
+        if (id == F_TODAY || id == F_NOW || id == F_RAND || id == F_RANDBETWEEN) f.today = true;
         op(CALL, 0, uint16_t(id), uint8_t(count));
     }
 };
@@ -388,7 +409,71 @@ struct Worker {
                 if (k.n < 1 || k.n > double(l.size())) return wrong(B::NUMERIC);
                 return num(id == F_SMALL ? l[size_t(k.n) - 1] : l[l.size() - size_t(k.n)]);
             }
-            case F_STDEV: { double t = 0, q = 0; int k = 0; if (!numbers(a, n, w, [&](double x) { k++; const double d = x - t; t += d / k; q += d * (x - t); })) return w; return k > 1 ? num(std::sqrt(q / (k - 1))) : wrong(B::DIVIDE); }
+            case F_STDEV: case F_STDEVP: case F_VAR: case F_VARP: { double t = 0, q = 0; int k = 0; if (!numbers(a, n, w, [&](double x) { k++; const double d = x - t; t += d / k; q += d * (x - t); })) return w; const int by = id == F_STDEV || id == F_VAR ? k - 1 : k; return by > 0 ? num(id == F_STDEV || id == F_STDEVP ? std::sqrt(q / by) : q / by) : wrong(B::DIVIDE); }
+            case F_SUMSQ: { double t = 0; return numbers(a, n, w, [&](double x) { t += x * x; }) ? num(t) : w; }
+            case F_GEOMEAN: { double t = 0; int k = 0; bool low = false; if (!numbers(a, n, w, [&](double x) { if (x <= 0) low = true; else t += std::log(x); k++; })) return w; return low || !k ? wrong(B::NUMERIC) : num(std::exp(t / k)); }
+            case F_GCD: case F_LCM: { double t = id == F_GCD ? 0 : 1; bool low = false; auto gcd = [](double x, double y) { while (y > 0) { const double z = std::fmod(x, y); x = y; y = z; } return x; }; if (!numbers(a, n, w, [&](double x) { x = std::floor(x); if (x < 0 || x > 9e15) { low = true; return; } if (id == F_GCD) t = gcd(t, x); else t = x > 0 && t > 0 ? t / gcd(t, x) * x : 0; })) return w; return low || t > 9e15 ? wrong(B::NUMERIC) : num(t); }
+            case F_MODE: {
+                std::vector<double> l;
+                if (!numbers(a, n, w, [&](double x) { l.push_back(x); })) return w;
+                int most = 1; double is = 0;
+                std::vector<double> o = l;
+                std::sort(o.begin(), o.end());
+                for (double x : l) if (const int k = int(std::upper_bound(o.begin(), o.end(), x) - std::lower_bound(o.begin(), o.end(), x)); k > most) { most = k; is = x; }
+                return most > 1 ? num(is) : wrong(B::MISSING);
+            }
+            case F_NPV: { const V p = number(a[0]); if (p.type == B::WRONG) return p; if (p.n == -1) return wrong(B::DIVIDE); double t = 0, by = 1; return numbers(a + 1, n - 1, w, [&](double x) { by *= 1 + p.n; t += x / by; }) ? num(t) : w; }
+            case F_IRR: {
+                std::vector<double> l;
+                if (!numbers(a, 1, w, [&](double x) { l.push_back(x); })) return w;
+                auto worth = [&](double p) { double t = 0; for (size_t i = l.size(); i--;) t = t / (1 + p) + l[i]; return t; };
+                // Where it crosses nothing, looked for outwards from none, then closed in on.
+                double lo = 0, hi = 0;
+                bool found = false;
+                for (double s = 0.01; s < 100 && !found; s *= 1.6) { if (worth(hi) * worth(s) <= 0) { lo = hi; hi = s; found = true; } else if (s < 0.98 && worth(lo) * worth(-s) <= 0) { hi = lo; lo = -s; found = true; } else { hi = s; if (s < 0.98) lo = -s; } }
+                if (!found || l.size() < 2) return wrong(B::NUMERIC);
+                for (int i = 0; i < 60; i++) { const double m = (lo + hi) / 2; if (worth(lo) * worth(m) <= 0) hi = m; else lo = m; }
+                return num((lo + hi) / 2);
+            }
+            case F_COUNTIFS: case F_SUMIFS: case F_AVERAGEIFS: {
+                const int first = id == F_COUNTIFS ? 0 : 1;
+                if ((n - first) & 1) return wrong(B::VALUE);
+                std::vector<Test> t;
+                const B::Area* r = nullptr;
+                for (int i = 0; i < n; i += i < first ? 1 : 2) { if (a[i].area < 0) return wrong(B::VALUE); const B::Area& q = area(a[i]); if (!r) r = &q; else if (q.r1 - q.r0 != r->r1 - r->r0 || q.c1 - q.c0 != r->c1 - r->c0) return wrong(B::VALUE); if (i >= first) { const V c = one(a[i + 1]); if (c.type == B::WRONG) return c; t.push_back(test(c)); } }
+                double total = 0; int k = 0;
+                each(area(a[0]), [&](const B::Cell& c, uint32_t at) {
+                    const int down = B::rowOf(at) - r->r0, along = B::columnOf(at) - r->c0;
+                    for (size_t i = 0; i < t.size(); i++) if (!passes(t[i], of(first + int(i) * 2 ? cell(area(a[first + int(i) * 2]), down, along) : &c))) return true;
+                    if (!first) k++; else if (c.type == B::NUMBER) { total += c.n; k++; }
+                    return true;
+                });
+                return id == F_COUNTIFS ? num(k) : id == F_SUMIFS ? num(total) : k ? num(total / k) : wrong(B::DIVIDE);
+            }
+            case F_XLOOKUP: {
+                const V x = one(a[0]);
+                if (x.type == B::WRONG) return x;
+                if (a[1].area < 0 || a[2].area < 0) return wrong(B::VALUE);
+                const B::Area &r = area(a[1]), &q = area(a[2]);
+                const bool down = r.c0 == r.c1;
+                int found = -1;
+                each(r, [&](const B::Cell& c, uint32_t at) { const V v = of(&c); if (v.type != x.type || (x.type == B::WORDS ? compare(v.s, x.s) != 0 : v.n != x.n)) return true; found = down ? B::rowOf(at) - r.r0 : B::columnOf(at) - r.c0; return false; });
+                if (found < 0) return n > 3 ? filled(one(a[3])) : wrong(B::MISSING);
+                return found > (down ? q.r1 - q.r0 : q.c1 - q.c0) ? wrong(B::VALUE) : filled(of(down ? cell(q, found, 0) : cell(q, 0, found)));
+            }
+            case F_IFNA: { const V v = one(a[0]); return filled(v.type == B::WRONG && int(v.n) == B::MISSING ? one(a[1]) : v); }
+            case F_ISNA: { const V v = one(a[0]); return truth(v.type == B::WRONG && int(v.n) == B::MISSING); }
+            case F_XOR: { int k = 0; auto see = [&](const V& v) { if (v.type == B::NUMBER || v.type == B::TRUTH) k += v.n != 0; else if (v.type == B::WRONG) w = v; }; for (int i = 0; i < n; i++) if (a[i].area >= 0) each(area(a[i]), [&](const B::Cell& c, uint32_t) { see(of(&c)); return true; }); else see(a[i]); return w.type == B::WRONG ? w : truth(k & 1); }
+            case F_IFS: for (int i = 0; i + 1 < n; i += 2) { const V c = one(a[i]); if (c.type == B::WRONG) return c; if (c.type != B::WORDS && c.n != 0) return filled(one(a[i + 1])); } return wrong(B::MISSING);
+            case F_SWITCH: { const V x = one(a[0]); if (x.type == B::WRONG) return x; for (int i = 1; i + 1 < n; i += 2) if (!order(x, one(a[i]))) return filled(one(a[i + 1])); return n & 1 ? wrong(B::MISSING) : filled(one(a[n - 1])); }
+            case F_TEXTJOIN: {
+                const std::string by = asWords(one(a[0])); const V skip = one(a[1]);
+                std::string s; bool any = false;
+                auto put = [&](const V& v) { if (v.type == B::WRONG) { w = v; return false; } const std::string t = asWords(v); if (t.empty() && skip.n != 0) return true; if (any) s += by; any = true; s += t; return s.size() < 2000; };
+                for (int i = 2; i < n; i++) if (a[i].area >= 0) { const B::Area& r = area(a[i]); for (int k = 0; k <= r.r1 - r.r0; k++) for (int m = 0; m <= r.c1 - r.c0; m++) { const B::Cell* c = cell(r, k, m); if (!c) { if (skip.n != 0) continue; } if (!put(of(c))) return w.type == B::WRONG ? w : words(s); } } else if (!put(a[i])) break;
+                return w.type == B::WRONG ? w : words(s.substr(0, 2000));
+            }
+            case F_EXACT: { const V x = one(a[0]), y = one(a[1]); if (x.type == B::WRONG) return x; if (y.type == B::WRONG) return y; return truth(asWords(x) == asWords(y)); }
             case F_COUNT: case F_COUNTA: case F_COUNTBLANK: {
                 int k = 0;
                 for (int i = 0; i < n; i++) {
@@ -506,12 +591,15 @@ struct Worker {
             case F_NOW: return num(B::today);
         }
         // Those that want words first.
-        if (id == F_LEN || id == F_LEFT || id == F_RIGHT || id == F_MID || id == F_UPPER || id == F_LOWER || id == F_TRIM || id == F_FIND || id == F_SEARCH || id == F_SUBSTITUTE || id == F_REPT || id == F_VALUE) {
+        if (id == F_LEN || id == F_LEFT || id == F_RIGHT || id == F_MID || id == F_UPPER || id == F_LOWER || id == F_TRIM || id == F_FIND || id == F_SEARCH || id == F_SUBSTITUTE || id == F_REPT || id == F_VALUE || id == F_PROPER || id == F_REPLACE || id == F_CODE || id == F_DATEVALUE) {
             const V v = one(a[0]);
             if (v.type == B::WRONG) return v;
             std::string s = asWords(v);
             auto starts = [](const std::string& t) { std::vector<size_t> l; for (size_t i = 0; i < t.size(); i++) if ((uint8_t(t[i]) & 0xC0) != 0x80) l.push_back(i); l.push_back(t.size()); return l; };
             if (id == F_VALUE) return number(v);
+            if (id == F_DATEVALUE) { double t; B::Look l; return B::number(s, t, &l) && l.format == B::DATE ? num(std::floor(t)) : wrong(B::VALUE); }
+            if (id == F_CODE) { if (s.empty()) return wrong(B::VALUE); const uint8_t c = uint8_t(s[0]); return num(c < 0x80 || s.size() < 2 ? c : (c & 0x1F) << 6 | (uint8_t(s[1]) & 0x3F)); }
+            if (id == F_PROPER) { bool in = false; for (char& c : s) { if (isLetter(c)) { c = char(in ? c | 32 : c & ~32); in = true; } else in = uint8_t(c) >= 0x80 || c == '\''; } return words(s); }
             if (id == F_UPPER || id == F_LOWER) { for (char& c : s) if (isLetter(c)) c = char(id == F_UPPER ? c & ~32 : c | 32); return words(s); }
             if (id == F_TRIM) { std::string o; for (char c : s) if (c != ' ' || (!o.empty() && o.back() != ' ')) o += c; while (!o.empty() && o.back() == ' ') o.pop_back(); return words(o); }
             if (id == F_FIND || id == F_SEARCH) {
@@ -534,6 +622,14 @@ struct Worker {
                 return words(o);
             }
             if (id == F_LEN) return num(double(starts(s).size()) - 1);
+            if (id == F_REPLACE) {
+                const V from = number(a[1]), many = number(a[2]), with = one(a[3]);
+                for (const V* k : {&from, &many, &with}) if (k->type == B::WRONG) return *k;
+                if (from.n < 1 || many.n < 0) return wrong(B::VALUE);
+                const auto l = starts(s);
+                const size_t i = size_t(std::min(from.n - 1, double(l.size() - 1))), e = size_t(std::min(double(i) + many.n, double(l.size() - 1)));
+                return words((s.substr(0, l[i]) + asWords(with) + s.substr(l[e])).substr(0, 2000));
+            }
             const V k = n > 1 ? number(a[1]) : num(1), m = n > 2 ? number(a[2]) : num(0);
             if (k.type == B::WRONG) return k;
             if (m.type == B::WRONG) return m;
@@ -548,8 +644,8 @@ struct Worker {
             return words(s.substr(l[i], l[e] - l[i]));
         }
         // And the rest want numbers.
-        double x[5] = {};
-        for (int i = 0; i < n && i < 5; i++) { const V v = number(a[i]); if (v.type == B::WRONG) return v; x[i] = v.n; }
+        double x[6] = {};
+        for (int i = 0; i < n && i < 6; i++) { const V v = number(a[i]); if (v.type == B::WRONG) return v; x[i] = v.n; }
         const double p = x[0];
         int y, m, d;
         switch (id) {
@@ -584,6 +680,43 @@ struct Worker {
             case F_WEEKDAY: { if (p < 0) return wrong(B::NUMERIC); const int k = int(std::fmod(std::floor(p) + 6, 7)); return num(n > 1 && x[1] == 2 ? (k + 6) % 7 + 1 : n > 1 && x[1] == 3 ? (k + 6) % 7 : k + 1); }      // Sunday's 1
             case F_HOUR: return num(std::floor(std::fmod(std::fmod(p, 1) * 24 + 1e-9, 24)));
             case F_MINUTE: return num(std::floor(std::fmod(std::fmod(p, 1) * 1440 + 1e-7, 60)));
+            case F_SECOND: return num(std::floor(std::fmod(std::fmod(p, 1) * 86400 + 1e-5, 60)));
+            case F_ISEVEN: case F_ISODD: return truth((std::fmod(std::floor(std::fabs(p)), 2) != 0) == (id == F_ISODD));
+            case F_ATAN2: return p == 0 && x[1] == 0 ? wrong(B::DIVIDE) : num(std::atan2(x[1], p));
+            case F_SINH: return num(std::sinh(p));
+            case F_COSH: return num(std::cosh(p));
+            case F_TANH: return num(std::tanh(p));
+            case F_FACT: { if (p < 0 || p > 170) return wrong(B::NUMERIC); double t = 1; for (int i = 2; i <= int(p); i++) t *= i; return num(t); }
+            case F_COMBIN: case F_PERMUT: { const double k = std::floor(x[1]), m2 = std::floor(p); if (k < 0 || m2 < k || m2 > 1e9) return wrong(B::NUMERIC); const double j = id == F_COMBIN ? std::min(k, m2 - k) : k; if (j > 1100) return wrong(B::NUMERIC); double t = 1; for (int i = 1; i <= int(j); i++) t = id == F_COMBIN ? t * (m2 - j + i) / i : t * (m2 - i + 1); return num(id == F_COMBIN && t < 1e15 ? std::floor(t + 0.5) : t); }
+            case F_CEILING: case F_FLOOR: { const double k = n > 1 ? std::fabs(x[1]) : 1; if (k == 0) return num(0); const double q = p / k, e = std::fabs(q) * 1e-15; return num((id == F_CEILING ? std::ceil(q - e) : std::floor(q + e)) * k); }
+            case F_MROUND: return x[1] == 0 ? num(0) : num(roundTo(p / x[1], 0) * x[1]);
+            case F_ODD: case F_EVEN: { double q = std::ceil(std::fabs(p)); if ((std::fmod(q, 2) != 0) != (id == F_ODD)) q++; return num(p < 0 ? -q : q); }
+            case F_QUOTIENT: return x[1] == 0 ? wrong(B::DIVIDE) : num(std::trunc(p / x[1]));
+            case F_RANDBETWEEN: { const double a0 = std::ceil(p), b0 = std::floor(x[1]); return b0 < a0 ? wrong(B::NUMERIC) : num(std::min(b0, a0 + std::floor(rand() / (double(RAND_MAX) + 1) * (b0 - a0 + 1)))); }
+            case F_CHAR: return p < 1 || p > 255 ? wrong(B::VALUE) : words(p < 128 ? std::string(1, char(p)) : std::string{char(0xC0 | int(p) >> 6), char(0x80 | (int(p) & 63))});
+            case F_FIXED: { B::Look l; l.format = B::FIXED; l.places = uint8_t(std::clamp(n > 1 ? x[1] : 2.0, 0.0, 9.0)); std::string s = B::showNumber(p, l); if (n > 2 && x[2] != 0) std::erase(s, ','); return words(s); }
+            case F_DAYS: return num(std::floor(p) - std::floor(x[1]));
+            case F_EDATE: case F_EOMONTH: {
+                if (p < 0 || p > 2900000 || std::fabs(x[1]) > 100000) return wrong(B::NUMERIC);
+                B::date(p, y, m, d);
+                const int month = y * 12 + m - 1 + int(x[1]), last = int(B::days((month + 1) / 12, (month + 1) % 12 + 1, 1) - B::days(month / 12, month % 12 + 1, 1));
+                return num(B::days(month / 12, month % 12 + 1, 1) + (id == F_EDATE ? std::min(d, last) : last) - 1);
+            }
+            case F_WEEKNUM: { if (p < 0 || p > 2900000) return wrong(B::NUMERIC); B::date(p, y, m, d); const double first = B::days(y, 1, 1); const int k = int(std::fmod(first + (n > 1 && x[1] == 2 ? 5 : 6), 7)); return num(std::floor((std::floor(p) - first + k) / 7) + 1); }
+            case F_SLN: return x[2] == 0 ? wrong(B::DIVIDE) : num((p - x[1]) / x[2]);
+            case F_SYD: return x[2] <= 0 || x[3] < 1 || x[3] > x[2] ? wrong(B::NUMERIC) : num((p - x[1]) * (x[2] - x[3] + 1) * 2 / (x[2] * (x[2] + 1)));
+            case F_DDB: { const double by = n > 4 ? x[4] : 2; if (x[2] <= 0 || x[3] < 1 || x[3] > x[2] || x[2] > 10000) return wrong(B::NUMERIC); double left = p, t = 0; for (int i = 0; i < int(x[3]); i++) { t = std::max(0.0, std::min(left * by / x[2], left - x[1])); left -= t; } return num(t); }
+            case F_NPER: { const double r = p, pay = x[1] * (1 + r * (n > 4 && x[4] != 0)); if (r == 0) return x[1] == 0 ? wrong(B::DIVIDE) : num(-(x[2] + x[3]) / x[1]); const double q = (pay - x[3] * r) / (pay + x[2] * r); return q <= 0 ? wrong(B::NUMERIC) : num(std::log(q) / std::log(1 + r)); }
+            case F_RATE: {
+                const double k = p, late = n > 4 && x[4] != 0;
+                if (k <= 0) return wrong(B::NUMERIC);
+                auto left = [&](double r) { if (std::fabs(r) < 1e-9) return x[2] + x[1] * k + x[3]; const double g = std::pow(1 + r, k); return x[2] * g + x[1] * (1 + r * late) * (g - 1) / r + x[3]; };
+                double lo = 0, hi = 0; bool found = false;
+                for (double s = 0.001; s < 100 && !found; s *= 1.5) { if (left(hi) * left(s) <= 0 && std::isfinite(left(s))) { lo = hi; hi = s; found = true; } else if (s < 0.99 && left(lo) * left(-s) <= 0) { hi = lo; lo = -s; found = true; } else { hi = s; if (s < 0.99) lo = -s; } }
+                if (!found) return wrong(B::NUMERIC);
+                for (int i = 0; i < 60; i++) { const double q = (lo + hi) / 2; if (left(lo) * left(q) <= 0) hi = q; else lo = q; }
+                return num((lo + hi) / 2);
+            }
             case F_PMT: case F_FV: case F_PV: {
                 const double r = p, k = x[1], late = 1 + r * (n > 4 && x[4] != 0);
                 if (k == 0) return wrong(B::NUMERIC);
@@ -657,7 +790,7 @@ Book::Cell Book::Cell::copy() const {
     if (formula) { c.formula = std::make_unique<Formula>(*formula); c.state = 1; }
     return c;
 }
-void Book::fresh() { tables.clear(); tables.emplace_back(); tables[0].name = "Sheet1"; lost.clear(); }
+void Book::fresh() { tables.clear(); tables.emplace_back(); tables[0].name = "Sheet1"; lost.clear(); names.clear(); usualFace = "Calibri"; usualSize = 22; }
 size_t Book::count() const { size_t n = 0; for (auto& t : tables) n += t.cells.size(); return n; }
 int Book::tableOf(std::string_view n) const { for (size_t i = 0; i < tables.size(); i++) if (!compare(tables[i].name, n)) return int(i); return -1; }
 
@@ -720,7 +853,7 @@ void Book::enter(int t, int r, int c, std::string_view s) {
         if (n.look.format == PLAIN) {
             const bool count = n.text.compare(0, 6, "=COUNT") == 0;
             if (n.formula && !count) for (auto& a : n.formula->areas) if (const Cell* x = tables[size_t(a.table)].at(a.r0, a.c0); x && x->look.format != PLAIN) { n.look.format = x->look.format; n.look.places = x->look.places; break; }
-            if (n.text.compare(0, 6, "=TODAY") == 0 || n.text.compare(0, 6, "=DATE(") == 0) n.look.format = DATE;
+            if (n.text.compare(0, 6, "=TODAY") == 0 || n.text.compare(0, 6, "=DATE(") == 0) { n.look.format = DATE; n.look.places = 0; }
         }
     }
     else if (s[0] == '\'') { n.type = WORDS; n.text = std::string(s.substr(1)); if (n.text.empty()) n.type = EMPTY; }
@@ -865,6 +998,8 @@ void Book::insert(int t, bool rows, int at, int n) {
     workOut();
 }
 template <class F> void Book::everyPlace(F f) {
+    for (auto& n : names) n.place = rewrite(n.place, [&](Place& p) { return f(p, 0); });
+    std::erase_if(names, [](const Name& n) { return n.place == "#REF!"; });
     for (size_t k = 0; k < tables.size(); k++) {
         auto each = [&](Place& p) { return f(p, k); };
         for (auto& [key, c] : tables[k].cells) if (c.isFormula()) { std::string w = rewrite(c.text, each); if (w != c.text || c.formula) { c.text = std::move(w); prepare(int(k), c); } }
@@ -878,6 +1013,34 @@ template <class F> void Book::everyPlace(F f) {
             for (auto& s : g.series) { if (s.labels == "#REF!") s.labels.clear(); if (s.name == "#REF!") s.name.clear(); }
         }
     }
+}
+int Book::named(std::string_view n) const { for (size_t i = 0; i < names.size(); i++) if (!compare(names[i].name, n)) return int(i); return -1; }
+bool Book::canName(std::string_view n) {
+    if (n.empty() || n.size() > 60 || !(isLetter(n[0]) || n[0] == '_') || !compare(n, "TRUE") || !compare(n, "FALSE") || !compare(n, "R") || !compare(n, "C")) return false;
+    size_t letters = 0, i = 0;
+    for (char c : n) if (!isLetter(c) && !isDigit(c) && c != '_' && c != '.') return false;
+    while (letters < n.size() && isLetter(n[letters])) letters++;
+    for (i = letters; i < n.size() && isDigit(n[i]); i++) {}
+    return !(i == n.size() && letters < 4 && i > letters);       // it'd be a cell, here or in Excel
+}
+void Book::readAgain() { for (size_t k = 0; k < tables.size(); k++) for (auto& [key, c] : tables[k].cells) if (c.isFormula()) { const bool kept = c.kept; prepare(int(k), c); if (kept && c.formula) c.kept = false; } workOut(); }
+void Book::rename(int which, const std::string& to) {
+    const std::string was = names[size_t(which)].name;
+    if (to.empty()) names.erase(names.begin() + which); else names[size_t(which)].name = to;
+    if (!to.empty()) for (auto& t : tables) for (auto& [key, c] : t.cells) if (c.isFormula()) {
+        std::string o;
+        const std::string& s = c.text;
+        for (size_t i = 0; i < s.size();) {          // each word that's it, outside quotes
+            if (s[i] == '"' || s[i] == '\'') { const size_t e = std::min(s.find(s[i], i + 1), s.size() - 1); o += s.substr(i, e - i + 1); i = e + 1; continue; }
+            size_t e = i;
+            while (e < s.size() && (isLetter(s[e]) || isDigit(s[e]) || s[e] == '_' || s[e] == '.')) e++;
+            if (e == i) { o += s[i++]; continue; }
+            o += e < s.size() && (s[e] == '(' || s[e] == '!') ? s.substr(i, e - i) : !compare(std::string_view(s).substr(i, e - i), was) ? to : s.substr(i, e - i);
+            i = e;
+        }
+        c.text = std::move(o);
+    }
+    readAgain();
 }
 void Book::addTable(const std::string& n) { tables.emplace_back(); tables.back().name = n; }
 void Book::removeTable(int t) {
@@ -918,6 +1081,9 @@ std::string Book::wordsOf(int t, const std::string& name) const {
     return s;
 }
 std::vector<int32_t> Book::colours{-1};
+bool Book::sized = false;
+std::vector<std::string> Book::faces{""};
+uint8_t Book::face(const std::string& n) { if (n.empty()) return 0; for (size_t i = 1; i < faces.size(); i++) if (faces[i] == n) return uint8_t(i); if (faces.size() > 60) return 0; faces.push_back(n); return uint8_t(faces.size() - 1); }
 uint8_t Book::colour(int32_t c) {
     if (c < 0) return 0;
     size_t best = 1; int off = 1 << 30;
@@ -1025,9 +1191,19 @@ std::string Book::showNumber(double n, const Look& l) {
         if (n < 0 || n > 2900000) return "#####";
         int y, m, d;
         date(n, y, m, d);
-        snprintf(s, sizeof s, "%d %s %d", d, M[m - 1], y);
+        static const char* const LONG[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
+        static const char* const WEEK[] = {"Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"};
+        switch (l.places) {
+            case 1: snprintf(s, sizeof s, "%02d/%02d/%d", d, m, y); break;
+            case 2: snprintf(s, sizeof s, "%d %s %d", d, LONG[m - 1], y); break;
+            case 3: snprintf(s, sizeof s, "%s %d", M[m - 1], y); break;
+            case 4: snprintf(s, sizeof s, "%s %d %s", WEEK[int(std::fmod(std::floor(n), 7))], d, M[m - 1]); break;
+            default: snprintf(s, sizeof s, "%d %s %d", d, M[m - 1], y);
+        }
         return s;
     }
+    if (l.format == HIDDEN) return "";
+    if (l.format == SCIENCE) { snprintf(s, sizeof s, "%.*E", std::min<int>(l.places, 9), n); return s; }
     if (l.format == TIME && !(std::fabs(n) < 1e6)) return "#####";
     if (l.format == TIME) { const int m = int(std::fmod(std::fabs(n), 1) * 1440 + 0.5), h = int(std::floor(std::fabs(n))) * 24 + m / 60; snprintf(s, sizeof s, "%02d:%02d", h > 24 && n > 1000 ? h % 24 : h, m % 60); return s; }
     if (l.format == PERCENT) n *= 100;
@@ -1061,6 +1237,8 @@ std::string Book::showNumber(double n, const Look& l) {
 }
 
 const std::string& Book::show(const Cell& c) const {
+    static const std::string NOTHING;
+    if (c.look.format == HIDDEN) return NOTHING;
     if (c.type == WORDS) return c.words();
     if (c.fresh) return c.shown;
     c.fresh = true;

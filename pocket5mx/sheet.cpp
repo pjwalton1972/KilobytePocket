@@ -10,8 +10,11 @@
 #include "forms.h"
 #include "graph.h"
 #include "hardware.h"
+#include "pages.h"
 #include "passwords.h"
 #include "picture.h"
+#include "preview.h"
+#include "sheetpages.h"
 #include "styles.h"
 #include "ui.h"
 #include <algorithm>
@@ -36,7 +39,7 @@ public:
     int run() {
         self = this;
         leaving = [] { if (self->open) self->save(); };
-        B::breathe = picture::breathe = poll;
+        B::breathe = picture::breathe = pages::breathe = poll;
         int go = 0;
         std::string note;
         for (FilePlace place;;) {
@@ -166,7 +169,7 @@ private:
 
     // ------------------------------------------------ what was there before each change
 
-    struct Step { int tab; At at, from; std::vector<std::pair<uint32_t, B::Cell>> cells; std::unique_ptr<std::vector<B::Table>> all; std::unique_ptr<std::vector<std::vector<B::Graph>>> graphs = nullptr; };
+    struct Step { int tab; At at, from; std::vector<std::pair<uint32_t, B::Cell>> cells; std::unique_ptr<std::vector<B::Table>> all; std::unique_ptr<std::vector<std::vector<B::Graph>>> graphs = nullptr; std::vector<B::Name> names = {}; };
     std::vector<Step> past, future;
     bool forgotten = false;                          // whether the first of them have been let go
 
@@ -178,14 +181,14 @@ private:
     }
     static std::unique_ptr<std::vector<B::Table>> copyOf(const std::vector<B::Table>& v) {
         auto o = std::make_unique<std::vector<B::Table>>();
-        for (auto& t : v) { o->emplace_back(); B::Table& n = o->back(); n.name = t.name; n.widths = t.widths; n.stillRows = t.stillRows; n.stillColumns = t.stillColumns; n.graphs = t.graphs; for (auto& [k, c] : t.cells) n.cells.emplace_hint(n.cells.end(), k, c.copy()); }
+        for (auto& t : v) { o->emplace_back(); B::Table& n = o->back(); n.name = t.name; n.widths = t.widths; n.stillRows = t.stillRows; n.stillColumns = t.stillColumns; n.graphs = t.graphs; n.paper = t.paper; n.locked = t.locked; n.lockedBy = t.lockedBy; for (auto& [k, c] : t.cells) n.cells.emplace_hint(n.cells.end(), k, c.copy()); }
         return o;
     }
     Step keepGraphs() const { auto g = std::make_unique<std::vector<std::vector<B::Graph>>>(); for (auto& t : book.tables) g->push_back(t.graphs); return {tab, at, from, {}, nullptr, std::move(g)}; }
     static size_t sizeOf(const Step& s) { size_t n = s.cells.size() + 1; if (s.all) for (auto& t : *s.all) n += t.cells.size(); return n; }
     void remember(Step&& s) { future.clear(); past.push_back(std::move(s)); size_t n = 0; for (auto& p : past) n += sizeOf(p); while (past.size() > 1 && (n > 6000 || past.size() > 60)) { n -= sizeOf(past.front()); past.erase(past.begin()); forgotten = true; } touched(); }
     void rememberAll() {
-        if (book.count() > 5000) { past.clear(); future.clear(); touched(); } else remember({tab, at, from, {}, copyOf(book.tables)});
+        if (book.count() > 5000) { past.clear(); future.clear(); touched(); } else remember({tab, at, from, {}, copyOf(book.tables), nullptr, book.names});
     }
     void turn(std::vector<Step>& a, std::vector<Step>& b) {
         if (a.empty()) return;
@@ -196,7 +199,8 @@ private:
             for (size_t i = 0; i < std::min(s.graphs->size(), book.tables.size()); i++) book.tables[i].graphs = std::move((*s.graphs)[i]);
         } else if (s.all) {
             auto now = std::make_unique<std::vector<B::Table>>(std::move(book.tables));
-            Step back{tab, at, from, {}, std::move(now)};
+            Step back{tab, at, from, {}, std::move(now), nullptr, book.names};
+            book.names = s.names;
             book.tables = std::move(*s.all);
             b.push_back(std::move(back));
         } else {
@@ -207,16 +211,25 @@ private:
             for (auto& [k, c] : s.cells) book.put(s.tab, B::rowOf(k), B::columnOf(k), std::move(c));
             b.push_back(std::move(back));
         }
-        book.workOut();
+        if (s.all) book.readAgain(); else book.workOut();
         tab = std::min(s.tab, int(book.tables.size()) - 1); at = s.at; from = s.from;
         touched();
         draw();
     }
-    void touched() { changed = true; since = 0; if (!says.empty()) says.clear(); }
+    void touched() { tallKnown = false; changed = true; since = 0; if (!says.empty()) says.clear(); }
+
+    // When a table's locked, only some of its cells can be changed, and only what's in them.
+    bool refuse() { says = "This table's locked. \u201CTables, names, locks\u201D in the menu unlocks it"; status(); return false; }
+    bool loose() { return !table().locked || refuse(); }
+    bool loose(const Box& b) {
+        if (!table().locked) return true;
+        for (int c = b.c0; c <= b.c1; c++) for (int r = b.r0; r <= b.r1; r++) { const B::Cell* x = table().at(r, c); if (!x || !x->look.open) return refuse(); }
+        return true;
+    }
 
     // Changes everything in a box with f, given each cell.
     template <class F> void change(const Box& b, F f, bool sums = true) {
-        if (!allowed()) return;
+        if (!(sums ? loose(b) : loose()) || !allowed()) return;
         std::vector<uint32_t> keys;
         for (int c = b.c0; c <= b.c1; c++) for (int r = b.r0; r <= b.r1; r++) keys.push_back(B::key(r, c));
         if (book.count() + keys.size() > B::MOST + 200) { says = "That's more than there's room for"; status(); return; }
@@ -229,7 +242,7 @@ private:
     // ------------------------------------------------ typing
 
     void begin(std::string text, bool overwrite) {
-        if (!allowed()) return;
+        if (!loose({at.r, at.c, at.r, at.c}) || !allowed()) return;
         typing = true; over = overwrite; pointing = false;
         field.most = 500;
         field.set(std::move(text));
@@ -288,13 +301,25 @@ private:
 
     void typingKey(Event e) {
         static constexpr int WORDS_AT = 0x120100;
-        static const char* const HELP[] = {"SUM(", "AVERAGE(", "ROUND(", "IF(", "MIN(", "MAX(", "COUNTIF(", "SUMIF(", "VLOOKUP(", "TODAY()"};
+        static const char* const HELP[] = {"SUM(", "AVERAGE(", "ROUND(", "IF(", "MIN(", "MAX(", "COUNTIF(", "SUMIF(", "VLOOKUP("};
         if (e.key == DO_MENU) {
             Item I[11];
-            for (int i = 0; i < 10; i++) I[i] = {HELP[i], WORDS_AT + i};
+            for (int i = 0; i < 9; i++) I[i] = {HELP[i], WORDS_AT + i};
+            I[9] = {"Any other\u2026", WORDS_AT + 10};
             I[10] = {"Paste", 'v', true};
             e = menu(I, 11);
-            if (e.key >= WORDS_AT && e.key < WORDS_AT + 10) { if (field.text.empty()) field.set("="); field.put(HELP[e.key - WORDS_AT]); pointing = false; bar(); return; }
+            if (e.key == WORDS_AT + 10) {            // the names that places have, and then every function in order
+                std::vector<std::string> l;
+                for (auto& n : book.names) l.push_back(n.name);
+                const size_t own = l.size();
+                for (const char* s = SHEET_FUNCTIONS; *s;) { const char* q = strchr(s, ' '); l.push_back(std::string(s, q)); s = q + 1; }
+                std::sort(l.begin() + long(own), l.end());
+                const int k = pick("Put in the sum", l);
+                draw();
+                if (k >= 0) { if (field.text.empty()) field.set("="); field.put(l[size_t(k)] + (size_t(k) < own ? "" : "(")); pointing = false; bar(); }
+                return;
+            }
+            if (e.key >= WORDS_AT && e.key < WORDS_AT + 9) { if (field.text.empty()) field.set("="); field.put(HELP[e.key - WORDS_AT]); pointing = false; bar(); return; }
         } else if (e.key == DO_CLIP) e = clipMenu();
         if (!e.key) return;
         if (!says.empty()) { says.clear(); status(); }
@@ -319,12 +344,36 @@ private:
 
     // ------------------------------------------------ getting about
 
-    static const Font& fontOf(const B::Look& l) { return styled((l.bold ? 1 : 0) | (l.slope ? 2 : 0), std::min<int>(settings.size, 3)); }
+    const Font& fontOf(const B::Look& l) const {
+        const int style = (l.bold ? 1 : 0) | (l.slope ? 2 : 0), big = std::min<int>(settings.size, 3);
+        if (!l.face && !l.size) return styled(style, big);
+        return letters::font(l.face ? letters::faceOf(B::faces[l.face].c_str()) : 0, style, dotsOf(l));
+    }
+    int dotsOf(const B::Look& l) const { const int usual = STYLED_SIZE[std::min<int>(settings.size, 3)]; return l.size ? std::clamp(usual * l.size / std::max<int>(8, book.usualSize), 7, 90) : usual; }
     static int rowHeight() { return STYLED_LINE[std::min<int>(settings.size, 3)] + 1; }
     int widthOf(int c) const { auto i = table().widths.find(c); return (i == table().widths.end() ? B::USUAL_WIDTH : i->second) * glyph('0', styled(0, std::min<int>(settings.size, 3))).advance / 10 + 8; }
-    int rowsShown() const { return (FOOT - GRID) / rowHeight(); }
-    int rowAt(int i) const { return i < table().stillRows ? i : i - table().stillRows + std::max(top, table().stillRows); }        // the ith row down the screen
-    int indexOf(int r) const { return r < table().stillRows ? r : r - std::max(top, table().stillRows) + table().stillRows; }
+    // Rows are as tall as the biggest letters in them.
+    std::map<int, int> tall; bool tallKnown = false;
+    int heightOf(int r) {
+        if (!B::sized) return rowHeight();
+        if (!tallKnown) {
+            tallKnown = true;
+            tall.clear();
+            for (auto& [k, c] : table().cells) if (c.look.size) { int& h = tall[B::rowOf(k)]; h = std::max(h, dotsOf(c.look) * 6 / 5 + 2); }
+        }
+        const auto i = tall.find(r);
+        return i == tall.end() ? rowHeight() : std::max(rowHeight(), i->second);
+    }
+    struct Shown { int r, y, h; };
+    std::vector<Shown> shown;                        // the rows that there's room for all of
+    void lay() {
+        shown.clear();
+        int y = GRID;
+        auto one = [&](int r) { const int h = heightOf(r); if ((y + h > FOOT && !shown.empty()) || shown.size() == size_t(MOST_ROWS)) return false; shown.push_back({r, y, std::min(h, FOOT - y)}); y += h; return true; };
+        for (int r = 0; r < table().stillRows; r++) if (!one(r)) return;
+        for (int r = std::max(top, table().stillRows); one(r); r++) {}
+    }
+    int rowsShown() { if (shown.empty()) lay(); return int(shown.size()); }
 
     struct Column { int c, x, w; };
     std::vector<Column> columns() const {            // on the screen; the last may not all be
@@ -335,9 +384,17 @@ private:
         return l;
     }
     void follow(At p) {                              // sees that it's on the screen
-        const int still = table().stillRows, room = rowsShown() - still;
+        const int still = table().stillRows;
         top = std::max(top, still);
-        if (p.r >= still) { if (p.r < top) top = p.r; else if (p.r >= top + room) top = p.r - room + 1; }
+        if (p.r >= still) {
+            if (p.r < top) top = p.r;
+            else {
+                int room = FOOT - GRID, first = p.r;
+                for (int r = 0; r < still; r++) room -= heightOf(r);
+                for (room -= heightOf(p.r); first > top && first > still && room >= heightOf(first - 1); first--) room -= heightOf(first - 1);
+                top = first;
+            }
+        }
         const int s = table().stillColumns;
         left = std::max(left, s);
         if (p.c >= s) {
@@ -438,15 +495,15 @@ private:
         commas();
         show();
     }
-    void format(int f) { const B::Cell* x = table().at(at.r, at.c); const bool off = x && x->look.format == f; look([&](B::Look& l) { l.format = uint8_t(off ? int(B::PLAIN) : f); l.places = l.format == B::PERCENT || l.format == B::DATE || l.format == B::TIME ? 0 : 2; }); }
+    void format(int f) { const B::Cell* x = table().at(at.r, at.c); const bool off = x && x->look.format == f; look([&](B::Look& l) { l.format = uint8_t(off ? int(B::PLAIN) : f); l.places = l.format == B::PERCENT || l.format == B::DATE || l.format == B::TIME || l.format == B::HIDDEN ? 0 : 2; }); }
     void places(int by) {
-        look([&](B::Look& l) { if (l.format == B::PLAIN) { l.format = B::FIXED; l.places = by > 0 ? 1 : 0; } else if (l.format <= B::PERCENT) l.places = uint8_t(std::clamp(l.places + by, 0, 9)); });
+        look([&](B::Look& l) { if (l.format == B::PLAIN) { l.format = B::FIXED; l.places = by > 0 ? 1 : 0; } else if (l.format <= B::PERCENT || l.format == B::SCIENCE) l.places = uint8_t(std::clamp(l.places + by, 0, 9)); });
     }
     void bold(bool slope) { const B::Cell* x = table().at(at.r, at.c); const bool on = !(x && (slope ? x->look.slope : x->look.bold)); look([&](B::Look& l) { (slope ? l.slope : l.bold) = on; }); }
     // Borders. A line between two cells belongs to the one above it, or to its left, but either having it is enough.
     void edges(int k) {
         const Box b = used();
-        if (!allowed()) return;
+        if (!loose() || !allowed()) return;
         Step s;
         std::vector<uint32_t> keys;
         const Box wide{std::max(0, b.r0 - 1), std::max(0, b.c0 - 1), std::min(B::ROWS - 1, b.r1 + 1), std::min(B::COLUMNS - 1, b.c1 + 1)};
@@ -503,7 +560,7 @@ private:
     }
 
     void insert(bool rows, bool out) {
-        if (!allowed()) return;
+        if (!loose() || !allowed()) return;
         const Box b = chosen();
         const int first = rows ? b.r0 : b.c0, n = std::min((rows ? b.r1 : b.c1) - first + 1, rows ? 500 : 50);
         rememberAll();
@@ -512,7 +569,7 @@ private:
         show();
     }
     void wide(int by) {                              // 0 for as wide as what's in it
-        if (!allowed()) return;
+        if (!loose() || !allowed()) return;
         const Box b = chosen();
         const int each = glyph('0', styled(0, std::min<int>(settings.size, 3))).advance;
         int rows, cols;
@@ -548,29 +605,199 @@ private:
         }
         return b;
     }
-    void sort(bool up) {
+    struct By { int c; bool up; };
+    // What's to be sorted, and whether the row over it is headings.
+    Box sortable(bool& heads) const {
         Box b = used();
+        heads = false;
         if (b.r0 == b.r1) {                          // all that it's part of
             b = around(b);
             // A row of words over numbers is headings.
-            if (b.r1 > b.r0) { bool words = true, numbers = false; for (int c = b.c0; c <= b.c1; c++) { const B::Cell *h = table().at(b.r0, c), *n = table().at(b.r0 + 1, c); if (h && h->type != B::WORDS && h->type != B::EMPTY) words = false; if (n && n->type == B::NUMBER) numbers = true; } const B::Cell* h = table().at(b.r0, at.c); if ((words && numbers) || b.r0 < table().stillRows || (h && h->look.bold)) b.r0++; }
+            if (b.r1 > b.r0) { bool words = true, numbers = false; for (int c = b.c0; c <= b.c1; c++) { const B::Cell *h = table().at(b.r0, c), *n = table().at(b.r0 + 1, c); if (h && h->type != B::WORDS && h->type != B::EMPTY) words = false; if (n && n->type == B::NUMBER) numbers = true; } const B::Cell* h = table().at(b.r0, std::clamp(at.c, b.c0, b.c1)); if ((words && numbers) || b.r0 < table().stillRows || (h && h->look.bold)) { b.r0++; heads = true; } }
         }
+        return b;
+    }
+    void sort(bool up) { bool heads; const Box b = sortable(heads); sort(b, {{at.c, up}}); }
+    void sort(const Box& b, const std::vector<By>& by) {
         if (b.r0 >= b.r1) return;
         std::vector<int> order;
         for (int r = b.r0; r <= b.r1; r++) order.push_back(r);
-        const B::Cell none;
         std::stable_sort(order.begin(), order.end(), [&](int x, int y) {
-            const B::Cell *p = table().at(x, at.c), *q = table().at(y, at.c);
-            const bool a = p && p->type != B::EMPTY, c = q && q->type != B::EMPTY;
-            if (!a || !c) return a && !c;            // empty ones go last
-            const int o = B::order(*p, *q);
-            return up ? o < 0 : o > 0;
+            for (const By& k : by) {
+                const B::Cell *p = table().at(x, k.c), *q = table().at(y, k.c);
+                const bool a = p && p->type != B::EMPTY, c = q && q->type != B::EMPTY;
+                if (!a && !c) continue;
+                if (!a || !c) return a;              // empty ones go last
+                if (const int o = B::order(*p, *q)) return k.up ? o < 0 : o > 0;
+            }
+            return false;
         });
         std::vector<B::Cell> was;
         for (int r : order) for (int c = b.c0; c <= b.c1; c++) { const B::Cell* x = table().at(r, c); was.push_back(x ? x->copy() : B::Cell()); }
         const int wide = b.c1 - b.c0 + 1;
         change(b, [&](int r, int c) { const int k = r - b.r0; book.put(tab, r, c, shifted(was[size_t(k * wide + c - b.c0)], r - order[size_t(k)], 0)); });
         show();
+    }
+    void sortBy() {                                  // by several columns
+        if (!loose()) return;
+        bool heads;
+        Box b = sortable(heads);
+        if (heads) b.r0--;
+        std::vector<std::string> names{"Nothing else"};
+        for (int c = b.c0; c <= b.c1 && names.size() < 60; c++) { const B::Cell* x = table().at(b.r0, c); std::string s = heads && x ? book.show(*x) : ""; names.push_back(s.empty() ? "Column " + B::columnName(c) : fitted(s, 200)); }
+        const std::vector<std::string> first(names.begin() + 1, names.end()), way{"A to Z, small to big", "Z to A, big to small"};
+        std::vector<FormRow> f;
+        f.push_back({.label = "By", .value = std::clamp(at.c - b.c0, 0, int(first.size()) - 1), .names = first}); f.push_back({.label = "Going", .value = 0, .names = way});
+        for (int i = 0; i < 2; i++) { f.push_back({.label = "Then by", .value = 0, .names = names}); f.push_back({.label = "Going", .value = 0, .names = way}); }
+        f.push_back({.label = "The first row", .value = heads, .names = {"Is like the rest", "Is headings, and stays"}});
+        const bool go = form("Sort", f);
+        draw();
+        if (!go) return;
+        if (f[6].value) b.r0++;
+        std::vector<By> by{{b.c0 + f[0].value, !f[1].value}};
+        for (size_t i = 2; i < 6; i += 2) if (f[i].value) by.push_back({b.c0 + f[i].value - 1, !f[i + 1].value});
+        sort(b, by);
+    }
+
+    // ------------------------------------------------ names, going to places, letters and paper
+
+    void goTo(const B::Range& r) { if (r.t != tab) turnTo(r.t); top = std::max(0, r.r0 - 1); at = {r.r0, r.c0}; from = {r.r1, r.c1}; follow(from); follow(at); show(); }
+    void goTo() {
+        std::string s;
+        if (!line("Go to", s) || s.empty()) return;
+        B::Range r;
+        const int n = book.named(s);
+        for (char& c : s) if (n < 0 && s.find('\'') == s.npos && c >= 'a' && c <= 'z') c = char(c - 32);
+        if (book.range(tab, n < 0 ? s : book.names[size_t(n)].place, r)) goTo(r); else { says = "There's nowhere called that. Try B12, or a name you've given somewhere"; status(); }
+    }
+    bool askNameFor(std::string& s) {
+        for (;;) {
+            if (!askWords("A name for places", "Name", s, false, "One word, like Rent or Year_2026. Then =SUM(Rent) works")) return false;
+            for (char& c : s) if (c == ' ') c = '_';
+            if (!B::canName(s)) { ask("It can't be called that", "It has to begin with a letter, with no signs in it, and not look like B12.", "Right"); continue; }
+            return true;
+        }
+    }
+    void names() {
+        enum { THERE = 0x120280, CALL, HERE, FORGET };
+        std::vector<std::string> l;
+        for (auto& n : book.names) l.push_back(n.name + ":  " + plainly(tab, n.place));
+        l.push_back("Name what's chosen\u2026");
+        const int k = pick("Names for places", l);
+        draw();
+        if (k < 0) return;
+        const Box b = used();
+        const std::string here = book.placeOf({tab, b.r0, b.c0, b.r1, b.c1});
+        if (size_t(k) == book.names.size()) {
+            const B::Cell* x = b.c0 ? table().at(b.r0, b.c0 - 1) : nullptr;      // the word beside it might do
+            std::string s = x && x->type == B::WORDS && B::canName(book.show(*x)) ? book.show(*x) : "";
+            const bool go = askNameFor(s);
+            draw();
+            if (!go || !allowed()) return;
+            rememberAll();
+            if (const int n = book.named(s); n >= 0) book.names[size_t(n)].place = here; else if (book.names.size() < 200) book.names.push_back({s, here});
+            book.readAgain(); commas(); draw();
+            return;
+        }
+        static const Item I[] = {{"Go there", THERE}, {"Call it something else\u2026", CALL}, {"Make it what's chosen", HERE}, {"Forget the name", FORGET}};
+        const Event e = menu(I, 4);
+        B::Range r;
+        if (e.key == THERE) { if (book.range(tab, book.names[size_t(k)].place, r)) goTo(r); return; }
+        if (e.key == CALL) {
+            std::string s = book.names[size_t(k)].name;
+            const bool go = askNameFor(s);
+            draw();
+            if (!go || s == book.names[size_t(k)].name) return;
+            if (const int n = book.named(s); n >= 0 && n != k) { says = "There's one called that already"; status(); return; }
+            if (allowed()) { rememberAll(); book.rename(k, s); draw(); }
+        } else if (e.key == HERE || e.key == FORGET) { if (!allowed()) return; rememberAll(); if (e.key == HERE) { book.names[size_t(k)].place = here; book.readAgain(); } else book.rename(k, ""); draw(); }
+        else if (isGo(e.key)) key(e);
+    }
+    void lockUpOrNot() {
+        auto& t = table();
+        if (t.locked && !t.lockedBy.empty()) { says = "It was locked with a password somewhere else, and only that can unlock it"; status(); return; }
+        if (!allowed()) return;
+        t.locked = !t.locked; t.lockedBy.clear();
+        touched(); commas();
+        says = t.locked ? "Locked, but for cells that were let out of it first" : "Unlocked";
+        status(); bar();
+    }
+
+    void fonts() {
+        std::vector<std::string> l{book.usualFace + " (the usual)"};
+        std::vector<uint8_t> which{0};
+        const B::Cell* x = table().at(at.r, at.c);
+        int on = 0;
+        for (const char* n : {"Calibri", "Arial", "Times New Roman", "Courier New"}) if (book.usualFace != n) B::face(n);
+        for (size_t i = 1; i < B::faces.size(); i++) if (B::faces[i] != book.usualFace) { if (x && x->look.face == i) on = int(l.size()); l.push_back(B::faces[i]); which.push_back(uint8_t(i)); }
+        const int k = pick("Which font", l, on);
+        draw();
+        if (k >= 0) look([&](B::Look& n) { n.face = which[size_t(k)]; });
+    }
+    void sizes() {
+        static constexpr int S[] = {8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48};
+        std::vector<std::string> l;
+        const B::Cell* x = table().at(at.r, at.c);
+        const int now = x && x->look.size ? x->look.size : book.usualSize;
+        int on = 0;
+        for (int i = 0; i < int(std::size(S)); i++) { l.push_back(std::to_string(S[i]) + (S[i] * 2 == book.usualSize ? " (the usual)" : "")); if (S[i] * 2 <= now) on = i; }
+        const int k = pick("How big", l, on);
+        draw();
+        if (k < 0) return;
+        B::sized = true;
+        look([&](B::Look& n) { n.size = uint8_t(S[k] * 2 == book.usualSize ? 0 : S[k] * 2); });
+    }
+
+    static std::string showCm(int v) { const std::string s = std::to_string(v % 100); return std::to_string(v / 100) + "." + (s.size() < 2 ? "0" : "") + s + " cm"; }
+    void paper() {
+        struct Size { const char* name; int w, h; };
+        static constexpr Size SIZES[] = {{"A4", 11906, 16838}, {"A5", 8391, 11906}, {"A3", 16838, 23811}, {"B5", 9978, 14173}, {"Letter", 12240, 15840}, {"Legal", 12240, 20160}};
+        static const char* const OVER[] = {"", "&C&F", "&L&F&R&D"}, *const UNDER[] = {"", "&C&P", "&CPage &P of &N"};
+        static const std::vector<std::string> YES{"No", "Yes"};
+        const B::Paper p = table().paper;
+        auto cm = [](int v) { return (v * 254 / 144 + 5) / 10; };
+        std::vector<std::string> v, over{"Nothing", "The file's name", "Its name, and the date"}, under{"Nothing", "The page's number", "Page 1 of 3"};
+        int on = -1, o = -1, u = -1;
+        for (auto& z : SIZES) { if (z.w == p.w && z.h == p.h) on = int(v.size()); v.push_back(z.name); }
+        if (on < 0) { on = int(v.size()); v.push_back(showCm(cm(p.w)) + " by " + showCm(cm(p.h))); }
+        for (int i = 0; i < 3; i++) { if (p.over == OVER[i]) o = i; if (p.under == UNDER[i]) u = i; }
+        if (o < 0) { o = 3; over.push_back("As it is"); }
+        if (u < 0) { u = 3; under.push_back("As it is"); }
+        std::vector<FormRow> f;
+        f.push_back({.label = "Paper", .value = on, .names = v}); f.push_back({.label = "Which way up", .value = p.wide, .names = {"Tall", "Wide"}});
+        f.push_back({.label = "All its columns on a page", .value = p.fit, .names = YES}); f.push_back({.label = "Lines between cells", .value = p.grid, .names = YES}); f.push_back({.label = "A, B, C and 1, 2, 3", .value = p.heads, .names = YES});
+        f.push_back({.label = "At the top", .value = o, .names = over}); f.push_back({.label = "At the bottom", .value = u, .names = under});
+        for (auto [n, k] : {std::pair{"Top edge", p.top}, {"Bottom edge", p.bottom}, {"Left edge", p.left}, {"Right edge", p.right}}) f.push_back({n, cm(k), 0, 1000, 25, showCm});
+        const auto was = f;
+        if (form("This table on paper", f) && allowed()) {
+            B::Paper n = p;
+            if (f[0].value < int(std::size(SIZES))) { n.w = SIZES[f[0].value].w; n.h = SIZES[f[0].value].h; }
+            n.wide = f[1].value; n.fit = f[2].value; n.grid = f[3].value; n.heads = f[4].value;
+            if (f[5].value < 3) n.over = OVER[f[5].value];
+            if (f[6].value < 3) n.under = UNDER[f[6].value];
+            int* const edges[] = {&n.top, &n.bottom, &n.left, &n.right};
+            for (size_t i = 0; i < 4; i++) if (f[7 + i].value != was[7 + i].value) *edges[i] = f[7 + i].value * 1440 / 254;
+            if (!(n == p)) { table().paper = n; touched(); commas(); }
+        }
+        draw();
+    }
+    void onPaper(bool pdf) {
+        const Now t = now();
+        letters::forget();
+        fill(0, FOOT + 1, W, H - FOOT - 1, 0);
+        ui::text(10, FOOT + 1, pdf ? "Making the PDF" : "Setting out the pages", SMALL);
+        std::string title = file.name.empty() ? table().name : file.name.substr(0, file.name.rfind('.'));
+        const SheetPages p(book, tab, title, std::to_string(t.day) + " " + MONTHS[t.month] + " " + std::to_string(t.year), true);
+        if (!pdf) { const int k = preview(p); letters::forget(); if (k && k != GO_SHEET) { then = k; done = true; return; } draw(); return; }
+        const std::string s = pages::pdf(p, title);
+        card.makeFolder(USE.folder, t.dos);
+        std::string name = title + (book.tables.size() > 1 ? " " + table().name : "") + ".pdf";
+        for (char& c : name) if (strchr("\\/:*?\"<>|", c)) c = ' ';
+        if (file.name.empty() || name.size() > 60) name = freshName(card, USE.folder, title, ".pdf");
+        letters::forget(); draw();
+        if (s.empty() || s.size() >= Fat::BIGGEST) says = "It comes to more than 1 MB, which is the most that a file can be here";
+        else says = card.write(USE.folder, name, s, t.dos) ? "It's in the card's SHEETS folder: \u201C" + name + "\u201D" : "Can't save: the card may be full, locked or out of its slot";
+        status();
     }
 
     // Something short to be typed at the bottom. False for Esc.
@@ -813,30 +1040,33 @@ private:
     }
 
     static constexpr int UNDO = 0x120000, REDO = UNDO + 1, LOOKS = UNDO + 2, SHAPE = UNDO + 3, TABLES = UNDO + 4, TOTAL = UNDO + 5, DOWN_ = UNDO + 6, ACROSS = UNDO + 7, FIND = UNDO + 8, AGAIN = UNDO + 9, SAVE_AS = UNDO + 10, CLOSE = UNDO + 11, BOLD_ = UNDO + 12, SLOPE = UNDO + 13, MORE = UNDO + 14, FEWER = UNDO + 15,
-        SIDES = UNDO + 16, ROWS_IN = UNDO + 20, COLS_IN = UNDO + 21, ROWS_OUT = UNDO + 22, COLS_OUT = UNDO + 23, WIDER = UNDO + 24, NARROWER = UNDO + 25, FIT = UNDO + 26, STILL = UNDO + 27, SORT_UP = UNDO + 28, SORT_DOWN = UNDO + 29, NEXT_TABLE = UNDO + 30, NEW_TABLE = UNDO + 31, RENAME = UNDO + 32, DELETE_TABLE = UNDO + 33, PASSWORD = UNDO + 34, GRAPH = UNDO + 35, UNDER = UNDO + 36, NUMBERS = UNDO + 37, SHADE = UNDO + 38, EDGES = UNDO + 39, FORMAT = UNDO + 40, SHADES = UNDO + 50, INKS = UNDO + 70, EDGE = UNDO + 90;
+        SIDES = UNDO + 16, ROWS_IN = UNDO + 20, COLS_IN = UNDO + 21, ROWS_OUT = UNDO + 22, COLS_OUT = UNDO + 23, WIDER = UNDO + 24, NARROWER = UNDO + 25, FIT = UNDO + 26, STILL = UNDO + 27, SORT_UP = UNDO + 28, SORT_DOWN = UNDO + 29, NEXT_TABLE = UNDO + 30, NEW_TABLE = UNDO + 31, RENAME = UNDO + 32, DELETE_TABLE = UNDO + 33, PASSWORD = UNDO + 34, GRAPH = UNDO + 35, UNDER = UNDO + 36, NUMBERS = UNDO + 37, SHADE = UNDO + 38, EDGES = UNDO + 39, FORMAT = UNDO + 40, SHADES = UNDO + 50, INKS = UNDO + 70, EDGE = UNDO + 90, DATES = UNDO + 100, DATE_ = UNDO + 110, FONT_ = UNDO + 111, SIZE_ = UNDO + 112, COLOUR = UNDO + 113, SORT_BY = UNDO + 114, NAMES = UNDO + 115, LOCK = UNDO + 116, LET_OUT = UNDO + 117, GO_TO = UNDO + 118, SEE_PAGES = UNDO + 119, PAPER = UNDO + 120, PDF = UNDO + 121, FILING = UNDO + 122;
     static constexpr int32_t PAINT[8] = {-1, 0xE7E6E6, 0xFFF2CC, 0xDDEBF7, 0xE2EFDA, 0xF8CBAD, 0x808080, 0x1F3864};
 
     void key(Event e) {
         if (typing) { typingKey(e); return; }
         if (e.key == DO_MENU) {
-            const Item I[] = {{"Undo", UNDO}, {allGraphs().empty() || newOne ? "Graph" : "Graphs", GRAPH}, {"Numbers: \xC2\xA3, %, date\u2026", NUMBERS}, {"Looks: bold, borders\u2026", LOOKS}, {"Rows, columns, sorting\u2026", SHAPE}, {"Other tables\u2026", TABLES}, {"Add up", TOTAL}, {"Copy down", DOWN_}, {"Copy across", ACROSS}, {"Find", FIND}, {"Save as\u2026", SAVE_AS}, {lock.password.empty() ? "Give it a password\u2026" : "Its password\u2026", PASSWORD}};
+            const Item I[] = {{"Undo", UNDO}, {allGraphs().empty() || newOne ? "Graph" : "Graphs", GRAPH}, {"Numbers: \xC2\xA3, %, date\u2026", NUMBERS}, {"Looks: bold, borders\u2026", LOOKS}, {"Rows, columns, sorting\u2026", SHAPE}, {"Tables, names, locks\u2026", TABLES}, {"Add up", TOTAL}, {"Copy down", DOWN_}, {"Copy across", ACROSS}, {"Find", FIND}, {"Go to\u2026", GO_TO}, {"File: pages, PDF, save as\u2026", FILING}};
             e = menu(I, 12);
         }
+        if (e.key == FILING) { const Item I[] = {{"See the pages", SEE_PAGES}, {"Paper, top and bottom\u2026", PAPER}, {"Make a PDF", PDF}, {"Save as\u2026", SAVE_AS}, {lock.password.empty() ? "Give it a password\u2026" : "Its password\u2026", PASSWORD}, {"Close it", CLOSE}}; e = menu(I, 6); }
         if (e.key == NUMBERS) {
-            static const Item I[] = {{"Plain", FORMAT + B::PLAIN}, {"1,234.50", FORMAT + B::FIXED}, {"\xC2\xA3 1,234.50", FORMAT + B::POUNDS}, {"$ 1,234.50", FORMAT + B::DOLLARS}, {"\xE2\x82\xAC 1,234.50", FORMAT + B::EUROS}, {"Per cent", FORMAT + B::PERCENT}, {"Date", FORMAT + B::DATE}, {"Time", FORMAT + B::TIME}, {"More decimal places", MORE}, {"Fewer decimal places", FEWER}};
-            e = menu(I, 10);
+            static const Item I[] = {{"Plain", FORMAT + B::PLAIN}, {"1,234.50", FORMAT + B::FIXED}, {"\xC2\xA3 1,234.50", FORMAT + B::POUNDS}, {"$ 1,234.50", FORMAT + B::DOLLARS}, {"\xE2\x82\xAC 1,234.50", FORMAT + B::EUROS}, {"Per cent", FORMAT + B::PERCENT}, {"Date\u2026", DATE_}, {"Time", FORMAT + B::TIME}, {"1.23E+06", FORMAT + B::SCIENCE}, {"Hidden", FORMAT + B::HIDDEN}, {"More decimal places", MORE}, {"Fewer decimal places", FEWER}};
+            e = menu(I, 12);
         }
+        if (e.key == DATE_) { static const Item I[] = {{"25 Dec 2026", DATES}, {"25/12/2026", DATES + 1}, {"25 December 2026", DATES + 2}, {"Dec 2026", DATES + 3}, {"Fri 25 Dec", DATES + 4}}; e = menu(I, 5); }
         if (e.key == LOOKS) {
-            static const Item I[] = {{"Bold", BOLD_}, {"Italic", SLOPE}, {"Underlined", UNDER}, {"Shading\u2026", SHADE}, {"Borders\u2026", EDGES}, {"Red letters", INKS + 1}, {"Blue letters", INKS + 2}, {"Black letters", INKS}, {"Left", SIDES + B::LEFT}, {"Middle", SIDES + B::CENTRE}, {"Right", SIDES + B::RIGHT}};
+            static const Item I[] = {{"Bold", BOLD_}, {"Italic", SLOPE}, {"Underlined", UNDER}, {"Font\u2026", FONT_}, {"Size\u2026", SIZE_}, {"Colour\u2026", COLOUR}, {"Shading\u2026", SHADE}, {"Borders\u2026", EDGES}, {"Left", SIDES + B::LEFT}, {"Middle", SIDES + B::CENTRE}, {"Right", SIDES + B::RIGHT}};
             e = menu(I, 11);
         }
+        if (e.key == COLOUR) { static const Item I[] = {{"Black", INKS}, {"Red", INKS + 1}, {"Blue", INKS + 2}, {"Green", INKS + 3}, {"Grey", INKS + 4}, {"White", INKS + 5}}; e = menu(I, 6); }
         if (e.key == SHADE) { static const Item I[] = {{"None", SHADES}, {"Light grey", SHADES + 1}, {"Light yellow", SHADES + 2}, {"Light blue", SHADES + 3}, {"Light green", SHADES + 4}, {"Orange", SHADES + 5}, {"Dark grey", SHADES + 6}, {"Dark blue", SHADES + 7}}; e = menu(I, 8); }
         if (e.key == EDGES) { static const Item I[] = {{"All round each", EDGE}, {"Round the outside", EDGE + 1}, {"Under", EDGE + 2}, {"Over", EDGE + 3}, {"Thick, round the outside", EDGE + 4}, {"Thick, under", EDGE + 5}, {"Double, under", EDGE + 6}, {"None", EDGE + 7}}; e = menu(I, 8); }
         if (e.key == SHAPE) {
-            const Item I[] = {{"Put rows in", ROWS_IN}, {"Put columns in", COLS_IN}, {"Take rows out", ROWS_OUT}, {"Take columns out", COLS_OUT}, {"Wider", WIDER}, {"Narrower", NARROWER}, {"As wide as it needs", FIT}, {table().stillRows || table().stillColumns ? "Let the headings go" : "Keep headings in sight", STILL}, {"Sort by this, A to Z", SORT_UP}, {"Sort by this, Z to A", SORT_DOWN}};
-            e = menu(I, 10);
+            const Item I[] = {{"Put rows in", ROWS_IN}, {"Put columns in", COLS_IN}, {"Take rows out", ROWS_OUT}, {"Take columns out", COLS_OUT}, {"Wider", WIDER}, {"Narrower", NARROWER}, {"As wide as it needs", FIT}, {table().stillRows || table().stillColumns ? "Let the headings go" : "Keep headings in sight", STILL}, {"Sort by this, A to Z", SORT_UP}, {"Sort by this, Z to A", SORT_DOWN}, {"Sort by several\u2026", SORT_BY}};
+            e = menu(I, 11);
         }
-        if (e.key == TABLES) { static const Item I[] = {{"Next one", NEXT_TABLE}, {"New one", NEW_TABLE}, {"Rename this one", RENAME}, {"Delete this one", DELETE_TABLE}}; e = menu(I, 4); }
+        if (e.key == TABLES) { const B::Cell* x = table().at(at.r, at.c); const Item I[] = {{"Next table", NEXT_TABLE}, {"New table", NEW_TABLE}, {"Rename this table\u2026", RENAME}, {"Delete this table", DELETE_TABLE}, {"Names for places\u2026", NAMES}, {table().locked ? "Unlock this table" : "Lock this table", LOCK}, {x && x->look.open ? "These cells get locked with it" : "These cells stay unlocked", LET_OUT}}; e = menu(I, table().locked ? 6 : 7); }
         if (e.key == DO_CLIP) e = clipMenu();
         if (!e.key) return;
         if (!says.empty()) { says.clear(); status(); }
@@ -848,10 +1078,11 @@ private:
             follow(at); draw();
             return;
         }
-        if (e.key >= FORMAT && e.key < FORMAT + 8) { format(e.key - FORMAT); return; }
+        if (e.key >= FORMAT && e.key < FORMAT + 10) { format(e.key - FORMAT); return; }
+        if (e.key >= DATES && e.key < DATES + 5) { look([&](B::Look& l) { l.format = B::DATE; l.places = uint8_t(e.key - DATES); }); return; }
         if (e.key >= SIDES && e.key < SIDES + 4) { align(e.key - SIDES); return; }
         if (e.key >= SHADES && e.key < SHADES + 8) { const uint8_t c = B::colour(PAINT[e.key - SHADES]); look([&](B::Look& l) { l.shade = c; if (e.key >= SHADES + 6) { if (!l.ink) l.ink = B::colour(0xFFFFFF); } else if (l.ink && B::colours[l.ink] == 0xFFFFFF) l.ink = 0; }); return; }
-        if (e.key >= INKS && e.key < INKS + 3) { static constexpr int32_t C[] = {-1, 0xC00000, 0x0563C1}; const uint8_t c = B::colour(C[e.key - INKS]); look([&](B::Look& l) { l.ink = c; }); return; }
+        if (e.key >= INKS && e.key < INKS + 6) { static constexpr int32_t C[] = {-1, 0xC00000, 0x0563C1, 0x2E7D32, 0x808080, 0xFFFFFF}; const uint8_t c = B::colour(C[e.key - INKS]); look([&](B::Look& l) { l.ink = c; }); return; }
         if (e.key >= EDGE && e.key < EDGE + 8) { edges(e.key - EDGE); return; }
         if (e.ctrl && e.key < UP) switch (e.key | 32) {
             case 'z': e.key = UNDO; break;
@@ -873,6 +1104,9 @@ private:
             case 't': e.key = TOTAL; break;
             case 'd': e.key = DOWN_; break;
             case 'f': e.key = FIND; break;
+            case 'j': e.key = GO_TO; break;
+            case 'p': e.key = SEE_PAGES; break;
+            case 'n': e.key = NAMES; break;
             case 'g': e.key = AGAIN; break;
             case 's': save(); return;
             case 'w': case 'q': done = true; return;
@@ -898,6 +1132,16 @@ private:
             case FIND: find(false); return;
             case AGAIN: find(true); return;
             case SAVE_AS: saveAs(); return;
+            case GO_TO: goTo(); return;
+            case SORT_BY: sortBy(); return;
+            case NAMES: names(); return;
+            case LOCK: lockUpOrNot(); return;
+            case LET_OUT: { const B::Cell* x = table().at(at.r, at.c); const bool on = !(x && x->look.open); look([&](B::Look& l) { l.open = on; }); if (says.empty()) says = on ? "They can still be changed when the table's locked" : ""; status(); return; }
+            case FONT_: if (loose()) fonts(); return;
+            case SIZE_: if (loose()) sizes(); return;
+            case SEE_PAGES: onPaper(false); return;
+            case PDF: onPaper(true); return;
+            case PAPER: paper(); return;
             case PASSWORD:
                 if (!file.name.empty() && B::kindOf(file.name) != B::XLSX) { says = "Only Excel files can have one here: Save as makes it one"; status(); return; }
                 if (choosePassword(card, lock)) { touched(); save(); says = lock.password.empty() ? "It hasn't got one now" : "It has a password now"; }
@@ -927,7 +1171,7 @@ private:
             }
             case DELETE_TABLE:
                 if (book.tables.size() < 2) { says = "It's the only one"; status(); return; }
-                if (!allowed()) return;
+                if (!loose() || !allowed()) return;
                 if (ask("Delete this table?", fitted("\u201C" + table().name + "\u201D and all that's in it.", 420), "Delete", "Keep it") == 0) { rememberAll(); book.removeTable(tab); tab = std::max(0, tab - 1); at = from = At(); top = left = 0; }
                 draw();
                 return;
@@ -979,7 +1223,9 @@ private:
         int c = -1;
         for (auto& k : l) if (e.x >= k.x && e.x < k.x + k.w) c = k.c;
         if (e.x >= SIDE && c < 0) c = l.back().c;
-        const int r = std::min(rowAt(std::clamp((e.y - GRID) / rowHeight(), 0, rowsShown() - 1)), B::ROWS - 1);
+        int r = 0;
+        lay();
+        for (auto& k : shown) if (e.y >= k.y || &k == &shown[0]) r = std::min(k.r, B::ROWS - 1);
         const bool stretch = e.kind == Event::MOVE;
         if (typing && e.y >= GRID && c >= 0) {       // a tap puts a place in a sum
             if (pointing || (field.at == field.text.size() && wants(field.text))) { pointTo({r, c}, stretch && pointing); return; }
@@ -987,7 +1233,7 @@ private:
         }
         if (typing) { if (!commit(0, 0)) return; show(); }
         if (e.y < GRID && c >= 0) {
-            if (!stretch) for (auto& k : l) if (std::abs(e.x - (k.x + k.w)) <= 5) { if (!allowed()) return; resizing = k.c; resizeFrom = e.x; auto i = table().widths.find(k.c); resizeWas = i == table().widths.end() ? B::USUAL_WIDTH : i->second; return; }
+            if (!stretch) for (auto& k : l) if (std::abs(e.x - (k.x + k.w)) <= 5) { if (!loose() || !allowed()) return; resizing = k.c; resizeFrom = e.x; auto i = table().widths.find(k.c); resizeWas = i == table().widths.end() ? B::USUAL_WIDTH : i->second; return; }
             if (!stretch) from = {B::ROWS - 1, c};   // the whole column
             at = {0, c};
         } else if (c < 0) { if (!stretch) from = {r, B::COLUMNS - 1}; at = {r, 0}; }
@@ -1007,7 +1253,7 @@ private:
     static constexpr int TOOLS = 5, TOOL = W - 60 - TOOLS * 25;
     std::vector<Column> tabs;                        // where the tables' names are, at the bottom
 
-    void draw() { headsWas = barWas = 0; foot.clear(); for (auto& d : drawn) d = Drawn(); fill(0, 0, W, H, 0); fill(0, FOOT, W, 1, 2); show(); }
+    void draw() { tallKnown = false; headsWas = barWas = 0; foot.clear(); for (auto& d : drawn) d = Drawn(); fill(0, 0, W, H, 0); fill(0, FOOT, W, 1, 2); show(); }
 
     static uint32_t mix(uint32_t h, uint32_t v) { h = (h ^ v) * 16777619u; return h ^ h >> 15; }
     static uint32_t mix(uint32_t h, const std::string& s) { for (char c : s) h = mix(h, uint8_t(c)); return mix(h, 256); }
@@ -1045,7 +1291,7 @@ private:
             double sum = 0; int n = 0;
             const B::Look* k = nullptr;
             for (auto& [key, c] : table().cells) { const int rr = B::rowOf(key), cc = B::columnOf(key); if (cc > b.c1) break; if (cc < b.c0 || rr < b.r0 || rr > b.r1 || c.type != B::NUMBER) continue; sum += c.n; n++; if (!k) k = &c.look; }
-            if (n) { B::Look f = k->format == B::DATE || k->format == B::TIME ? B::Look() : *k; r = "Sum " + B::showNumber(sum, f) + "    Average " + B::showNumber(sum / n, f) + "    " + std::to_string(n) + (n == 1 ? " number" : " numbers"); }
+            if (n) { B::Look f = k->format == B::DATE || k->format == B::TIME || k->format == B::HIDDEN ? B::Look() : *k; r = "Sum " + B::showNumber(sum, f) + "    Average " + B::showNumber(sum / n, f) + "    " + std::to_string(n) + (n == 1 ? " number" : " numbers"); }
         }
         if (typing) r = "Enter puts it in    Esc doesn't";
         std::string all = l + '\n' + r + '\n' + std::to_string(tab);
@@ -1092,7 +1338,7 @@ private:
             auto i = table().cells.end();
             int was = -2;
             for (int q = 0; q <= n; q++) {
-                const int r = rowAt(q);
+                const int r = q < n ? shown[size_t(q)].r : shown.back().r + 1;
                 if (r >= B::ROWS) break;
                 if (r != was + 1) i = table().cells.lower_bound(B::key(r, c));
                 was = r;
@@ -1114,11 +1360,11 @@ private:
     }
 
     void row(int i, const std::vector<Column>& l, const Box& b, const Box& p) {
-        const int r = rowAt(i), h = rowHeight(), y = GRID + i * h;
+        const int r = shown[size_t(i)].r, h = shown[size_t(i)].h, y = shown[size_t(i)].y;
         const bool there = r < B::ROWS;
         const std::string name = there ? std::to_string(r + 1) : "";
         const bool inRow = there && r >= b.r0 && r <= b.r1;
-        uint32_t k = mix(mix(mix(7, uint32_t(r)), inRow), uint32_t(table().stillColumns << 1 | (r + 1 == table().stillRows)));
+        uint32_t k = mix(mix(mix(uint32_t(y << 8 | h), uint32_t(r)), inRow), uint32_t(table().stillColumns << 1 | (r + 1 == table().stillRows)));
         k = mix(k, uint32_t(b.one()));
         if (pointing && r >= p.r0 && r <= p.r1) k = mix(mix(k, uint32_t((r == p.r0) | (r == p.r1) << 1)), uint32_t(p.c0 << 12 | p.c1));    // where the dots' corners are
         std::vector<const B::Cell*> cells(l.size());
@@ -1127,7 +1373,7 @@ private:
         auto lines = [&](size_t n) { return there ? linesOf(i, n, first, !n || int(n) == table().stillColumns) : 0; };
         for (size_t n = 0; n < l.size(); n++) {
             const B::Cell* c = cells[n] = seen[size_t(i) * across + n];
-            if (c) k = mix(k, uint32_t(c->look.shade | c->look.lines << 8 | c->look.ink << 16 | c->look.under << 24));
+            if (c) k = mix(k, uint32_t(c->look.shade | c->look.lines << 8 | c->look.ink << 16 | c->look.under << 24)), k = mix(k, uint32_t(c->look.face << 8 | c->look.size));
             k = mix(k, lines(n));
             if (c && c->type != B::EMPTY) { k = mix(k, book.show(*c)); k = mix(k, uint32_t(c->type | c->look.align << 4 | c->look.bold << 8 | c->look.slope << 9)); } else k = mix(k, 999);
             k = mix(k, uint32_t(l[n].w << 4 | (inRow && l[n].c >= b.c0 && l[n].c <= b.c1) | (r == at.r && l[n].c == at.c) << 1 | (pointing && r >= p.r0 && r <= p.r1 && l[n].c >= p.c0 && l[n].c <= p.c1) << 2));
@@ -1157,7 +1403,7 @@ private:
             const Font& f = fontOf(c->look);
             const int room = l[n].w - 8;
             const std::string s = fits(*c, room, f);
-            const int w = width(s, f), ty = y + styledUp(std::min<int>(settings.size, 3));
+            const int w = width(s, f), ty = y + h - (rowHeight() - styledUp(std::min<int>(settings.size, 3)) - styled(0, std::min<int>(settings.size, 3)).up) - f.up;
             const bool words = c->type == B::WORDS;
             const int a = c->look.align ? c->look.align : words ? int(B::LEFT) : c->type == B::NUMBER ? int(B::RIGHT) : int(B::CENTRE);
             int x = l[n].x + 4, stop = std::min(l[n].x + l[n].w - 2, W);
@@ -1214,10 +1460,12 @@ private:
                 fill(c.x + w - 1, BAR, 1, HEADS, c.c + 1 == table().stillColumns ? 3 : 2);
             }
         }
-        const int n = std::min(rowsShown(), MOST_ROWS);
+        lay();
+        const int n = int(shown.size());
         look(l, n);
         for (int i = 0; i < n; i++) row(i, l, b, p);
-        if (const int y = GRID + n * rowHeight(); y < FOOT && drawn[MOST_ROWS - 1].row != -2 - y) { drawn[MOST_ROWS - 1].row = -2 - y; fill(0, y, W, FOOT - y, 0); }
+        for (int i = n; i < MOST_ROWS - 1; i++) drawn[i] = Drawn();
+        if (const int y = shown.back().y + shown.back().h; y < FOOT && drawn[MOST_ROWS - 1].row != -2 - y) { drawn[MOST_ROWS - 1].row = -2 - y; fill(0, y, W, FOOT - y, 0); }
         bar();
         status();
     }

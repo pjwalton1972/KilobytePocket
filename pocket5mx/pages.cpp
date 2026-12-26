@@ -466,24 +466,39 @@ struct Pdf : Taker {
 };
 }
 
+int wide(int face, int style, std::string_view s) { int w = 0; const Outline& o = OUTLINES[face][style]; for (size_t i = 0; i < s.size();) w += o.wide[glyphOf(ui::next(s, i))]; return w; }
+
 std::string pdf(const Document& d, const std::string& title, const std::string& date) {
+    struct Of : Source {
+        const Document& d; const std::string& date; std::vector<Start> s;
+        Of(const Document& q, const std::string& t) : d(q), date(t), s(starts(q)) { w = d.page.w; h = d.page.h; }
+        int count() const override { return int(s.size()); }
+        void page(int i, Taker& to) const override { lay(d, s[size_t(i)], i + 1, int(s.size()), date, &to); }
+    };
+    return pdf(Of(d, date), title);
+}
+
+std::string pdf(const Source& d, const std::string& title) {
     Pdf p;
-    p.tall = d.page.h;
-    const auto s = starts(d);
+    p.tall = d.h;
+    const int many = d.count();
+    // Room for it all at once, as making room bit by bit takes three times as much.
+    constexpr size_t MOST = 1048576;
+    if (many > 4) { void* room = malloc(MOST + 1000); if (!room) return ""; free(room); p.out.reserve(MOST); }
     const int tree = p.keep(), what = p.keep();
     std::string kids;
-    for (size_t i = 0; i < s.size(); i++) {
+    for (int i = 0; i < many; i++) {
         p.page.clear(); p.names.clear();
-        lay(d, s[i], int(i + 1), int(s.size()), date, &p);
+        d.page(i, p);
         const int c = p.stream("", p.page);
-        kids += std::to_string(p.add("<</Type/Page/Parent " + std::to_string(tree) + " 0 R/MediaBox[0 0 " + Pdf::num(d.page.w) + " " + Pdf::num(d.page.h) + "]/Contents " + std::to_string(c) + " 0 R/Resources<</Font " + std::to_string(what) + " 0 R" + (p.names.empty() ? "" : "/XObject<<" + p.names + ">>") + ">>>>")) + " 0 R ";
+        kids += std::to_string(p.add("<</Type/Page/Parent " + std::to_string(tree) + " 0 R/MediaBox[0 0 " + Pdf::num(d.w) + " " + Pdf::num(d.h) + "]/Contents " + std::to_string(c) + " 0 R/Resources<</Font " + std::to_string(what) + " 0 R" + (p.names.empty() ? "" : "/XObject<<" + p.names + ">>") + ">>>>")) + " 0 R ";
         breathe();
-        if (p.out.size() > 2000000) return "";       // (nothing that big goes on the card)
+        if (p.out.size() > MOST - 40000) return "";       // (nothing that big goes on the card)
     }
     std::string fonts = "<<";
     for (int f = 0; f < 4; f++) for (int k = 0; k < 4; k++) if (p.faces[f][k].used) { const int n = p.font(f, k); fonts += "/F" + std::to_string(f * 4 + k) + " " + std::to_string(n) + " 0 R"; breathe(); }
     p.put(what, fonts + ">>");
-    p.put(tree, "<</Type/Pages/Kids[" + kids + "]/Count " + std::to_string(s.size()) + ">>");
+    p.put(tree, "<</Type/Pages/Kids[" + kids + "]/Count " + std::to_string(many) + ">>");
     std::string t = "<FEFF";
     for (size_t i = 0; i < title.size();) { const uint32_t c = ui::next(title, i); char b[12]; snprintf(b, sizeof b, "%04X", unsigned(c > 0xFFFF ? 0xFFFD : c)); t += b; }
     const int info = p.add("<</Title " + t + ">/Producer(Kilobyte Pocket)>>"), root = p.add("<</Type/Catalog/Pages " + std::to_string(tree) + " 0 R>>");

@@ -19,6 +19,16 @@ struct Start { int p = 0; uint32_t i = 0; int row = 0; bool object = false; bool
 // One page, from there on. to may be nullptr. Where the next one starts, which is past the last paragraph when there isn't one.
 Start lay(const Document& d, Start from, int number, int many, const std::string& date, Taker* to);
 std::vector<Start> starts(const Document& d);        // of every page
+// Anything that has pages.
+struct Source {
+    int w = 11906, h = 16838;                        // the paper, as it's turned
+    virtual int count() const = 0;
+    virtual void page(int i, Taker& to) const = 0;
+protected:
+    ~Source() = default;
+};
+std::string pdf(const Source& s, const std::string& title);
 std::string pdf(const Document& d, const std::string& title, const std::string& date);
+int wide(int face, int style, std::string_view words);                          // in 2048ths of its size
 extern void (*breathe)();
 }
