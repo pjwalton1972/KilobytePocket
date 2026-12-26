@@ -850,34 +850,80 @@ void Book::insert(int t, bool rows, int at, int n) {
     tab.cells = std::move(to);
     if (!rows) { std::map<int, uint16_t> w; for (auto& [c, v] : tab.widths) { int x = c; if (x >= at) { if (n < 0 && x < at - n) continue; x += n; } if (x < COLUMNS) w[x] = v; } tab.widths = std::move(w); }
     // And every formula that has any of it in.
-    for (size_t k = 0; k < tables.size(); k++) for (auto& [key, c] : tables[k].cells) {
-        if (!c.isFormula()) continue;
-        std::string s = rewrite(c.text, [&](Place& p) {
-            if ((p.hasTable ? tableOf(p.table) : int(k)) != t) return true;
-            int &a = rows ? p.a.r : p.a.c, &b = rows ? p.b.r : p.b.c;
-            if (a < 0) return true;
-            if (n > 0) { if (a >= at) a += n; if (b >= at) b += n; return true; }
-            const int end = at - n;
-            if (a >= at && b < end) return false;    // it's all gone
-            if (a >= end) a += n; else if (a >= at) a = at;
-            if (b >= end) b += n; else if (b >= at) b = at - 1;
-            return true;
-        });
-        if (s != c.text || c.formula) { c.text = std::move(s); prepare(int(k), c); }
-    }
+    everyPlace([&](Place& p, size_t k) {
+        if ((p.hasTable ? tableOf(p.table) : int(k)) != t) return true;
+        int &a = rows ? p.a.r : p.a.c, &b = rows ? p.b.r : p.b.c;
+        if (a < 0) return true;
+        if (n > 0) { if (a >= at) a += n; if (b >= at) b += n; return true; }
+        const int end = at - n;
+        if (a >= at && b < end) return false;        // it's all gone
+        if (a >= end) a += n; else if (a >= at) a = at;
+        if (b >= end) b += n; else if (b >= at) b = at - 1;
+        return true;
+    });
+    for (auto& g : tab.graphs) { int& x = rows ? g.r : g.c; if (x >= at) x = std::max(at, x + n); x = std::min(x, (rows ? ROWS : COLUMNS) - 1); }
     workOut();
+}
+template <class F> void Book::everyPlace(F f) {
+    for (size_t k = 0; k < tables.size(); k++) {
+        auto each = [&](Place& p) { return f(p, k); };
+        for (auto& [key, c] : tables[k].cells) if (c.isFormula()) { std::string w = rewrite(c.text, each); if (w != c.text || c.formula) { c.text = std::move(w); prepare(int(k), c); } }
+        for (auto& g : tables[k].graphs) {
+            for (auto& s : g.series) {
+                Range r;
+                for (std::string* w : {&s.values, &s.labels, &s.name}) if (range(int(k), *w, r)) *w = rewrite(*w, each);
+            }
+            // One whose numbers have gone goes too.
+            std::erase_if(g.series, [](const Series& s) { return s.values == "#REF!"; });
+            for (auto& s : g.series) { if (s.labels == "#REF!") s.labels.clear(); if (s.name == "#REF!") s.name.clear(); }
+        }
+    }
 }
 void Book::addTable(const std::string& n) { tables.emplace_back(); tables.back().name = n; }
 void Book::removeTable(int t) {
     const std::string gone = tables[size_t(t)].name;
+    everyPlace([&](Place& p, size_t) { return !p.hasTable || compare(p.table, gone); });
     tables.erase(tables.begin() + t);
-    for (size_t k = 0; k < tables.size(); k++) for (auto& [key, c] : tables[k].cells) if (c.isFormula()) { c.text = rewrite(c.text, [&](Place& p) { return !p.hasTable || compare(p.table, gone); }); prepare(int(k), c); }
+    for (size_t k = 0; k < tables.size(); k++) for (auto& [key, c] : tables[k].cells) if (c.formula) prepare(int(k), c);          // the tables' numbers have changed
     workOut();
 }
 void Book::renameTable(int t, const std::string& n) {
     const std::string was = tables[size_t(t)].name;
-    for (size_t k = 0; k < tables.size(); k++) for (auto& [key, c] : tables[k].cells) if (c.isFormula()) c.text = rewrite(c.text, [&](Place& p) { if (p.hasTable && !compare(p.table, was)) p.table = n; return true; });
+    everyPlace([&](Place& p, size_t) { if (p.hasTable && !compare(p.table, was)) p.table = n; return true; });
     tables[size_t(t)].name = n;
+    for (size_t k = 0; k < tables.size(); k++) for (auto& [key, c] : tables[k].cells) if (c.formula) prepare(int(k), c);
+}
+
+bool Book::range(int t, std::string_view s, Range& to) const {
+    Place p;
+    size_t i = 0;
+    if (s.size() < 2 || !place(s, i, p) || i != s.size()) return false;
+    to = {p.hasTable ? tableOf(p.table) : t, std::min(p.a.r, p.b.r), std::min(p.a.c, p.b.c), std::max(p.a.r, p.b.r), std::max(p.a.c, p.b.c)};
+    if (to.t < 0 || to.t >= int(tables.size())) return false;
+    if (to.r0 < 0) { int rows, columns; tables[size_t(to.t)].size(rows, columns); to.r0 = 0; to.r1 = std::max(0, rows - 1); }
+    return to.r1 < ROWS && to.c1 < COLUMNS;
+}
+std::string Book::placeOf(const Range& a) const {
+    std::string s = quoted(tables[size_t(a.t)].name) + "!";
+    const Corner p{a.r0, a.c0, true, true}, q{a.r1, a.c1, true, true};
+    ::put(s, p);
+    if (a.size() > 1) { s += ':'; ::put(s, q); }
+    return s;
+}
+std::string Book::wordsOf(int t, const std::string& name) const {
+    Range r;
+    if (!range(t, name, r)) return name;
+    std::string s;
+    for (int i = 0; i < std::min(r.size(), 6); i++) if (const Cell* c = in(r, i); c && c->type != EMPTY) { if (!s.empty()) s += ' '; s += show(*c); }
+    return s;
+}
+std::vector<int32_t> Book::colours{-1};
+uint8_t Book::colour(int32_t c) {
+    if (c < 0) return 0;
+    size_t best = 1; int off = 1 << 30;
+    for (size_t i = 1; i < colours.size(); i++) { int d = 0; for (int k = 0; k < 24; k += 8) d += std::abs((colours[i] >> k & 255) - (c >> k & 255)); if (d < off) { off = d; best = i; } }
+    if (off && colours.size() < 256) { colours.push_back(c); best = colours.size() - 1; }
+    return uint8_t(best);
 }
 
 // ------------------------------------------------------------ numbers and dates
@@ -970,7 +1016,7 @@ bool Book::number(std::string_view s, double& n, Look* l) {
 std::string Book::showNumber(double n, const Look& l) {
     char s[48];
     if (l.format == PLAIN) {
-        if (n == double(int32_t(n)) && std::fabs(n) < 2e9) return std::to_string(int32_t(n));
+        if (std::fabs(n) < 2e9 && n == double(int32_t(n))) return std::to_string(int32_t(n));
         snprintf(s, sizeof s, "%.10g", n);
         return s;
     }
@@ -982,6 +1028,7 @@ std::string Book::showNumber(double n, const Look& l) {
         snprintf(s, sizeof s, "%d %s %d", d, M[m - 1], y);
         return s;
     }
+    if (l.format == TIME && !(std::fabs(n) < 1e6)) return "#####";
     if (l.format == TIME) { const int m = int(std::fmod(std::fabs(n), 1) * 1440 + 0.5), h = int(std::floor(std::fabs(n))) * 24 + m / 60; snprintf(s, sizeof s, "%02d:%02d", h > 24 && n > 1000 ? h % 24 : h, m % 60); return s; }
     if (l.format == PERCENT) n *= 100;
     const bool minus = n < 0;

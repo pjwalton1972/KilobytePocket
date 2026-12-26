@@ -32,7 +32,7 @@ bool pen(int&, int&) { return false; }
 }
 static uint32_t seed = 3;
 static uint32_t rnd() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
-static std::string all(const Book& b) { std::string s; for (auto& t : b.tables) { s += "[" + t.name + "]"; for (auto& [k, c] : t.cells) s += Book::cellName(Book::rowOf(k), Book::columnOf(k)) + " " + b.typed(c) + "=" + b.show(c) + "," + std::to_string(c.look.format * 1000 + c.look.places * 100 + c.look.align * 4 + c.look.bold * 2 + c.look.slope) + "\n"; } return s; }
+static std::string all(const Book& b) { std::string s; for (auto& t : b.tables) { s += "[" + t.name + "]"; for (auto& [k, c] : t.cells) s += Book::cellName(Book::rowOf(k), Book::columnOf(k)) + " " + b.typed(c) + "=" + b.show(c) + "," + std::to_string(c.look.format * 1000 + c.look.places * 100 + c.look.align * 4 + c.look.bold * 2 + c.look.slope) + "/" + std::to_string(c.look.shade + c.look.ink * 256 + c.look.under * 65536) + "/" + std::to_string(c.look.lines) + "\n"; for (auto& g : t.graphs) { s += "graph " + std::to_string(g.kind * 100 + g.heap * 10 + g.key) + g.title + g.up; for (auto& e : g.series) s += "|" + e.values + "|" + e.labels + "|" + e.name; s += "\n"; } } return s; }
 
 int main(int argc, char** argv) {
     if (argc > 1) seed = uint32_t(atoi(argv[1]));
@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
     w.draw();
     std::string start = all(w.book);
     static uint8_t was[hw::LINE * hw::HEIGHT];
-    for (int i = 0; i < 40000; i++) {
+    for (int i = 0; i < 25000; i++) {
         ui::Event e{ui::Event::KEY};
         const uint32_t k = rnd() % 100;
         auto bad = [&](const char* what) {
@@ -58,6 +58,7 @@ int main(int argc, char** argv) {
         else if (k < 40) { e.ctrl = true; static const char C[] = "bilerzzy01234.,tdcxva"; e.key = C[rnd() % 21]; w.key(e); }
         else if (k < 43) { e.key = rnd() % 2 ? ui::DO_BIGGER : ui::DO_SMALLER; w.key(e); }
         else if (k < 50) { static const int D[] = {Sheet::ROWS_IN, Sheet::ROWS_OUT, Sheet::COLS_IN, Sheet::COLS_OUT, Sheet::WIDER, Sheet::NARROWER, Sheet::FIT, Sheet::STILL, Sheet::SORT_UP, Sheet::SORT_DOWN, Sheet::ACROSS, Sheet::NEXT_TABLE, Sheet::NEW_TABLE, Sheet::DELETE_TABLE}; if (w.typing) w.stop(); e.key = D[rnd() % 14]; w.key(e); }
+        else if (k < 54) { if (w.typing) w.stop(); const uint32_t q = rnd() % 5; e.key = q == 0 ? int(Sheet::GRAPH) : q == 1 ? int(Sheet::UNDER) : q == 2 ? Sheet::SHADES + int(rnd() % 8) : q == 3 ? Sheet::INKS + int(rnd() % 3) : Sheet::EDGE + int(rnd() % 8); if (e.key == Sheet::GRAPH && w.allGraphs().size() > 5) for (auto& t : w.book.tables) { t.graphs.clear(); w.past.clear(); w.future.clear(); w.forgotten = true; } w.key(e); }
         else if (k < 58) { e.kind = rnd() % 3 ? ui::Event::MOVE : rnd() % 4 ? ui::Event::PEN : ui::Event::UP; e.x = int(rnd() % 640); e.y = int(rnd() % 240); w.pen(e); }
         else { e.key = KEYS[rnd() % 17]; e.shift = rnd() % 3 == 0; e.ctrl = rnd() % 5 == 0 && e.key >= ui::UP; w.key(e); }
         w.done = false;

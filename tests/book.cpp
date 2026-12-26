@@ -25,8 +25,23 @@ static Book some(int n) {
     Book b;
     b.fresh(); b.addTable("Other");
     for (int i = 0; i < n; i++) b.enter(int(rnd() % 2), int(rnd() % 30), int(rnd() % 6), SOME[rnd() % 26]);
-    for (int i = 0; i < 10; i++) { Book::Cell* c = nullptr; for (auto& [k, x] : b.tables[0].cells) if (!(rnd() % 5)) c = &x; if (c) { c->look.bold = rnd() & 1; c->look.slope = rnd() & 1; c->look.align = uint8_t(rnd() % 4); } }
+    for (int i = 0; i < 10; i++) { Book::Cell* c = nullptr; for (auto& [k, x] : b.tables[0].cells) if (!(rnd() % 5)) c = &x; if (c) { c->look.bold = rnd() & 1; c->look.slope = rnd() & 1; c->look.align = uint8_t(rnd() % 4); c->look.under = rnd() & 1; if (rnd() & 1) c->look.shade = Book::colour(int32_t(rnd() % 3 * 0x402010 + 0x203040)); if (rnd() & 1) c->look.ink = Book::colour(0x800000); c->look.lines = uint8_t(rnd()); } }
     b.tables[0].widths[1] = 155; b.tables[0].stillRows = 1;
+    for (uint32_t i = rnd() % 4; i--;) {
+        Book::Graph g;
+        g.kind = uint8_t(rnd() % Book::Graph::KINDS); g.key = rnd() & 1; g.r = int(rnd() % 40); g.c = int(rnd() % 8);
+        const bool pie = g.kind == Book::Graph::PIE, points = g.kind == Book::Graph::POINTS, marks = points || g.kind == Book::Graph::LINES;
+        if (!pie && !points) g.heap = uint8_t(rnd() % 3);
+        if (!pie) { g.grid = rnd() & 1; if (rnd() & 1) g.least = -5; if (rnd() & 1) g.most = 12.5; if (rnd() & 1) g.along = "Along <it>"; if (rnd() & 1) g.up = "Up & up"; } else g.grid = false;
+        if (marks) g.marks = rnd() & 1;
+        g.joined = points && rnd() & 1; g.numbers = rnd() & 1;
+        if (points && !g.joined) g.marks = true;
+        if (rnd() & 1) g.title = "Sales \"this\" year";
+        const std::string t = rnd() & 1 ? "Sheet1" : "Other";
+        for (uint32_t k = 1 + rnd() % 3; k--;) { Book::Series e; e.values = t + "!$B$2:$B$9"; e.labels = points || rnd() & 1 ? t + "!$A$2:$A$9" : ""; if (rnd() & 1) e.name = rnd() & 1 ? t + "!$B$1" : "just words"; if (!(points && !g.joined) && rnd() & 1) e.colour = 0x4080C0; g.series.push_back(e); }
+        for (auto& e : g.series) if (!points) e.labels = g.series[0].labels;
+        b.tables[rnd() & 1].graphs.push_back(g);
+    }
     b.workOut();
     return b;
 }
@@ -36,7 +51,11 @@ static std::string all(const Book& b, bool looks = true) {
         s += "[" + t.name + "] " + std::to_string(t.stillRows) + "/" + std::to_string(t.stillColumns);
         for (auto& [c, w] : t.widths) s += " " + std::to_string(c) + "=" + std::to_string(w);
         s += "\n";
-        for (auto& [k, c] : t.cells) { s += Book::cellName(Book::rowOf(k), Book::columnOf(k)) + " " + b.typed(c) + " -> " + b.show(c); if (looks) s += " {" + std::to_string(c.look.format) + "." + (c.look.format && c.look.format < 6 ? std::to_string(c.look.places) : "") + (c.look.bold ? "b" : "") + (c.look.slope ? "i" : "") + std::to_string(c.look.align) + "}"; s += "\n"; }
+        for (auto& [k, c] : t.cells) { s += Book::cellName(Book::rowOf(k), Book::columnOf(k)) + " " + b.typed(c) + " -> " + b.show(c); if (looks) s += " {" + std::to_string(c.look.format) + "." + (c.look.format && c.look.format < 6 ? std::to_string(c.look.places) : "") + (c.look.bold ? "b" : "") + (c.look.slope ? "i" : "") + std::to_string(c.look.align) + (c.look.under ? "u" : "") + " " + std::to_string(Book::colours[c.look.shade]) + " " + std::to_string(Book::colours[c.look.ink]) + " " + std::to_string(c.look.lines) + "}"; s += "\n"; }
+        for (auto& g : t.graphs) {
+            s += "graph " + std::to_string(g.kind) + std::to_string(g.heap) + (g.key ? "k" : "") + (g.grid ? "g" : "") + (g.marks ? "m" : "") + (g.numbers ? "n" : "") + (g.joined ? "j" : "") + " " + std::to_string(g.least) + ".." + std::to_string(g.most) + " \"" + g.title + "|" + g.along + "|" + g.up + "\" at " + Book::cellName(g.r, g.c) + " " + std::to_string(g.w) + "x" + std::to_string(g.h) + "\n";
+            for (auto& e : g.series) s += "  " + e.values + " by " + e.labels + " called " + e.name + " in " + std::to_string(e.colour) + "\n";
+        }
     }
     return s;
 }
@@ -76,6 +95,12 @@ int main(int argc, char** argv) {
         set(c, "A1", "='Two words'!A1*2", 0); set(c, "A1", "21", 1); is("another table", get(c, "A1"), "42"); is("which knock on", get(c, "A5"), "46");
         c.renameTable(1, "Plain"); is("renamed", raw(c, "A1"), "=Plain!A1*2"); set(c, "A1", "1", 1); is("and it works", get(c, "A2"), "3");
         c.removeTable(1); is("gone", get(c, "A2"), "#REF!");
+        // Graphs move with what's in them.
+        Book g; g.fresh(); g.addTable("My sales"); set(g, "B1", "Shop", 1);
+        g.tables[0].graphs.push_back({}); auto& e = g.tables[0].graphs[0].series; e.push_back({"'My sales'!$B$2:$B$9", "'My sales'!$A$2:$A$9", "'My sales'!$B$1"}); e.push_back({"C2:C9", "", "B2B"});
+        g.insert(1, true, 0, 2); is("moved", e[0].values + e[0].name + e[1].values, "'My sales'!$B$4:$B$11'My sales'!$B$3C2:C9"); is("its name", g.wordsOf(0, e[0].name) + g.wordsOf(0, e[1].name), "ShopB2B");
+        g.insert(1, false, 0, -1); is("without labels", e[0].labels + e[0].values, "'My sales'!$A$4:$A$11"); g.renameTable(1, "Sales"); is("renamed too", e[0].values, "Sales!$A$4:$A$11");
+        g.removeTable(1); is("gone", std::to_string(e.size()) + e[0].values, "1C2:C9");
         // Rows and columns.
         Book d; d.fresh();
         set(d, "A1", "1"); set(d, "A2", "2"); set(d, "A3", "3"); set(d, "B1", "=SUM(A1:A3)"); set(d, "B2", "=$A$3"); set(d, "B3", "=A2*10");
@@ -106,7 +131,7 @@ int main(int argc, char** argv) {
             Unzip z; z.open(f);
             for (int n = 0; n < 6; n++) {
                 Zip o(0);
-                for (const char* name : {"xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "content.xml", "styles.xml", "settings.xml"}) {
+                for (const char* name : {"xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "content.xml", "styles.xml", "settings.xml", "xl/drawings/drawing1.xml", "xl/drawings/_rels/drawing1.xml.rels", "xl/worksheets/_rels/sheet1.xml.rels", "xl/charts/chart1.xml", "Object 1/content.xml"}) {
                     std::string s;
                     if (!z.get(name, s, 5000000)) continue;
                     for (int m = int(rnd() % 6); m--;) { const size_t a = rnd() % s.size(); if (rnd() % 2) s.erase(a, rnd() % 40); else s[a] = "<>/\"& x9(:$"[rnd() % 11]; if (s.empty()) s = " "; }
