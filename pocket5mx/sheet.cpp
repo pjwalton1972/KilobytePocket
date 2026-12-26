@@ -52,7 +52,7 @@ public:
             book.fresh();
             if (then) { go = then; break; }
         }
-        leaving = nullptr;
+        leaving = nullptr; letters::forget();
         return go;
     }
 
@@ -306,9 +306,9 @@ private:
 
     // ------------------------------------------------ getting about
 
-    static const Font& fontOf(const B::Look& l) { return *STYLED[(l.bold ? 1 : 0) | (l.slope ? 2 : 0)][std::min<int>(settings.size, 3)]; }
+    static const Font& fontOf(const B::Look& l) { return styled((l.bold ? 1 : 0) | (l.slope ? 2 : 0), std::min<int>(settings.size, 3)); }
     static int rowHeight() { return STYLED_LINE[std::min<int>(settings.size, 3)] + 1; }
-    int widthOf(int c) const { auto i = table().widths.find(c); return (i == table().widths.end() ? B::USUAL_WIDTH : i->second) * glyph('0', *STYLED[0][std::min<int>(settings.size, 3)]).advance / 10 + 8; }
+    int widthOf(int c) const { auto i = table().widths.find(c); return (i == table().widths.end() ? B::USUAL_WIDTH : i->second) * glyph('0', styled(0, std::min<int>(settings.size, 3))).advance / 10 + 8; }
     int rowsShown() const { return (FOOT - GRID) / rowHeight(); }
     int rowAt(int i) const { return i < table().stillRows ? i : i - table().stillRows + std::max(top, table().stillRows); }        // the ith row down the screen
     int indexOf(int r) const { return r < table().stillRows ? r : r - std::max(top, table().stillRows) + table().stillRows; }
@@ -463,7 +463,7 @@ private:
     void wide(int by) {                              // 0 for as wide as what's in it
         if (!allowed()) return;
         const Box b = chosen();
-        const int each = glyph('0', *STYLED[0][std::min<int>(settings.size, 3)]).advance;
+        const int each = glyph('0', styled(0, std::min<int>(settings.size, 3))).advance;
         int rows, cols;
         table().size(rows, cols);
         for (int c = b.c0; c <= std::min(b.c1, std::max(cols, b.c0 + 1)); c++) {
@@ -680,7 +680,7 @@ private:
     void pen(const Event& e) {
         if (e.kind == Event::UP) { resizing = -1; return; }
         if (resizing >= 0) {                         // dragging the edge of a column
-            const int each = glyph('0', *STYLED[0][std::min<int>(settings.size, 3)]).advance;
+            const int each = glyph('0', styled(0, std::min<int>(settings.size, 3))).advance;
             table().widths[resizing] = uint16_t(std::clamp(resizeWas + (e.x - resizeFrom) * 10 / each, 20, 520));
             touched(); show();
             return;
@@ -844,7 +844,7 @@ private:
             const Font& f = fontOf(c->look);
             const int room = l[n].w - 8;
             const std::string s = fits(*c, room, f);
-            const int w = width(s, f), ty = y + STYLED_UP[std::min<int>(settings.size, 3)];
+            const int w = width(s, f), ty = y + styledUp(std::min<int>(settings.size, 3));
             const bool words = c->type == B::WORDS;
             const int a = c->look.align ? c->look.align : words ? int(B::LEFT) : c->type == B::NUMBER ? int(B::RIGHT) : int(B::CENTRE);
             int x = l[n].x + 4, stop = std::min(l[n].x + l[n].w - 2, W);

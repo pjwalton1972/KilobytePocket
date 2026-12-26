@@ -7,7 +7,7 @@
 #include <string_view>
 
 struct Glyph { uint16_t at; uint8_t advance; int8_t left; uint8_t top, width, height; };
-struct Font { const uint8_t* bits; const Glyph* glyphs; int up, line; };
+struct Font { const uint8_t* bits; const Glyph* glyphs; int up, line; void (*wanted)(const Font&, const Glyph&) = nullptr; };          // wanted: for those drawn when they're needed
 extern const Font TEXT, SMALL, BOLD, CLOCK, BIG, HUGE_;
 
 namespace ui {

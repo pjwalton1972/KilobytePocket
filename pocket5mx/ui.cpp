@@ -87,6 +87,7 @@ int text(int x, int y, std::string_view s, const Font& f, int shade, int right) 
     for (size_t i = 0; i < s.size();) {
         const Glyph& g = glyph(next(s, i), f);
         if (x + g.advance > right) break;
+        if (f.wanted) f.wanted(f, g);
         const int gx = x + g.left;
         const uint8_t* b = f.bits + g.at;
         const int bytes = (g.width + 3) / 4, by = (gx & 3) * 2;

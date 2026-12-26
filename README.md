@@ -100,15 +100,21 @@ every five minutes for half an hour if nobody answers. (In the app, it only ring
 
 ### Words
 
-*Words* is a small word processor, made to keep up with fast typing: on the emulated 5mx a letter takes a few thousandths of a second to appear, in a document of sixty pages too.
+*Words* is a small word processor, made to keep up with fast typing: on the emulated 5mx a letter takes about a hundredth of a second to appear, in a document of sixty pages too.
 
 * It reads and writes **Word's `.docx`**, **OpenOffice's and LibreOffice's `.odt`** and **plain text**, with nothing else needed at the other end. They go in the card's `WORDS` folder. It lists any at the
   top of the card too. An older Word's `.doc` won't open: save it as `.docx` first.
-* Bold, italic, underlined and struck out; a title and three sizes of heading; bullets and numbers up to four deep; left, centre, right and straight on both sides; and new pages.
-  They're on the strip at the top, in the menu, and on the usual keys: Ctrl with B, I, U, Z, Y, F, A, C, X and V. Ctrl with 1 to 4 is a heading, and 0 puts it back.
+* **Fonts** from 8 to 72 points: Calibri, Arial, Times New Roman and Courier New, shown in free ones that are the same widths ([Carlito](https://github.com/googlefonts/carlito) and
+  [Liberation](https://github.com/liberationfonts), drawn from their outlines as they're needed). A document's other fonts are shown in the nearest of those, and keep their names.
+* Bold, italic, underlined, struck out, raised and lowered; colours and highlights, shown as greys and kept as they are.
+* A title and three sizes of heading; bullets and numbers up to four deep; left, centre, right and straight on both sides; edges, first lines and spacing; tab stops of each kind, with dots before
+  them or not; borders and shading; and new pages.
+* **Styles**: change what the usual ones look like, make your own from what's at the cursor, and everything in that style changes at once. They go into the Word or OpenOffice file as real ones.
+* The strip at the top has the font, size, style and the rest, and the menu has everything. The usual keys work: Ctrl with B, I, U, Z, Y, F, A, C, X and V, D for the font, T for the style, [ and ] for the size,
+  and a space to take the looks off. Ctrl with 1 to 4 is a heading, and 0 puts it back.
 * `* ` or `1. ` at the start of a line begins a list. Tab and Shift+Tab move it in and out.
 * It saves by itself when you pause, and keeps enough to undo a long way back.
-* Pictures, tables, footnotes, fonts and colours aren't shown and can't be kept. If a document has any, the first change asks whether to leave the original as it is and change a copy.
+* Pictures, tables, footnotes, headers and links aren't shown and can't be kept yet. If a document has any, the first change asks whether to leave the original as it is and change a copy.
 
 ### Sheet
 

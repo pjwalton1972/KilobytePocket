@@ -15,15 +15,73 @@ static uint32_t rnd() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 
 static std::string load(const char* n) { std::ifstream f(n, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
 static void save(const char* n, const std::string& s) { std::ofstream(n, std::ios::binary) << s; }
 
+static std::string str(int64_t n) { return std::to_string(n) + ","; }
+static std::string shape(const Document& d, const Document::Shape& s) {
+    std::string o = str(s.left) + str(s.right) + str(s.first) + str(s.before) + str(s.after) + str(s.line) + str(s.line == Document::UNSET ? 0 : s.rule) + str(s.align) + str(s.keep) + str(s.shade) + "tabs ";
+    for (auto& t : d.tabs[s.tabs]) o += str(t.at) + str(t.way) + str(t.leader);
+    if (s.border) for (auto& e : d.borders[s.border].side) o += "side " + str(e.line) + (e.line ? str(e.size) + str(e.space) + str(e.colour) : "");
+    return o;
+}
+static std::string ink(const Document& d, const Document::Ink& i) { return d.fonts[i.font] + "," + str(i.size) + str(i.colour) + str(i.behind); }
+// Everything that there is to a document, whatever order its lists are in.
+static std::string all(const Document& d) {
+    std::string o = str(d.page.w) + str(d.page.h) + str(d.page.top) + str(d.page.left) + "\n";
+    for (auto& s : d.styles) o += "style " + s.name + " " + d.styles[s.based].name + " " + str(s.outline) + str(s.all.on) + ink(d, s.all.ink) + shape(d, s.all.shape) + "\n";
+    for (auto& p : d.paras) {
+        o += d.styles[p.kind].name + " " + str(p.list) + str(p.level) + str(p.page) + shape(d, [&] { auto w = p.own; w.tabs = d.shapeOf(p).tabs; return w; }()) + " ";
+        int was = -1;
+        for (size_t i = 0; i < p.text.size(); i++) { if (p.marks[i] != was) { was = p.marks[i]; o += "{" + str(d.marksIn(p.kind, uint16_t(was))) + ink(d, d.inkIn(p.kind, uint16_t(was))) + "}"; } o += p.text[i]; }
+        o += "\n";
+    }
+    return o;
+}
+static Document::Ink someInk(Document& d) {
+    static const char* const FONTS[] = {"Arial", "Times New Roman", "Courier New", "Odd & Co's", "Calibri"};
+    static const int32_t COLOURS[] = {0, 0xFF0000, 0x123456, 0xFFFF00, 0xC0C0C0, Document::AUTO};
+    Document::Ink k;
+    if (rnd() % 2) k.font = d.addFont(FONTS[rnd() % 5]);
+    if (rnd() % 2) k.size = uint16_t(rnd() % 60 + 10);
+    if (rnd() % 3 == 0) k.colour = COLOURS[rnd() % 6];
+    if (rnd() % 3 == 0) k.behind = COLOURS[rnd() % 6];
+    return k;
+}
+static Document::Shape someShape(Document& d) {
+    Document::Shape s;
+    if (rnd() % 3 == 0) s.left = int16_t(rnd() % 3000);
+    if (rnd() % 4 == 0) s.right = int16_t(rnd() % 3000);
+    if (rnd() % 4 == 0) s.first = int16_t(int(rnd() % 2000) - 1000);
+    if (rnd() % 4 == 0) s.before = int16_t(rnd() % 500);
+    if (rnd() % 4 == 0) s.after = int16_t(rnd() % 500);
+    if (rnd() % 4 == 0) { s.rule = uint8_t(rnd() % 3); s.line = int16_t(s.rule ? rnd() % 800 + 20 : 240 + rnd() % 10 * 12); }
+    if (rnd() % 4 == 0) s.align = uint8_t(rnd() % 4);
+    if (rnd() % 5 == 0) s.shade = rnd() % 2 ? 0xDDDDDD : 0xFFEE00;
+    if (rnd() % 6 == 0) s.keep = uint8_t(rnd() % 4);
+    if (rnd() % 6 == 0) { std::vector<Document::Tab> t; for (int i = 1, n = int(rnd() % 4); i <= n; i++) t.push_back({int16_t(i * 1000 + int(rnd() % 900)), uint8_t(rnd() % 4), " .-_"[rnd() % 4]}); for (auto& x : t) if (x.leader == ' ') x.leader = 0; s.tabs = d.addTabs(t); }
+    if (rnd() % 6 == 0) { Document::Border b; for (auto& e : b.side) if (rnd() % 2) e = {uint8_t(rnd() % 4 + 1), uint8_t(rnd() % 24 + 2), uint8_t(rnd() % 12), rnd() % 2 ? 0x336699 : int32_t(Document::AUTO)}; s.border = d.addBorder(b); }
+    return s;
+}
+static uint16_t someMark(Document& d) { uint16_t m = uint16_t(rnd() % 16); if (rnd() % 8 == 0) m |= rnd() % 2 ? Document::RAISED : Document::LOWERED; if (rnd() % 3 == 0) m |= d.addInk(someInk(d)); return m; }
+
 static Document some(int paras) {
     static const char* const BITS[] = {"word", " ", "  ", "longer words ", "\t", "\n", "caf\u00e9", "\u20ac5 & <up> \"q\" 'a'", "x", "\u4f60", " \U0001F600"};
     Document d;
+    d.page.left = int(rnd() % 3000);
+    if (rnd() % 2) std::swap(d.page.w, d.page.h);
+    for (int n = int(rnd() % 4); n--;) {
+        Document::Style s;
+        s.name = "My <style> " + std::to_string(n);
+        s.based = uint8_t(rnd() % d.styles.size()); s.outline = uint8_t(rnd() % 4 ? 0 : rnd() % 9 + 1);
+        s.own.on = uint8_t(rnd() % 16); s.own.off = uint8_t(rnd() % 16 & ~s.own.on); s.own.ink = someInk(d); s.own.shape = someShape(d);
+        d.styles.push_back(s);
+        if (rnd() % 2) { auto& t = d.styles[rnd() % 5]; const auto k = someInk(d); if (k.size) t.own.ink.size = k.size; t.own.shape.before = 60; t.own.on ^= 1; }
+        d.settle();
+    }
     for (int i = 0; i < paras; i++) {
         Document::Para p;
-        for (uint32_t k = rnd() % 5 ? rnd() % 12 : 0; k--;) { const std::string s = BITS[rnd() % 11]; p.text += s; p.marks.append(s.size(), char(rnd() % 3 ? 0 : rnd() % 16)); }
-        if (!(rnd() % 5)) p.kind = uint8_t(rnd() % 5);
-        if (!(rnd() % 4)) p.align = uint8_t(rnd() % 4);
-        if (!p.kind && rnd() % 3 == 0) { p.list = uint8_t(rnd() % 3); if (p.list) p.level = uint8_t(rnd() % 4); }
+        for (uint32_t k = rnd() % 5 ? rnd() % 12 : 0; k--;) { const std::string s = BITS[rnd() % 11]; p.text += s; p.marks.append(s.size(), char16_t(rnd() % 3 ? 0 : someMark(d))); }
+        if (!(rnd() % 5)) p.kind = uint8_t(rnd() % d.styles.size());
+        if (!(rnd() % 3)) p.own = someShape(d);
+        if (p.kind != 4 && !d.styles[p.kind].outline && rnd() % 3 == 0) { p.list = uint8_t(rnd() % 3); if (p.list) p.level = uint8_t(rnd() % 4); }
         p.page = !(rnd() % 20);
         d.paras.push_back(p);
     }
@@ -39,9 +97,9 @@ int main(int argc, char** argv) {
         if (strcmp(argv[1], "show")) { save(argv[2], d.write(Document::typeOf(argv[2]), 0x5D995000)); return 0; }
         printf("lost: %s\n", d.lost.c_str());
         for (auto& p : d.paras) {
-            printf("%c%c%c%d%s ", "b123T"[p.kind], "LCRJ"[p.align], " *#"[p.list], p.level, p.page ? "|" : "");
-            uint8_t m = 0;
-            for (size_t i = 0; i < p.text.size(); i++) { if (uint8_t(p.marks[i]) != m) { m = uint8_t(p.marks[i]); printf("{%d}", m); } if (p.text[i] == '\n') printf("\\n"); else if (p.text[i] == '\t') printf("\\t"); else putchar(p.text[i]); }
+            printf("%s %c%c%d%s ", d.styles[p.kind].name.c_str(), "LCRJ"[d.shapeOf(p).align], " *#"[p.list], p.level, p.page ? "|" : "");
+            uint16_t m = 0;
+            for (size_t i = 0; i < p.text.size(); i++) { if (uint16_t(p.marks[i]) != m) { m = uint16_t(p.marks[i]); printf("{%d %s}", d.marksIn(p.kind, m), ink(d, d.inkIn(p.kind, m)).c_str()); } if (p.text[i] == '\n') printf("\\n"); else if (p.text[i] == '\t') printf("\\t"); else putchar(p.text[i]); }
             puts("");
         }
         return 0;
@@ -52,9 +110,11 @@ int main(int argc, char** argv) {
             Document e;
             const std::string f = d.write(t, 0x5D995000);
             const char* why = e.read(f, t);
-            if (why || e.paras != d.paras || !e.lost.empty()) {
+            const std::string was = all(d), is = all(e);
+            if (why || was != is || !e.lost.empty()) {
                 printf("%s comes back wrong: %s, %zu paragraphs of %zu, lost %s\n", t == Document::DOCX ? "docx" : "odt", why ? why : "", e.paras.size(), d.paras.size(), e.lost.c_str());
-                for (size_t k = 0; k < std::min(d.paras.size(), e.paras.size()); k++) if (!(d.paras[k] == e.paras[k])) { printf("%zu\n[%s]\n[%s] page %d/%d marks %d %d/%d %d/%d %d/%d %d/%d\n", k, d.paras[k].text.c_str(), e.paras[k].text.c_str(), d.paras[k].page, e.paras[k].page, d.paras[k].marks == e.paras[k].marks, d.paras[k].kind, e.paras[k].kind, d.paras[k].align, e.paras[k].align, d.paras[k].list, e.paras[k].list, d.paras[k].level, e.paras[k].level); break; }
+                for (size_t a = 0, b = 0; a < was.size() && b < is.size();) { const size_t x = was.find('\n', a), y = is.find('\n', b); if (was.compare(a, x - a, is, b, y - b)) { printf("%s\n%s\n", was.substr(a, x - a).c_str(), is.substr(b, y - b).c_str()); break; } a = x + 1; b = y + 1; }
+                save("/tmp/bad.zip", f);
                 return 1;
             }
             // Damaged ones: spoiled in the zip, and then in the XML with the zip put right.

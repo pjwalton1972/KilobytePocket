@@ -34,6 +34,30 @@ static uint32_t seed = 3;
 static uint32_t rnd() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
 static int bad(const char* what, int i) { printf("%s after change %d\n", what, i); return 1; }
 
+// One of the things that the pages for choosing looks do.
+static void some(Words& w) {
+    static const char* const FONTS[] = {"Arial", "Times New Roman", "Courier New", "Calibri"};
+    static const int32_t COLOURS[] = {D::AUTO, 0xFF0000, 0xFFFFFF, 0xFFFF00, 0x000000, 0x808080, 0xD9D9D9};
+    const int16_t n = int16_t(rnd() % 1200);
+    switch (rnd() % 13) {
+        case 0: { const uint8_t f = w.doc.addFont(FONTS[rnd() % 4]); w.ink([&](D::Ink& k) { k.font = f; }); break; }
+        case 1: w.ink([&](D::Ink& k) { k.size = uint16_t(16 + rnd() % (rnd() % 8 ? 30 : 128)); }); break;
+        case 2: { const int32_t c = COLOURS[rnd() % 7]; const bool b = rnd() % 2; w.ink([&](D::Ink& k) { (b ? k.behind : k.colour) = c; }); break; }
+        case 3: w.mark(rnd() % 2 ? D::RAISED : D::LOWERED); break;
+        case 4: w.shape([&](D::Para& p) { p.own.left = n; }); break;
+        case 5: w.shape([&](D::Para& p) { p.own.first = int16_t(n - 600); p.own.right = int16_t(n / 2); }); break;
+        case 6: w.shape([&](D::Para& p) { p.own.before = int16_t(n / 4); p.own.after = int16_t(n / 7); }); break;
+        case 7: { const uint8_t r = uint8_t(rnd() % 3); w.shape([&](D::Para& p) { p.own.line = r ? int16_t(n / 2 + 40) : int16_t(240 + n / 5); p.own.rule = r; }); break; }
+        case 8: { const uint8_t t = w.doc.addTabs(n % 5 ? std::vector<D::Tab>{{int16_t(n + 500), uint8_t(rnd() % 4), n % 2 ? '.' : char(0)}, {int16_t(n + 2500), uint8_t(rnd() % 4), 0}} : std::vector<D::Tab>{}); w.shape([&](D::Para& p) { p.own.tabs = t; }); break; }
+        case 9: { D::Border b; for (auto& s : b.side) if (rnd() % 3) s = {uint8_t(1 + rnd() % 4), uint8_t(4 + rnd() % 20), 1, D::AUTO}; const uint8_t k = w.doc.addBorder(b); w.shape([&](D::Para& p) { p.own.border = k; }); break; }
+        case 10: { const int32_t c = COLOURS[rnd() % 7]; w.shape([&](D::Para& p) { p.own.shade = c; }); break; }
+        case 11: if (w.doc.styles.size() < 12) { w.beginStyles(); D::Style s; s.name = "S" + std::to_string(w.doc.styles.size()); s.based = uint8_t(rnd() % w.doc.styles.size()); s.own.on = uint8_t(rnd() % 8); s.own.ink.size = uint16_t(18 + rnd() % 20); w.doc.styles.push_back(s); w.restyled(); } w.kind(int(rnd() % w.doc.styles.size())); break;
+        default: { w.beginStyles(); D::Style& s = w.doc.styles[rnd() % w.doc.styles.size()]; s.own.on ^= uint8_t(1 << rnd() % 3); s.own.shape.left = int16_t(n / 3); w.restyled(); }
+    }
+    w.goal = -1;
+    w.show();
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) seed = uint32_t(atoi(argv[1]));
     static const char* BITS[] = {"a", "word ", "\n", " ", "longerword", "\t", "\xC2\xA3", "\xE2\x82\xAC", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "the quick brown fox ", "\n\n", "\xFF"};
@@ -53,6 +77,7 @@ int main(int argc, char** argv) {
         const uint32_t k = rnd() % 100;
         if (k < 8) { ui::clip.clear(); for (uint32_t n = rnd() % 9; n--;) ui::clip += BITS[rnd() % 12]; w.paste(); w.show(); }
         else if (k < 30) { e.ctrl = true; e.key = DOES[rnd() % 21]; w.key(e); }
+        else if (k < 31) some(w);
         else if (k < 32) { e.key = rnd() % 2 ? ui::DO_BIGGER : ui::DO_SMALLER; w.key(e); }
         else if (k < 36) { e.kind = rnd() % 3 ? ui::Event::MOVE : ui::Event::PEN; e.x = int(rnd() % 640); e.y = int(rnd() % 200) + 24; w.pen(e); }
         else { e.key = KEYS[rnd() % 18]; e.shift = rnd() % 3 == 0; e.ctrl = rnd() % 5 == 0 && e.key >= ui::UP; w.key(e); }
@@ -65,17 +90,18 @@ int main(int argc, char** argv) {
         if (set != w.set) return bad("the lines are wrong", i);
         if (i % 5 == 0) {
             memcpy(was, hw::dots, sizeof was);
-            w.barAt = -1; w.forget(); w.show(false);
+            w.barAt = -1; w.forget(); w.refit(); w.show(false);
             for (int y = 26; y < 219; y++) if (memcmp(was + y * hw::LINE, hw::dots + y * hw::LINE, hw::LINE)) { int x = 0; while (was[y * hw::LINE + x] == hw::dots[y * hw::LINE + x]) x++; printf("(at %d, %d; key %x %d) ", x * 4, y, unsigned(e.key), e.ctrl); if (FILE* f = fopen("/tmp/w.ppm", "wb")) { fprintf(f, "P6 640 480 255\n"); for (const uint8_t* b : {was, hw::dots}) for (int d = 0; d < 640 * 240; d++) { const char c = char(255 - (b[d / 4] >> (d & 3) * 2 & 3) * 80); fputc(c, f); fputc(c, f); fputc(c, f); } fclose(f); } return bad("the screen's wrong", i); }
         }
         if (i % 31 == 0) {
             const auto now = w.doc.paras;
+            const auto styles = w.doc.styles;
             size_t n = 0;
             if (w.past.size() < 200) {
                 for (; !w.past.empty(); n++) w.turn(w.past, w.future);
-                if (w.doc.paras != start.paras) return bad("undoing it all is wrong", i);
+                if (w.doc.paras != start.paras || !(w.doc.styles == start.styles)) return bad("undoing it all is wrong", i);
                 while (n--) w.turn(w.future, w.past);
-                if (w.doc.paras != now) return bad("doing it all again is wrong", i);
+                if (w.doc.paras != now || !(w.doc.styles == styles)) return bad("doing it all again is wrong", i);
             }
             w.past.clear(); w.future.clear(); w.pastSize = 0; w.together = false;
             start = w.doc;
