@@ -76,10 +76,11 @@ void findCard() {
     dates.load();
     alarms::plan(dates.diary);
     std::string s;
-    if (!settingsChanged && card.read("", "POCKET.SET", s, 64) && s.size() == sizeof MARK + ICONS + 1 && !memcmp(s.data(), MARK, 3)) {
+    if (!settingsChanged && card.read("", "POCKET.SET", s, 64) && (s.size() == sizeof MARK + ICONS + 1 || s.size() == sizeof MARK + ICONS + 2) && !memcmp(s.data(), MARK, 3)) {
         const bool older = s[3] == '1';              // from before there was the web, which had nothing on Infrared
         for (int i = 0; i < ICONS; i++) { uint8_t v = uint8_t(s[sizeof MARK + size_t(i)]); if (older && v != 255 && v >= GO_WEB - GO_HOME) v++; if (older && v == 255 && i == 2) v = GO_WEB - GO_HOME; if (s[3] < '3' && v != 255 && v >= GO_TERM - GO_HOME) v++; if (s[3] < '4' && v != 255 && v >= GO_WORDS - GO_HOME) v += 2; if (s[3] < '4' && i == 6 && v == GO_NOTES - GO_HOME) v = GO_WORDS - GO_HOME; if (s[3] < '5' && i == 7 && v == 255) v = GO_SHEET - GO_HOME; settings.icon[i] = v < DO_END - GO_HOME ? v : 255; }
-        settings.size = std::min<uint8_t>(uint8_t(s.back()), 3);
+        settings.size = std::min<uint8_t>(uint8_t(s[sizeof MARK + ICONS]), 3);
+        settings.spelling = s.size() < sizeof MARK + ICONS + 2 || s.back();
     }
     if (card.read("", "POCKET.PEN", s, 16) && s.size() == 16) pen = {get32(s, 0), get32(s, 4), get32(s, 8), get32(s, 12)};
 }
@@ -88,7 +89,7 @@ void keepSettings() {
     if (!settingsChanged || !card.ready()) return;
     std::string s(MARK, sizeof MARK);
     for (uint8_t i : settings.icon) s += char(i);
-    s += char(settings.size);
+    s += char(settings.size); s += char(settings.spelling);
     if (card.write("", "POCKET.SET", s, now().dos)) settingsChanged = false;
 }
 
@@ -337,7 +338,7 @@ int main() {
     felt = [](uint32_t a, uint32_t b) { rnd::stir(a, b, true); };
     rnd::stir(hw::clock(), hw::ticks(), false);
     memcpy(settings.icon, USUAL, sizeof USUAL);
-    settings.size = 1;
+    settings.size = 1; settings.spelling = 1;
     findCard();
     settle();
     draw();

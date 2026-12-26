@@ -346,12 +346,12 @@ void Field::draw(int x, int y, int w, bool on, const char* empty, int h) const {
     else if (text.empty()) ui::text(x + 7, y + (h - 24) / 2, empty, TEXT, 2);
 }
 
-Event menu(const Item* items, int n) {
+Event menu(const Item* items, int n, bool right) {
     static uint8_t kept[hw::LINE * hw::HEIGHT];
     memcpy(kept, hw::screen, sizeof kept);
     int w = 120, on = 0;
     for (int i = 0; i < n; i++) w = std::max(w, width(items[i].label) + 36);
-    const int each = std::min(22, (H - 16) / n), h = n * each + 6, x = 6, y = 6;
+    const int each = std::min(22, (H - 16) / n), h = n * each + 6, x = right ? W - w - 14 : 6, y = 6;
     auto draw = [&] {
         fill(x + 4, y + 4, w, h, 2); fill(x, y, w, h, 0); frame(x, y, w, h, 3); frame(x + 1, y + 1, w - 2, h - 2, 3);
         for (int i = 0; i < n; i++) ui::text(x + 14, y + 3 + i * each + (each - 24) / 2, items[i].label);

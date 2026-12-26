@@ -113,6 +113,10 @@ every five minutes for half an hour if nobody answers. (In the app, it only ring
 * The strip at the top has the font, size, style and the rest, and the menu has everything. The usual keys work: Ctrl with B, I, U, Z, Y, F, A, C, X and V, D for the font, T for the style, [ and ] for the size,
   and a space to take the looks off. Ctrl with 1 to 4 is a heading, and 0 puts it back.
 * `* ` or `1. ` at the start of a line begins a list. Tab and Shift+Tab move it in and out.
+* **Spelling**, the British way: dots go under words that aren't in its dictionary of 90,000, unless you turn that off. *Check the spelling* (Ctrl+K) goes through them, offering what each might have
+  been meant to be, and keeps words of your own in `MY WORDS.TXT` in the same folder. The words are [SCOWL's](http://wordlist.aspell.net).
+* **Find and change** (Ctrl+H), one at a time or all at once. **Outline** (Ctrl+O) shows just the headings: fold them, go to one, or move one with everything under it.
+* **Templates**: a letter, a memo and a report to start from, any document of your own kept as another, or one that every new document starts like. They're in the card's `TEMPLATE` folder.
 * It saves by itself when you pause, and keeps enough to undo a long way back.
 * Pictures, tables, footnotes, headers and links aren't shown and can't be kept yet. If a document has any, the first change asks whether to leave the original as it is and change a copy.
 

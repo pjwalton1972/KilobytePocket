@@ -59,7 +59,7 @@ extern const char* const MONTHS[12];
 
 // The icons: Menu, Cut, Infrared, + and - down the left, and then System to Extras along the bottom. Kept on the card.
 constexpr int ICONS = 14;
-struct Settings { uint8_t icon[ICONS]; uint8_t size; };                         // which Key, from GO_HOME: or 255 for nothing. size: of Notes' text
+struct Settings { uint8_t icon[ICONS]; uint8_t size, spelling; };               // which Key, from GO_HOME: or 255 for nothing. size: of Notes' text. spelling: whether Words shows mistakes
 extern Settings settings;
 extern bool settingsChanged;
 extern const uint8_t USUAL[ICONS];
@@ -68,7 +68,7 @@ extern std::string clip;                             // what's been cut or copie
 
 struct Item { const char* label; int key; bool ctrl = false; };
 // A menu beside the icons: the event to act on, whose key is NONE if there was no choice.
-Event menu(const Item* items, int n);
+Event menu(const Item* items, int n, bool right = false);       // right: at the other side, if there's something to see here
 Event clipMenu();                                    // cut, copy and paste, as Ctrl+X, C and V
 
 // One line that can be typed in.

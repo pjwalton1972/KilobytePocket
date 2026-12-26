@@ -5,9 +5,11 @@
 // drawn where it has changed, and it switches itself off when it's left alone.
 #include "alarms.h"
 #include "dos.h"
+#include "ui.h"
 #include "../core/lx200.h"
 #include "../core/font8x8.inc"
 #include "hardware.h"
+#include <cstdlib>
 #include <cstring>
 #include <new>
 
@@ -313,12 +315,15 @@ private:
 }
 
 void dos() {
-    alignas(Dos) static uint8_t room[sizeof(Dos)];
+    // All of the PC's memory. (Nothing else is running, so there's plenty.)
+    void* room = malloc(sizeof(Dos));
+    if (!room) { ui::ask("DOS can't start", "There isn't enough memory just now. Switch off and on, and try again.", "OK"); return; }
     memset(hw::screen, 0, size_t(hw::LINE * hw::HEIGHT));
     Dos* d = new (room) Dos;
     d->begin();
     d->go();
     d->~Dos();
+    free(room);
     hw::serialOff();
     hw::beep(0);
 }

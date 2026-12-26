@@ -39,7 +39,7 @@ static void some(Words& w) {
     static const char* const FONTS[] = {"Arial", "Times New Roman", "Courier New", "Calibri"};
     static const int32_t COLOURS[] = {D::AUTO, 0xFF0000, 0xFFFFFF, 0xFFFF00, 0x000000, 0x808080, 0xD9D9D9};
     const int16_t n = int16_t(rnd() % 1200);
-    switch (rnd() % 13) {
+    switch (rnd() % 16) {
         case 0: { const uint8_t f = w.doc.addFont(FONTS[rnd() % 4]); w.ink([&](D::Ink& k) { k.font = f; }); break; }
         case 1: w.ink([&](D::Ink& k) { k.size = uint16_t(16 + rnd() % (rnd() % 8 ? 30 : 128)); }); break;
         case 2: { const int32_t c = COLOURS[rnd() % 7]; const bool b = rnd() % 2; w.ink([&](D::Ink& k) { (b ? k.behind : k.colour) = c; }); break; }
@@ -51,6 +51,19 @@ static void some(Words& w) {
         case 8: { const uint8_t t = w.doc.addTabs(n % 5 ? std::vector<D::Tab>{{int16_t(n + 500), uint8_t(rnd() % 4), n % 2 ? '.' : char(0)}, {int16_t(n + 2500), uint8_t(rnd() % 4), 0}} : std::vector<D::Tab>{}); w.shape([&](D::Para& p) { p.own.tabs = t; }); break; }
         case 9: { D::Border b; for (auto& s : b.side) if (rnd() % 3) s = {uint8_t(1 + rnd() % 4), uint8_t(4 + rnd() % 20), 1, D::AUTO}; const uint8_t k = w.doc.addBorder(b); w.shape([&](D::Para& p) { p.own.border = k; }); break; }
         case 10: { const int32_t c = COLOURS[rnd() % 7]; w.shape([&](D::Para& p) { p.own.shade = c; }); break; }
+        case 13: {                                   // changing some words everywhere
+            static const char* const W[] = {"word", "a", "quick", "WW", "colour"};
+            w.sought = W[rnd() % 5]; w.instead = rnd() % 3 ? W[rnd() % 5] : ""; w.whole = rnd() % 2; w.same = rnd() % 2;
+            const Pos f = w.low();
+            if (!w.seek(f, false)) break;
+            const int p = w.at.p, many = w.paras() - p;
+            w.begin(p, many);
+            do w.swapFor(w.instead); while (w.seek(w.at, false));
+            w.ended(many); w.from = w.at;
+            break;
+        }
+        case 14: if (w.mistake(w.low())) { const std::string x = w.para(w.at.p).text.substr(w.low().i, w.high().i - w.low().i); if (rnd() % 4 == 0) { spell::ignore(x); w.forget(); } } break;
+        case 15: { ui::settings.spelling = rnd() % 4 != 0; w.forget(); break; }
         case 11: if (w.doc.styles.size() < 12) { w.beginStyles(); D::Style s; s.name = "S" + std::to_string(w.doc.styles.size()); s.based = uint8_t(rnd() % w.doc.styles.size()); s.own.on = uint8_t(rnd() % 8); s.own.ink.size = uint16_t(18 + rnd() % 20); w.doc.styles.push_back(s); w.restyled(); } w.kind(int(rnd() % w.doc.styles.size())); break;
         default: { w.beginStyles(); D::Style& s = w.doc.styles[rnd() % w.doc.styles.size()]; s.own.on ^= uint8_t(1 << rnd() % 3); s.own.shape.left = int16_t(n / 3); w.restyled(); }
     }
@@ -64,7 +77,7 @@ int main(int argc, char** argv) {
     static const int KEYS[] = {ui::UP, ui::DOWN, ui::LEFT, ui::RIGHT, ui::HOME, ui::END, ui::PAGEUP, ui::PAGEDOWN, ui::BACK, ui::FORWARD, ui::ENTER, ui::TAB, 'x', ' ', '*', ' ', 'q', 'i'};
     static const int DOES[] = {'b', 'i', 'u', 'l', 'e', 'r', 'j', '0', '1', '2', '3', '4', '.', ',', 'z', 'z', 'y', 'c', 'x', 'v', 'a'};
     Fat none;
-    ui::settings.size = 1;
+    ui::settings.size = ui::settings.spelling = 1;
     Words w(none);
     std::string note;
     w.open(true, note);

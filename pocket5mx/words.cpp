@@ -8,6 +8,7 @@
 #include "files.h"
 #include "forms.h"
 #include "outlines.h"
+#include "spell.h"
 #include "ui.h"
 #include <algorithm>
 #include <cstring>
@@ -32,8 +33,10 @@ public:
         D::breathe = poll;
         int go = 0;
         std::string note;
+        spell::load(card);
         for (FilePlace place;;) {
-            const Chosen c = chooseFile(card, USE, place, go, note);
+            const Chosen c = again ? Chosen::FRESH : chooseFile(card, USE, place, go, note);
+            again = false;
             if (c == Chosen::LEAVE) break;
             file = place;
             if (!open(c == Chosen::FRESH, note)) continue;
@@ -53,6 +56,7 @@ public:
             if (then) { go = then; break; }
         }
         leaving = nullptr;
+        spell::forget();
         return go;
     }
 
@@ -85,7 +89,15 @@ private:
         doc = Document(); doc.paras.emplace_back(); refit();
         at = from = first = Pos(); goal = marks = -1; then = 0;
         changed = failed = done = asked = full = counted = false; since = 0; says.clear();
-        if (fresh) file.name.clear();
+        if (fresh) {
+            file.name.clear();
+            std::string raw;
+            const std::string from = start.empty() ? NORMAL : start;
+            start.clear();
+            if (from[0] == '*') readyMade(from[1]);
+            else if (card.read(TEMPLATES, from, raw) && !doc.read(raw, D::typeOf(from))) doc.lost.clear();
+            else { doc = Document(); doc.paras.emplace_back(); }
+        }
         else {
             fill(0, FOOT + 1, W, H - FOOT - 1, 0);
             ui::text(10, FOOT + 1, "Opening it", SMALL);
@@ -123,6 +135,60 @@ private:
         if (p.name.empty()) { const std::string t = para(0).text; p.name = freshName(card, USE.folder, t.substr(0, t.find('\n')), ".docx"); }
         card.makeFolder(USE.folder, now().dos);
         if (askName(card, USE, p)) { file = p; changed = asked = true; says.clear(); save(); }
+        draw();
+    }
+
+    // ------------------------------------------------ templates
+
+    static constexpr const char *TEMPLATES = "TEMPLATE", *NORMAL = "Normal.docx";
+    bool again = false;                              // a new one next, without asking
+    std::string start;                               // and what it starts as: a file's name, or '*' and which of these
+    void readyMade(char which) {
+        const Now t = now();
+        const std::string date = std::to_string(t.day) + " " + MONTHS[t.month] + " " + std::to_string(t.year);
+        doc.paras.clear();
+        auto put = [&](const std::string& s, int kind = 0, int align = 255, int after = D::UNSET) { D::Para p; p.text = s; p.marks.assign(s.size(), 0); p.kind = uint8_t(kind); p.own.align = uint8_t(align); p.own.after = int16_t(after); doc.paras.push_back(p); };
+        if (which == 'L') {
+            for (const char* s : {"Your address", "Town", "Postcode"}) put(s, 0, D::RIGHT, 0);
+            put(date, 0, D::RIGHT, 480);
+            put("Their name", 0, 255, 0); put("Their address", 0, 255, 480);
+            put("Dear "); put(""); put("Yours sincerely,", 0, 255, 960); put("Your name");
+        } else if (which == 'M') {
+            put("Memo", D::TITLE);
+            D::Border b; b.side[2] = {1, 8, 4, D::AUTO};
+            const uint8_t tabs = doc.addTabs({{1134, D::LEFT, 0}});
+            for (const std::string& s : {std::string("To:\t"), std::string("From:\t"), "Date:\t" + date, std::string("About:\t")}) { put(s, 0, 255, 60); doc.paras.back().own.tabs = tabs; const size_t n = s.find(':') + 1; for (size_t i = 0; i < n; i++) doc.paras.back().marks[i] = D::BOLD; }
+            doc.paras.back().own.border = doc.addBorder(b); doc.paras.back().own.after = 240;
+            put("");
+        } else {
+            put("The report's title", D::TITLE); put("Your name, " + date, 0, 255, 480);
+            put("In short", D::HEAD1); put(""); put("What it's about", D::HEAD1); put(""); put("What was found", D::HEAD1); put(""); put("What to do next", D::HEAD1); put("");
+        }
+    }
+    void templates() {
+        std::vector<Fat::Entry> l;
+        std::vector<std::string> v{"New letter", "New memo", "New report"}, names;
+        bool normal = false;
+        if (card.list(TEMPLATES, l)) for (auto& e : l) { if (e.folder || D::typeOf(e.name) == D::OTHER) continue; if (e.name == NORMAL) { normal = true; continue; } names.push_back(e.name); v.push_back("New \u201C" + e.name.substr(0, e.name.rfind('.')) + "\u201D"); }
+        const int ours = int(v.size());
+        v.push_back("Keep this as a template\u2026");
+        v.push_back("Start every new document like this one");
+        if (normal) v.push_back("Start new documents plain again");
+        if (!names.empty()) v.push_back("Delete a template\u2026");
+        const int n = pick("Templates", v);
+        if (n < 0) { draw(); return; }
+        if (n < ours) { start = n < 3 ? std::string("*") + "LMR"[n] : names[size_t(n - 3)]; again = done = true; return; }
+        const int what = n - ours;
+        auto keep = [&](const std::string& name) { card.makeFolder(TEMPLATES, now().dos); says = card.write(TEMPLATES, name, doc.write(D::DOCX, now().dos), now().dos) ? "It's kept" : "Can't save: the card may be full, locked or out of its slot"; };
+        if (what == 0) {
+            std::string name;
+            if (askWords("A new template", "What to call it", name)) keep(freshName(card, TEMPLATES, name, ".docx"));
+        } else if (what == 1) keep(NORMAL);
+        else if (what == 2 && normal) { if (card.remove(TEMPLATES, NORMAL)) says = "New ones are plain again"; }
+        else {
+            const int k = pick("Delete which", names);
+            if (k >= 0 && ask("Delete this template?", fitted("\u201C" + names[size_t(k)] + "\u201D goes for good.", 420), "Delete", "Keep it") == 0) card.remove(TEMPLATES, names[size_t(k)]);
+        }
         draw();
     }
 
@@ -596,39 +662,262 @@ private:
     int shownLines() const { int n = 0; for (auto& d : drawn) n += d.y > 0; return std::max(2, n); }
 
     static char lower(char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; }
-    void find(bool again) {
-        if (!again || sought.empty()) {
-            Field f;
-            f.set(chosen() && low().p == high().p ? para(at.p).text.substr(low().i, high().i - low().i) : sought);
-            for (;;) {
-                fill(0, FOOT - 9, W, H - FOOT + 9, 0); fill(0, FOOT - 9, W, 1, 3);
-                ui::text(10, FOOT - 5, "Find", BOLD);
-                f.draw(60, FOOT - 7, W - 70, true);
-                Event e = wait();
-                if (e.kind == Event::PEN) { draw(); return; }
-                if (e.kind != Event::KEY) continue;
-                if (e.key == DO_CLIP || e.key == DO_MENU) e = clipMenu();
-                if (e.key == ESC || isGo(e.key)) { draw(); return; }
-                if (e.key == ENTER) break;
-                if (e.key) f.key(e);
-            }
-            sought = f.text;
-            draw();
-        }
-        if (sought.empty()) return;
-        const Pos start = high();
-        for (int k = 0; k <= paras(); k++) {         // round to the start, and back to where it was
+    bool same = false, whole = false;                // finding: only with the same capitals, and only whole words
+    bool wholes[2] = {false, true};                  // what whole was last, for finding and for changing
+    std::string instead;
+    // Where it's next, from there on: chosen, or false. all: on past the end and round to where it was.
+    bool seek(Pos start, bool all) {
+        for (int k = 0; k <= (all ? paras() : paras() - 1 - start.p); k++) {
             const int n = (start.p + k) % paras();
             const std::string& t = para(n).text;
-            auto i = std::search(t.begin() + (k ? 0 : long(start.i)), t.end(), sought.begin(), sought.end(), [](char a, char b) { return lower(a) == lower(b); });
-            if (i == t.end()) continue;
-            from = {n, uint32_t(i - t.begin())}; at = {n, from.i + uint32_t(sought.size())};
-            marks = -1; together = false;
-            show();
-            return;
+            for (auto i = t.begin() + (k ? 0 : long(start.i));; ++i) {
+                i = same ? std::search(i, t.end(), sought.begin(), sought.end()) : std::search(i, t.end(), sought.begin(), sought.end(), [](char a, char b) { return lower(a) == lower(b); });
+                if (i == t.end()) break;
+                const size_t a = size_t(i - t.begin()), b = a + sought.size();
+                if (whole && ((a && letter(t[a - 1]) && letter(t[a])) || (b < t.size() && letter(t[b]) && letter(t[b - 1])))) continue;
+                from = {n, uint32_t(a)}; at = {n, uint32_t(b)};
+                marks = goal = -1; together = false;
+                return true;
+            }
         }
-        says = "\u201C" + sought + "\u201D isn't in it";
-        status();
+        return false;
+    }
+    void missing() { says = "\u201C" + sought + "\u201D isn't in it"; status(); }
+    // What to look for, and perhaps what to change it to.
+    bool askFind(bool change) {
+        Field f[2];
+        f[0].set(chosen() && low().p == high().p ? para(at.p).text.substr(low().i, high().i - low().i) : sought);
+        f[1].set(instead);
+        whole = wholes[change];
+        const int fields = change ? 2 : 1, rows = fields + 2;
+        int on = 0;
+        fill(0, 0, W, H, 0);
+        ui::text(10, 0, change ? "Find and change" : "Find", ::BOLD);
+        invert(0, 0, W, TOP - 1);
+        fill(0, FOOT, W, 1, 2);
+        ui::text(10, FOOT + 1, "Enter starts    Up and down move    Space ticks    Esc doesn't", SMALL, 2);
+        const char* start = change ? "Start" : "Find it";
+        ui::text(W - 14 - width(start, SMALL), FOOT + 1, start, SMALL);
+        for (;;) {
+            for (int i = 0; i < rows; i++) {
+                const int y = 40 + i * 38;
+                const bool tick = i >= fields, yes = i == fields ? same : whole;
+                if (!tick) { ui::text(24, y, i ? "Change to" : "Find", ::BOLD); f[i].draw(140, y - 1, 420, i == on, i ? "Nothing: take it out" : ""); }
+                else {
+                    fill(130, y - 3, 360, 30, 0);
+                    frame(142, y + 3, 18, 18, 3);
+                    if (yes) for (int k = 0; k < 10; k++) { fill(146 + k, y + 7 + k, 2, 2, 3); fill(146 + k, y + 16 - k, 2, 2, 3); }
+                    ui::text(172, y, i == fields ? "Only with the same capitals" : "Only whole words");
+                    if (i == on) frame(134, y - 2, 350, 28, 2);
+                }
+            }
+            Event e = wait();
+            if (e.kind == Event::PEN) {
+                if (e.y >= FOOT) { if (e.x < W - 100) continue; e = {Event::KEY, ENTER}; }
+                else { const int i = (e.y - 34) / 38; if (e.y < 34 || i >= rows) continue; on = i; if (i < fields) continue; e = {Event::KEY, ' '}; }
+            }
+            if (e.kind != Event::KEY) continue;
+            if (e.key == DO_CLIP || e.key == DO_MENU) e = clipMenu();
+            if (!e.key) continue;
+            if (e.key == ESC || isGo(e.key)) return false;
+            if (e.key == UP || (e.key == TAB && e.shift)) on = (on + rows - 1) % rows;
+            else if (e.key == DOWN || e.key == TAB) on = (on + 1) % rows;
+            else if (e.key == ENTER) { if (f[0].text.empty()) { on = 0; continue; } sought = f[0].text; if (change) instead = f[1].text; wholes[change] = whole; return true; }
+            else if (on < fields) f[on].key(e);
+            else if (e.key == ' ') { bool& b = on == fields ? same : whole; b = !b; }
+        }
+    }
+    void find(bool again) {
+        if (!again || sought.empty()) { const bool yes = askFind(false); draw(); if (!yes) return; }
+        if (seek(high(), true)) show(); else missing();
+    }
+
+    // What's chosen becomes s, which has the looks of its first letter. Whoever calls it has called begin.
+    void swapFor(std::string s) {
+        const Pos a = low(), b = high();
+        const std::string& t = para(a.p).text;
+        // One that began with a capital still does, unless what's asked for is exact.
+        if (!same && !s.empty() && t[a.i] >= 'A' && t[a.i] <= 'Z' && s[0] >= 'a' && s[0] <= 'z' && sought[0] >= 'a' && sought[0] <= 'z') s[0] = char(s[0] - 32);
+        const int m = uint16_t(para(a.p).marks[a.i]);
+        cut(a, b);
+        put(s, m);
+    }
+    void change() {
+        const bool yes = askFind(true);
+        draw();
+        if (!yes) return;
+        int n = 0;
+        Pos from_ = low();
+        if (!allowed()) return;
+        while (seek(from_, false)) {
+            show();
+            says = "Change it to \u201C" + instead + "\u201D?"; status();
+            static const Item I[] = {{"Change it", 1}, {"Leave it", 2}, {"Change all the rest", 3}, {"Stop", 4}};
+            const int x = xOf(low().p, lineAt(low().p, low().i), low().i);
+            const Event e = menu(I, 4, x < W / 2);
+            says.clear();
+            if (isGo(e.key)) { then = e.key; done = true; return; }
+            if (e.key == 2) { from_ = high(); continue; }
+            if (e.key != 1 && e.key != 3) break;
+            if (!roomFor(instead.size())) break;
+            if (e.key == 1) { begin(at.p, 1); swapFor(instead); ended(1); from_ = at; n++; continue; }
+            // All of them, as one change.
+            const int p = at.p, many = paras() - p;
+            size_t room = D::MOST - std::min(D::MOST, doc.size());
+            begin(p, many);
+            do { if (instead.size() > sought.size()) { if (room < instead.size()) break; room -= instead.size() - sought.size(); } swapFor(instead); if (!(++n & 15)) poll(); } while (seek(at, false));
+            ended(many);
+            from = at;
+            break;
+        }
+        show();
+        says = n ? "Changed " + std::to_string(n) + " of them" : ""; 
+        if (!n) { if (!chosen()) missing(); } else status();
+    }
+
+    // ------------------------------------------------ spelling
+
+    // The next mistake from there on, chosen. False if there isn't one.
+    bool mistake(Pos p) {
+        for (int n = p.p; n < paras(); n++) {
+            if (!(n & 15)) poll();
+            size_t i = n == p.p ? p.i : 0;
+            spell::Bit b;
+            const std::string& t = para(n).text;
+            while (spell::next(t, i, b)) if (!spell::right(std::string_view(t).substr(b.from, b.to - b.from))) { from = {n, uint32_t(b.from)}; at = {n, uint32_t(b.to)}; marks = goal = -1; together = false; return true; }
+        }
+        return false;
+    }
+    void check() {
+        Pos p = low();
+        while (p.i && letter(para(p.p).text[p.i - 1])) p.i--;    // from the start of the word that it's in
+        int seen = 0;
+        while (mistake(p)) {
+            seen++;
+            show();
+            const std::string word = para(at.p).text.substr(low().i, high().i - low().i);
+            says = "\u201C" + word + "\u201D: is that right?"; status();
+            auto ideas = spell::ideas(word);
+            if (ideas.size() > 6) ideas.resize(6);
+            std::vector<Item> I;
+            for (size_t i = 0; i < ideas.size(); i++) I.push_back({ideas[i].c_str(), int(100 + i)});
+            for (const Item& x : {Item{"Leave it", 1}, Item{"Leave them all", 2}, Item{"Add it to my words", 3}, Item{"Stop", 4}}) I.push_back(x);
+            const Event e = menu(I.data(), int(I.size()), xOf(low().p, lineAt(low().p, low().i), low().i) < W / 2);
+            says.clear();
+            if (isGo(e.key)) { then = e.key; done = true; return; }
+            p = high();
+            if (e.key >= 100) {
+                if (!allowed()) return;
+                const std::string& to = ideas[size_t(e.key - 100)];
+                const Pos a = low(), b = high();
+                const int m = uint16_t(para(a.p).marks[a.i]);
+                begin(a.p, 1); cut(a, b); put(to, m); ended(1);
+                p = at;
+            } else if (e.key == 2) { spell::ignore(word); forget(); }
+            else if (e.key == 3) { if (!spell::add(card, word)) { says = "It couldn't be kept on the card"; } forget(); }
+            else if (e.key != 1) { from = at; show(); return; }
+        }
+        from = at;
+        show();
+        says = seen ? "That's all of them" : "No mistakes from here on"; status();
+    }
+
+    // ------------------------------------------------ the outline
+
+    int levelOf(int p) const { const int k = para(p).kind; return k == D::TITLE ? 1 : doc.styles[size_t(k)].outline ? doc.styles[size_t(k)].outline + 1 : 0; }           // 0 for what isn't a heading
+    int endOf(int p) const { const int l = levelOf(p); int e = p + 1; while (e < paras() && (!levelOf(e) || levelOf(e) > l)) e++; return e; }                            // of all that's under it
+    void outline() {
+        struct Head { int p, level; bool more; };
+        std::vector<Head> l;
+        static constexpr int ROW = 24, ROWS = 8;
+        std::vector<int> folded;                     // paragraphs, by number
+        int on = 0, top = 0;
+        auto shut = [&](int p) { return std::find(folded.begin(), folded.end(), p) != folded.end(); };
+        auto list = [&](int want) {
+            l.clear();
+            for (int p = 0; p < paras(); p++) if (const int v = levelOf(p)) { const int e = endOf(p); bool more = false; for (int k = p + 1; k < e; k++) more |= levelOf(k) > 0; l.push_back({p, v, more}); if (shut(p)) p = e - 1; }
+            on = 0;
+            for (size_t i = 0; i < l.size(); i++) if (l[i].p <= want) on = int(i);
+        };
+        list(low().p);
+        if (l.empty()) { says = "It hasn't any headings yet: Styles makes them"; status(); return; }
+        auto page = [&] {
+            fill(0, 0, W, H, 0);
+            ui::text(10, 0, "Outline", ::BOLD); invert(0, 0, W, TOP - 1);
+            fill(0, FOOT, W, 1, 2);
+            ui::text(10, FOOT + 1, "Enter goes there   Left and right fold   Tab: level   Ctrl+up, down: move   Esc", SMALL, 2);
+        };
+        auto rows = [&] {
+            const int n = int(l.size());
+            top = std::clamp(top, std::max(0, on - ROWS + 1), on);
+            for (int i = 0; i < ROWS; i++) {
+                const int y = TOP + 2 + i * ROW, k = top + i;
+                fill(0, y, W - 6, ROW, 0);
+                if (k >= n) continue;
+                const Head& h = l[size_t(k)];
+                const int x = 34 + (h.level - 1) * 24;
+                if (h.more) { frame(x - 20, y + 6, 11, 11, 3); fill(x - 18, y + 11, 7, 1, 3); if (shut(h.p)) fill(x - 15, y + 8, 1, 7, 3); } else fill(x - 16, y + 10, 3, 3, 2);
+                std::string s = para(h.p).text;
+                for (char& c : s) if (c == '\n' || c == '\t') c = ' ';
+                ui::text(x, y, s.empty() ? "(nothing yet)" : fitted(s, W - 30 - x, h.level < 3 ? ::BOLD : TEXT), h.level < 3 ? ::BOLD : TEXT, s.empty() ? 2 : 3);
+                if (k == on) invert(6, y, W - 16, ROW);
+            }
+            fill(W - 5, TOP, 5, FOOT - TOP, 0);
+            if (n > ROWS) { const int tall = ROWS * ROW, h = std::max(12, tall * ROWS / n); fill(W - 5, TOP + 2 + (tall - h) * top / (n - ROWS), 3, h, 2); }
+        };
+        page(); rows();
+        for (;;) {
+            const Event e = wait();
+            const int n = int(l.size()), p = l[size_t(on)].p;
+            if (e.kind == Event::PEN) {
+                const int k = top + (e.y - TOP - 2) / ROW;
+                if (e.y >= FOOT) break;
+                if (e.y < TOP + 2 || k >= n) continue;
+                const Head h = l[size_t(k)];
+                const int x = 34 + (h.level - 1) * 24;
+                if (h.more && e.x < x) { if (shut(h.p)) std::erase(folded, h.p); else folded.push_back(h.p); list(h.p); rows(); continue; }
+                if (k == on) { go({p, 0}); break; }
+                on = k; rows();
+                continue;
+            }
+            if (e.kind != Event::KEY || !e.key) continue;
+            if (e.key == ESC) break;
+            if (isGo(e.key)) { then = e.key; done = true; return; }
+            if (e.key == ENTER) { go({p, 0}); break; }
+            if (e.key == LEFT) { if (l[size_t(on)].more && !shut(p)) folded.push_back(p); else for (int k = on; k--;) if (l[size_t(k)].level < l[size_t(on)].level) { on = k; break; } list(l[size_t(on)].p); }
+            else if (e.key == RIGHT) { std::erase(folded, p); list(p); }
+            else if (e.key == TAB) {
+                const int k = para(p).kind;
+                if (k == D::TITLE || k >= D::OWN || !allowed()) { page(); rows(); continue; }
+                begin(p, 1);
+                para(p).kind = uint8_t(std::clamp(k + (e.shift ? -1 : 1), 1, 3));
+                setOne(p); ended(1);
+                list(p); page();
+            } else if (e.ctrl && (e.key == UP || e.key == DOWN)) {
+                // It changes places with the one before or after it that's at the same level.
+                const int end = endOf(p), v = levelOf(p);
+                int a, m, b, to;
+                if (e.key == DOWN) { if (end >= paras() || levelOf(end) != v) continue; a = p; m = end; b = endOf(end); to = p + b - end; }
+                else { int q = p - 1; while (q >= 0 && (!levelOf(q) || levelOf(q) > v)) q--; if (q < 0 || levelOf(q) != v) continue; a = q; m = p; b = end; to = q; }
+                if (!allowed()) { page(); rows(); continue; }
+                folded.clear();
+                begin(a, b - a);
+                std::rotate(doc.paras.begin() + a, doc.paras.begin() + m, doc.paras.begin() + b);
+                std::rotate(set.begin() + a, set.begin() + m, set.begin() + b);
+                at = from = {to, 0};
+                ended(b - a);
+                list(to); page();
+            } else if (e.key == UP) on = std::max(0, on - 1);
+            else if (e.key == DOWN) on = std::min(n - 1, on + 1);
+            else if (e.key == PAGEUP) on = std::max(0, on - ROWS + 1);
+            else if (e.key == PAGEDOWN) on = std::min(n - 1, on + ROWS - 1);
+            else if (e.key == HOME) on = 0;
+            else if (e.key == END) on = n - 1;
+            else continue;
+            rows();
+        }
+        if (first.p != at.p) { first = {at.p, 0}; }
+        draw();
     }
 
     // ------------------------------------------------ choosing looks
@@ -871,13 +1160,17 @@ private:
     }
 
     static constexpr int UNDO = 0x120000, REDO = UNDO + 1, FIND = UNDO + 2, AGAIN = UNDO + 3, SAVE_AS = UNDO + 4, LOOKS = UNDO + 5, SHAPE = UNDO + 6, PAGE = UNDO + 7, CLOSE = UNDO + 8,
-                         FONT = UNDO + 9, SIZE = UNDO + 10, INK = UNDO + 11, HIGHLIGHT = UNDO + 12, STYLE = UNDO + 13, SPACING = UNDO + 14, STOPS = UNDO + 15, BORDERS = UNDO + 16, NOTHING = UNDO + 17,
+                         FONT = UNDO + 9, SIZE = UNDO + 10, INK = UNDO + 11, HIGHLIGHT = UNDO + 12, STYLE = UNDO + 13, SPACING = UNDO + 14, STOPS = UNDO + 15, BORDERS = UNDO + 16, NOTHING = UNDO + 17, SEARCH = UNDO + 18, CHANGE = UNDO + 19, CHECK = UNDO + 20, MISTAKES = UNDO + 21, OUTLINE = UNDO + 22, TEMPLATE = UNDO + 23,
                          KIND = UNDO + 24, MARK = UNDO + 32, LIST = UNDO + 96, SIDE = UNDO + 104;
 
     void key(Event e) {
         if (e.key == DO_MENU) {
-            static const Item I[] = {{"Undo", UNDO}, {"Letters: font, size, bold\u2026", LOOKS}, {"Paragraphs: lists, edges\u2026", SHAPE}, {"Styles and headings\u2026", STYLE}, {"Find", FIND}, {"Save as\u2026", SAVE_AS}, {"Bigger on the screen", DO_BIGGER}, {"Smaller on the screen", DO_SMALLER}, {"Close it", CLOSE}, {"Home", GO_HOME}};
-            e = menu(I, 10);
+            static const Item I[] = {{"Undo", UNDO}, {"Letters: font, size, bold\u2026", LOOKS}, {"Paragraphs: lists, edges\u2026", SHAPE}, {"Styles and headings\u2026", STYLE}, {"Outline", OUTLINE}, {"Find, change, spelling\u2026", SEARCH}, {"Templates\u2026", TEMPLATE}, {"Save as\u2026", SAVE_AS}, {"Bigger on the screen", DO_BIGGER}, {"Smaller on the screen", DO_SMALLER}, {"Close it", CLOSE}};
+            e = menu(I, 11);
+        }
+        if (e.key == SEARCH) {
+            const Item I[] = {{"Find\u2026", FIND}, {"Find it again", AGAIN}, {"Find and change\u2026", CHANGE}, {"Check the spelling", CHECK}, {settings.spelling ? "Don't show mistakes" : "Show mistakes", MISTAKES}};
+            e = menu(I, 5);
         }
         if (e.key == LOOKS) {
             static const Item I[] = {{"Font\u2026", FONT}, {"Size\u2026", SIZE}, {"Colour\u2026", INK}, {"Highlight\u2026", HIGHLIGHT}, {"Bold", MARK + D::BOLD}, {"Italic", MARK + D::SLOPE}, {"Underlined", MARK + D::UNDER}, {"Struck out", MARK + D::STRUCK}, {"Raised, as in x\u00B2", MARK + D::RAISED}, {"Lowered, as in H2O", MARK + D::LOWERED}, {"None of these", NOTHING}};
@@ -922,6 +1215,9 @@ private:
             case '[' | 32: sizeBy(-1); show(); return;
             case 'd': e.key = FONT; break;
             case 't': e.key = STYLE; break;
+            case 'h': e.key = CHANGE; break;
+            case 'k': e.key = CHECK; break;
+            case 'o': e.key = OUTLINE; break;
             case '.': list(D::BULLET); show(); return;
             case ',': list(D::NUMBER); show(); return;
             case 'z': e.key = UNDO; break;
@@ -944,6 +1240,11 @@ private:
             case AGAIN: find(true); return;
             case SAVE_AS: saveAs(); return;
             case FONT: chooseFont(); return;
+            case CHANGE: change(); return;
+            case CHECK: check(); return;
+            case MISTAKES: settings.spelling = !settings.spelling; settingsChanged = true; forget(); break;
+            case OUTLINE: outline(); return;
+            case TEMPLATE: templates(); return;
             case SIZE: chooseSize(); return;
             case INK: case HIGHLIGHT: chooseColour(e.key == HIGHLIGHT); return;
             case STYLE: chooseStyle(); return;
@@ -1158,6 +1459,17 @@ private:
             wantX = x + (c ? advance(c, *face(p.kind, m).f) : 0);
             return c != 0;
         });
+        if (!settings.spelling) return;
+        // Dots under what isn't in the dictionary, but not while it's still being typed.
+        const uint32_t from_ = startOf(n, l), to_ = endOf(n, l);
+        const std::string_view t = std::string_view(p.text).substr(from_, to_ - from_);
+        spell::Bit b;
+        for (size_t i = 0; spell::next(t, i, b);) {
+            if (together && n == at.p && at.i == from_ + b.to && lineAt(n, at.i) == l) continue;
+            if (spell::right(t.substr(b.from, b.to - b.from))) continue;
+            const int x0 = xOf(n, l, uint32_t(from_ + b.from)), x1 = std::min(xOf(n, l, uint32_t(from_ + b.to)), W - 10);
+            for (int x = x0; x < x1; x += 3) dab(x, std::min(base + 3, y + li.h - 1), 2, 1, dark > 1 ? 0 : 2);
+        }
     }
 
     void show(bool follow = true) {
@@ -1191,6 +1503,7 @@ private:
             if (g.border || g.shade) { add(uint32_t(g.border - doc.borders.data()) << 8 | uint32_t(joined(q.p)) | uint32_t(joined(q.p + 1)) << 1); add(uint32_t(g.before | g.after << 12)); add(uint32_t(int(q.i) + 1 >= lines(q.p))); }
             if (doc.shapeOf(p).tabs) { for (auto& t : *g.tabs) add(uint32_t(t.at | t.way << 16 | t.leader << 24)); for (uint32_t i = e; i < p.text.size() && i < e + 100; i++) add(uint8_t(p.text[i])); }
             if (!q.i && p.list == D::NUMBER) for (char c : numberOf(q.p)) add(uint8_t(c));
+            if (settings.spelling && q == want) add(together ? at.i + 1 : 0);
             if (q == want) d.cursor = std::min(xOf(q.p, int(q.i), at.i), W - 10);        // (spaces can go over the edge)
             int x0 = -1, x1 = -1;
             const Pos ls{q.p, s}, le{q.p, int(q.i) + 1 < lines(q.p) ? startOf(q.p, int(q.i) + 1) : uint32_t(p.text.size()) + 1};
