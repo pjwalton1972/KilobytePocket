@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -63,7 +64,7 @@ int main(int argc, char** argv) {
             case Ssh::Event::CLOSED: closed = e.text; done = true; break;
         }
     };
-    auto until = [&](auto f, const char* what) { for (int i = 0; i < 3000 && !f() && !done; i++) turn(10); if (!f()) { printf("%s\n%s\n", closed.c_str(), screen.substr(screen.size() > 600 ? screen.size() - 600 : 0).c_str()); need(false, what); } };
+    auto until = [&](auto f, const char* what) { for (const time_t t = time(nullptr); time(nullptr) - t < 60 && !f() && !done;) turn(10); if (!f()) { printf("%s\n%s\n", closed.c_str(), screen.substr(screen.size() > 600 ? screen.size() - 600 : 0).c_str()); need(false, what); } };
     until([&] { return in; }, "logging in");
     s.type("export PS1='$ '; stty -echo; tty; stty size; echo $TERM\n");
     until([&] { return screen.find("24 80\r\nxterm") != std::string::npos; }, "a terminal of the right size");
