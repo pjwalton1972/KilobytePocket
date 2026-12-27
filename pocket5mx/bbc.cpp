@@ -46,6 +46,7 @@ struct Wrong { uint32_t number = 0; const char* why = nullptr; };
 
 class Machine {
 public:
+    std::string guest;                               // the program that it was started to run
     explicit Machine(Fat& f) : card(f) {}
     static Machine* self;
 
@@ -137,7 +138,8 @@ private:
         memset(hw::screen, 0, size_t(hw::LINE * hw::HEIGHT));
         card.makeFolder(FOLDER, now().dos);
         std::string s;
-        if (card.ready() && card.read(FOLDER, LAST, s) && s.size() > 2) { type("LOAD \"" + std::string(LAST) + "\"\r"); starting = true; mute(true); }
+        if (!guest.empty()) type("CHAIN \"" + guest + "\"\r");
+        else if (card.ready() && card.read(FOLDER, LAST, s) && s.size() > 2) { type("LOAD \"" + std::string(LAST) + "\"\r"); starting = true; mute(true); }
         settle();
         return true;
     }
@@ -180,6 +182,8 @@ private:
         if (!n) return;
         const std::string s(reinterpret_cast<const char*>(at), n);
         std::string was;
+        // One that was only run from the home screen doesn't take the place of the one that was being written.
+        if (!guest.empty()) { const size_t cut = guest.rfind('/'); if (n <= 2 || lower(guest).ends_with(".txt") || (card.read(cut == guest.npos ? "" : guest.substr(0, cut), guest.substr(cut + 1), was) && was == s)) return; }
         if (n <= 2) { if (card.read(FOLDER, LAST, was)) card.remove(FOLDER, LAST); return; }
         if (card.read(FOLDER, LAST, was) && was == s) return;
         card.write(FOLDER, LAST, s, now().dos);
@@ -1236,8 +1240,9 @@ alignas(1024) uint32_t Machine::tables[4][256];
 
 int basicStopped(int why) { return Machine::self->stopped(why); }
 
-int bbc(Fat& card) {
+int bbc(Fat& card, const char* run) {
     auto m = std::make_unique<Machine>(card);
+    if (run) m->guest = run;
     const int go = m->run();
     ui::watch = nullptr;
     return go;

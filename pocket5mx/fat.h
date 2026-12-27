@@ -10,7 +10,7 @@
 class Fat {
 public:
     using Sector = bool (*)(uint32_t n, uint8_t* p, bool write);
-    struct Entry { std::string name; uint32_t size, when; bool folder; };    // the long name if it has one. when: DOS's date and time
+    struct Entry { std::string name; uint32_t size, when; bool folder; std::string dos; };    // the long name if it has one. when: DOS's date and time. dos: its short name
     static constexpr uint32_t BIGGEST = 1 << 20;     // that's read or written all at once
     struct Part { uint32_t start = 0, count = 0; uint8_t type = 0; bool fat() const { return type == 1 || type == 4 || type == 6 || type == 0x0B || type == 0x0C || type == 0x0E; } };
     // Where a file is on the card, for changing it where it is.

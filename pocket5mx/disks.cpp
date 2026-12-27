@@ -9,7 +9,7 @@ namespace {
 void put16(uint8_t* p, uint32_t v) { p[0] = uint8_t(v); p[1] = uint8_t(v >> 8); }
 void put32(uint8_t* p, uint32_t v) { put16(p, v); put16(p + 2, v >> 16); }
 constexpr uint32_t ALIGN = 2048, WORTH = 32 * 2048;
-bool ours(const std::string& n) { for (const char* o : {"POCKET.EXE", "POCKET.LDD", "POCKET.SET", "POCKET.PEN", "POCKET.DOS", "KERNEL.SYS"}) if (n == o) return true; return false; }
+bool ours(const std::string& n) { for (const char* o : {"POCKET.EXE", "POCKET.LDD", "POCKET.SET", "POCKET.PEN", "POCKET.DOS", "POCKET.RUN", "KERNEL.SYS"}) if (n == o) return true; return false; }
 // What DOS starts with, which stays in Pocket's part too, in case the other's emptied.
 bool starts(const std::string& n) { for (const char* o : {"COMMAND.COM", "CONFIG.SYS", "AUTOEXEC.BAT"}) if (n == o) return true; return false; }
 

@@ -278,6 +278,7 @@ when EPOC sets it up. In the emulator that works with every Series 5mx, 5mx PRO 
 | Contacts | Type to find someone, by name, company or number. Enter changes them, Ctrl+N adds someone |
 | Calculator | Type a sum and press Enter: `12.50*3+20%`, `sqrt(2)`, `2 pi`, `sin 30`. Up brings one back, and `ans` is the last answer |
 | Diary | *Agenda*, printed under the screen, opens it. Type to add something: `10:30 Dentist` and `10:30-11:15 Dentist` both work. Enter opens a day or changes an entry, Ctrl+D deletes, Ctrl+T is today, and Fn with up and down is a week or a month |
+| Programs | Shortcuts to DOS programs, and to ones that you've written in BASIC. Menu adds one, and a tap or Enter runs it |
 | DOS | Menu and a number: F1 to F10. Menu and Enter: disks, floppies and other kinds of DOS. Menu and Esc: home |
 
 `pocket5mx/build.sh OUT` makes it all (with `arm-none-eabi-g++`), in `OUT.files`; add `app` to put it in the app as well. `build/psion - image CARD.img run 100

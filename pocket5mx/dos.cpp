@@ -38,12 +38,25 @@ struct Cable : SerialPlug {
 class Dos : public Lx200 {
 public:
     Drives drives;
+    std::string typing;                          // when DOS is ready for it
+    int still = 0;
+    void toType(std::string p) {
+        for (char& c : p) if (c == '/') c = '\\';
+        const size_t cut = p.rfind('\\');
+        if (cut != p.npos) typing = "CD \\" + p.substr(0, cut) + "\n";
+        typing += p.substr(cut + 1) + "\n";
+    }
+    void typeSome() {
+        if (!waited && ++still < 640) return;    // ten seconds, for anything that asks in some other way
+        for (int n = 0; n < 8 && !typing.empty() && kbQueue.size() < 16 && word(0x41A) == word(0x41C); n++) { type(typing[0]); typing.erase(0, 1); }
+    }
     bool restart = false;                         // start again, instead of leaving
 
-    void begin(Fat& own, Fat& files) {
+    void begin(Fat& own, Fat& files, const char* run) {
         plug(&port);
         ownPart = &own; filesPart = &files;
         drives.load(own);
+        if (run) { drives.hard.clear(); drives.fromFloppy = false; toType(run); }
         card = drives.hard.empty() ? INTERNAL : BIGCARD;
         if (const uint32_t n = std::min(hw::cardSectors(), disks::MOST); n && hw::cardSector(0, table, false)) {
             guard(table);
@@ -247,6 +260,7 @@ private:
         ticksOn++;
         frames++;
         booting = false;
+        if (!typing.empty()) typeSome();
         if (!(ticksOn & 63) && alarms::due()) { alarms::attend(); caughtUp(); }
         if (asked) notAsked = 0;
         if (!dozing) { askedFor = ++notAsked < 6 ? askedFor + 1 : 0; asked = false; }
@@ -393,18 +407,20 @@ private:
 };
 }
 
-void dos(Fat& own, Fat& files) {
+void dos(Fat& own, Fat& files, const char* run) {
     for (bool again = true; again;) {
         // All of the PC's memory. (Nothing else is running, so there's plenty.)
         void* room = malloc(sizeof(Dos));
         if (!room) { ui::ask("DOS can't start", "There isn't enough memory just now. Switch off and on, and try again.", "OK"); return; }
         memset(hw::screen, 0, size_t(hw::LINE * hw::HEIGHT));
         Dos* d = new (room) Dos;
-        d->begin(own, files);
+        d->begin(own, files, run);
         d->go();
         again = d->restart;
+        const bool was = run;
+        if (again) run = nullptr;                // whatever's been chosen now is what's wanted
         // DOS may have written to what they'd read already.
-        if (own.again() && files.again()) d->drives.keep(own); else again = false;
+        if (!own.again() || !files.again()) again = false; else if (!was || again) d->drives.keep(own);
         d->~Dos();
         free(room);
         hw::serialOff();

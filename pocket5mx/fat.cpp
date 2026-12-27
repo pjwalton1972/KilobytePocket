@@ -290,7 +290,7 @@ bool Fat::list(const std::string& folder, std::vector<Entry>& out) {
         if (l.part(e)) return false;
         const std::string whole = l.take(e);
         if (e[0] == 0xE5 || e[0] == '.' || (e[11] & 0x0A)) return false;      // gone, itself, or hidden or a label
-        out.push_back({whole.empty() ? unpackName(e) : whole, get32(e + 28), get32(e + 22), bool(e[11] & 0x10)});
+        out.push_back({whole.empty() ? unpackName(e) : whole, get32(e + 28), get32(e + 22), bool(e[11] & 0x10), unpackName(e)});
         return false;
     });
 }
