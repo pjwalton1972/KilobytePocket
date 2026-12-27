@@ -59,7 +59,11 @@ jobs:
         run: |
           sudo apt-get install -y -q gcc-arm-none-eabi binutils-arm-none-eabi zip
           sh pocket5mx/package.sh out5mx
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest KilobytePocket.apk out5mx/Pocket-for-5mx.zip out5mx/Pocket-for-5mx.txt --prerelease --target "$GITHUB_SHA" \
-            --title "Latest build 0.1.${{ github.run_number }} ($(git rev-parse --short HEAD))" \
-            --notes "Open KilobytePocket.apk on your phone or handheld to install it. It installs over the last build. Pocket-for-5mx.zip is for a real Psion Series 5mx, and says how in its READ ME. (The .txt is for Kilobyte Pocket Link, which updates one from here.)"
+          title="Latest build 0.1.${{ github.run_number }} ($(git rev-parse --short HEAD))"
+          notes="Open KilobytePocket.apk on your phone or handheld to install it. It installs over the last build. Pocket-for-5mx.zip is for a real Psion Series 5mx, and says how in its READ ME. (The .txt is for Kilobyte Pocket Link, which updates one from here.)"
+          # What's there stays until each new file takes its place, so that there's always something to download. The note goes last, as it says what the zip is.
+          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$notes"
+          gh release upload latest KilobytePocket.apk out5mx/Pocket-for-5mx.zip --clobber
+          gh release upload latest out5mx/Pocket-for-5mx.txt --clobber
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          gh release edit latest --prerelease --title "$title" --notes "$notes"

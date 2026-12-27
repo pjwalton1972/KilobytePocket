@@ -4,8 +4,8 @@
 # Pocket for a real 5mx, from the one that the app has: package.sh OUT puts there a zip for someone to put on a card, and a note of
 # when it was made and its SHA-256, which is how Kilobyte Pocket Link knows that there's a newer one. It needs gcc-arm-none-eabi.
 set -e
-cd "$(dirname "$0")"
 mkdir -p "$1"; out=$(cd "$1" && pwd)
+cd "$(dirname "$0")"
 in=$(mktemp -d); trap 'rm -rf "$in"' EXIT
 python3 makeepoc.py ../assets/pocket5mx.img "$in"
 g++ -O2 -std=c++20 -o "$in.makecard" makecard.cpp ../core/drives.cpp ../core/pcdisk.cpp
