@@ -51,8 +51,8 @@ int main(int argc, char** argv) {
     pretend::asked = 0;
     pretend::inCall = true; go("D"); need(!pretend::inCall, "ending the call it was in");
     pretend::speed = 9600; go("D"); need(pretend::speed == 115200, "setting its speed");
-    pretend::speed = 1200; pretend::ignores = true; go("EThe WiFi modem is set to 1200");
-    pretend::speed = 600; go("EThe WiFi modem isn't answering");
+    pretend::speed = 1200; pretend::ignores = true; go("EThe modem is set to 1200");
+    pretend::speed = 600; go("EThe modem isn't answering");
     pretend::ignores = false;
     for (int f : {0, 1, 2}) for (uint32_t at : {115200u, 300u, 1200u}) { pretend::family = f; pretend::speed = at; go("D"); need(pretend::speed == 115200, "setting the speed of another sort of modem"); }
     link.close();

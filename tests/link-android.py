@@ -46,7 +46,12 @@ threading.Thread(target=h.serve_forever, daemon=True).start()
 
 try:
     adb('push', world, '/data/local/tmp/world')
-    print(adb('shell', 'cd /data/local/tmp && chmod 755 world && POCKET_WORLD=yes TMPDIR=/data/local/tmp ./world -test.v').decode())
+    for n in range(6):                       # its network may not be up yet
+        r = subprocess.run(['adb', 'shell', 'cd /data/local/tmp && chmod 755 world && POCKET_WORLD=yes TMPDIR=/data/local/tmp ./world -test.v'], capture_output=True, text=True, timeout=120)
+        print(r.stdout, r.stderr, flush=True)
+        if r.returncode == 0: break
+        time.sleep(5)
+    assert r.returncode == 0
     adb('install', '-r', apk)
     adb('shell', 'pm', 'grant', P, 'android.permission.POST_NOTIFICATIONS')
     adb('shell', 'am', 'start', '-W', '-n', f'{P}/.LinkActivity')

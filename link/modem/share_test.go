@@ -159,6 +159,7 @@ func TestShare(t *testing.T) {
 	c.hears(t, "OK")
 	c.type_(dial)
 	c.hears(t, "Hello")
+	time.Sleep(400 * time.Millisecond) // for it to see that it is there
 	mu.Lock()
 	there = false
 	mu.Unlock()
