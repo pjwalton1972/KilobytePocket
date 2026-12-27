@@ -39,7 +39,7 @@ jobs:
       - run: go test ./...
         working-directory: link
   mac:
-    runs-on: macos-latest
+    runs-on: macos-15-intel      # there's often a queue for the others
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v5
@@ -47,10 +47,11 @@ jobs:
       - run: go test ./...
         working-directory: link
       - run: sh link/packaging/package.sh "$VERSION" out mac
-      - uses: actions/upload-artifact@v4
-        with: { name: mac, path: out }
+      # It goes there by itself, so that waiting for a Mac doesn't hold up the rest.
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release upload link out/* --clobber
   publish:
-    needs: [build, windows, mac]
+    needs: [build, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
