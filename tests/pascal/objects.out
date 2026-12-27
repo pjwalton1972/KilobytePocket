@@ -1,0 +1,17 @@
+shape at 1,2 area 0.00
+circle: shape at 4,5 area 78.54
+shape at 1,1 area 0.00
+circle: shape at 3,3 area 3.14
+shape at 5,5 area 12.00
+8 16 TRUE FALSE
+shape done
+shape done
+box, shape done
+TRUE
+6
+7 7
+made
+hi
+TRUE
+fine
+shape at 4,5 area 0.00

@@ -48,6 +48,12 @@ if(ARM_GCC AND UNIX)
     add_test(NAME core86 COMMAND core86 core86.bin 3000000)
     set_tests_properties(makecore86 PROPERTIES FIXTURES_SETUP core86)
     set_tests_properties(core86 PROPERTIES FIXTURES_REQUIRED core86)
+    # Its Pascal, which makes ARM code too: compiled and run in the same way.
+    add_executable(pascal tests/pascal.cpp core/arm.cpp)
+    add_test(NAME makepascal COMMAND sh ${CMAKE_SOURCE_DIR}/tests/pascal/build.sh ${CMAKE_BINARY_DIR}/pascal.bin)
+    add_test(NAME pascal COMMAND pascal pascal.bin ${CMAKE_SOURCE_DIR}/tests/pascal)
+    set_tests_properties(makepascal PROPERTIES FIXTURES_SETUP pascal)
+    set_tests_properties(pascal PROPERTIES FIXTURES_REQUIRED pascal)
 endif()
 
 # What's on the bare 5mx besides DOS: its files and its notes.

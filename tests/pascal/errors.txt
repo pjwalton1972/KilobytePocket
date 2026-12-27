@@ -1,0 +1,124 @@
+begin WriteLn(x) end.
+MISTAKE TEST.PAS 1:15 There's nothing called x
+begin WriteLn('a' end.
+MISTAKE TEST.PAS 1:19 ) was expected here, and not “end”
+var x: Integer; begin x := 'a' end.
+MISTAKE TEST.PAS 1:28 This isn't the right type to go in there
+var x: Integer; begin x = 1 end.
+MISTAKE TEST.PAS 1:25 := was expected here, and not “=”
+var x: Integer; begin if x then WriteLn end.
+MISTAKE TEST.PAS 1:28 This has to be true or false
+var x: Integer; begin x := 1; WriteLn('a'); else end.
+MISTAKE TEST.PAS 1:45 ; (but never one just before ELSE) was expected here, and not “else”
+begin WriteLn('abc end.
+MISTAKE TEST.PAS 1:15 This text has no quote at the end
+begin { never ends
+MISTAKE TEST.PAS 1:7 This comment never ends
+var a: array[1..3] of Integer; begin a[4] := 1 end.
+MISTAKE TEST.PAS 1:40 This is outside the array
+var a: array[1..3] of Integer; i: Integer; begin i := 4; a[i] := 1 end.
+STOPPED TEST.PAS 1 201 Something was outside its range, or outside an array
+var p: ^Integer; begin p^ := 1 end.
+STOPPED TEST.PAS 1 204 A pointer isn't pointing at anything
+var i: Integer; begin i := 0; WriteLn(5 div i) end.
+STOPPED TEST.PAS 1 200 It divided by nothing
+var i: Integer; begin i := 0; WriteLn(5 / i:0:2) end.
+STOPPED TEST.PAS 1 200 It divided by nothing
+begin WriteLn(5 div 0) end.
+MISTAKE TEST.PAS 1:21 This divides by nothing
+procedure P; begin P end; begin P end.
+STOPPED TEST.PAS 1 202 Its stack is full: a procedure may be calling itself for ever
+procedure P; var a: array[1..5000] of Integer; begin a[1] := 1; P end; begin P end.
+STOPPED TEST.PAS 1 202 Its stack is full: a procedure may be calling itself for ever
+var p: Pointer; begin while True do GetMem(p, 10000) end.
+STOPPED TEST.PAS 1 203 There's no memory left for it
+var p: ^Integer; begin New(p); Dispose(p); Dispose(p) end.
+STOPPED TEST.PAS 1 204 A pointer isn't pointing at anything
+var t: Text; begin Assign(t, 'NONE'); Reset(t) end.
+STOPPED TEST.PAS 1 2 The file isn't there
+var t: Text; begin Reset(t) end.
+STOPPED TEST.PAS 1 102 The file has no name yet: it needs Assign
+var x: Real; begin x := -1; WriteLn(Sqrt(x)) end.
+STOPPED TEST.PAS 1 207 This sum has no answer
+var x: Real; begin x := 1e300; x := Exp(x) end.
+STOPPED TEST.PAS 1 205 A number got too big
+begin Halt(3) end.
+CODE 3
+begin RunError(99) end.
+STOPPED TEST.PAS 1 99 The program stopped itself with an error
+{$R+} var b: 1..5; i: Integer; begin i := 6; b := i end.
+STOPPED TEST.PAS 1 201 Something was outside its range, or outside an array
+{$R+} var b: Byte; i: Integer; begin i := 255; b := i; Inc(b) end.
+STOPPED TEST.PAS 1 201 Something was outside its range, or outside an array
+var b: 1..5; begin b := 6 end.
+MISTAKE TEST.PAS 1:25 This is too big or too small to go in there
+type T = record X: Integer end; var r: T; begin r.Y := 1 end.
+MISTAKE TEST.PAS 1:51 There's nothing called Y in this
+var x: Integer; x: Real; begin end.
+MISTAKE TEST.PAS 1:17 There's already something called X here
+procedure F; forward; begin end.
+MISTAKE TEST.PAS 1:11 This is promised here, but it's never written
+function F: Integer; begin end; begin F := 3 end.
+MISTAKE TEST.PAS 1:41 What a function gives can only be set inside it
+procedure P(a: Integer); begin end; begin P end.
+MISTAKE TEST.PAS 1:45 ( was expected here, and not “end”
+procedure P(a: Integer); begin end; begin P(1, 2) end.
+MISTAKE TEST.PAS 1:46 ) was expected here, and not “,”
+procedure P(var a: Integer); begin end; begin P(1) end.
+MISTAKE TEST.PAS 1:49 A name was expected here, and not a number
+procedure P(var a: Integer); begin end; var b: Byte; begin P(b) end.
+MISTAKE TEST.PAS 1:62 This has to be exactly the same type as what was asked for
+procedure P(var a: string); begin end; var b: string[5]; begin P(b) end.
+MISTAKE TEST.PAS 1:66 This has to be exactly the same type as what was asked for
+type T = ^Nothing; begin end.
+MISTAKE TEST.PAS 1:11 There's no type called NOTHING
+uses Nothing; begin end.
+MISTAKE TEST.PAS 1:6 There's no unit called NOTHING
+label 5; begin goto 5 end.
+MISTAKE TEST.PAS 1:21 This label isn't anywhere
+begin goto 6 end.
+MISTAKE TEST.PAS 1:12 There's no label called 6
+begin asm mov ax, bx end end.
+MISTAKE TEST.PAS 1:7 This is machine code for a PC, which won't work here
+var c: Char; begin case c of 1: WriteLn end end.
+MISTAKE TEST.PAS 1:30 This isn't the same type as what CASE is looking at
+var s: set of Integer; begin end.
+MISTAKE TEST.PAS 1:8 A set can only have things that are counted from 0 to 255
+const A = B; begin end.
+MISTAKE TEST.PAS 1:11 There's nothing called B
+var i: Integer; begin for i := 1 to 'a' do end.
+MISTAKE TEST.PAS 1:37 This isn't the same type as what's being counted
+var i: Integer; begin i := 3000000000 end.
+MISTAKE TEST.PAS 1:28 This isn't the right type to go in there
+begin Mem[0:0] := 1 end.
+MISTAKE TEST.PAS 1:7 This is for the insides of a PC, and there's nothing like it here
+begin WriteLn(1); 5 end.
+MISTAKE TEST.PAS 1:19 There's no label called 5
+type O = object procedure P; end; begin end.
+MISTAKE TEST.PAS 1:27 This is promised here, but it's never written
+type O = object constructor I; procedure P; virtual; end; constructor O.I; begin end; procedure O.P; begin end; var x: O; begin x.P end.
+STOPPED TEST.PAS 1 210 This object was never set up by its constructor
+begin
+MISTAKE TEST.PAS 2:1 ; or END was expected here, and not the end of the program
+var f: file of Integer; begin WriteLn(f, 1) end.
+MISTAKE TEST.PAS 1:42 Only a text file has lines
+{$I NOPE.INC} begin end.
+MISTAKE TEST.PAS 1:1 There's no file called NOPE.INC
+{$IFDEF X} begin end.
+MISTAKE TEST.PAS 2:1 There's an $IFDEF with no $ENDIF
+var a: array[0..2000000] of LongInt; begin end.
+MISTAKE TEST.PAS 1:8 This array is too big
+var e: Pointer; procedure Bye; far; begin WriteLn('bye ', ExitCode); ExitProc := e end; var i: Integer; begin e := ExitProc; ExitProc := @Bye; i := 0; i := 1 div i end.
+bye 200|STOPPED TEST.PAS 1 200 It divided by nothing
+program P; begin end
+MISTAKE TEST.PAS 2:1 . was expected here, and not the end of the program
+unit U; interface implementation end.
+MISTAKE TEST.PAS 1:1 This is a unit, which is used by a program. Run the program instead
+var i: Integer; begin {$I-} Val('x', i, i); {$I+} WriteLn(i); Inc(i, 'a') end.
+MISTAKE TEST.PAS 1:70 A whole number was expected here
+function F(x: Integer): Integer; begin F := x end; begin WriteLn(F(F(F(F(F(F(F(F(1)))))))) + (1 + (2 + (3 + (4 + (5 + F(6))))))) end.
+22
+var a: Integer; begin a := 1; WriteLn(a + (a + (a + (a + (a + (a + (a + (a + (a + (a + (a + (a * 2))))))))))), ' ', (a = 1) and ((a = 1) and ((a = 1) and ((a = 1) and ((a = 1) and (a + (a + (a + (a + (a + (a + (a + (a)))))) + 1) = 9)))))) end.
+13 TRUE
+var b: Byte; begin b := 256 end.
+MISTAKE TEST.PAS 1:25 This is too big or too small to go in there
