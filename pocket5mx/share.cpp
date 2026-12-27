@@ -12,17 +12,19 @@
 #include "share.h"
 #include "secrets.h"
 #include "stream.h"
+#include "zip.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 void (*diaryChanged)() = nullptr;
+extern const char BUILT[];                          // made by build.sh: KBBUILT, and when that was
 
 namespace {
 using namespace ui;
 constexpr int TOP = 24, FOOT = 220;
-constexpr const char *HALF = "LINK$$$.TMP";
+constexpr const char *HALF = "LINK$$$.TMP", *NEW[2] = {"POCKET.LDD", "POCKET.EXE"}, *READY[2] = {"POCKET.NEW", "POCKET.NEX"}, *OLD = "POCKET.OLD";
 
 uint32_t check(uint32_t c, const char* p, size_t n) {
     static uint32_t t[256];
@@ -78,10 +80,14 @@ public:
 
 private:
     static Share* self;
+    static std::string waiting;                      // when the Pocket on the card was made, if it isn't this one
     Fat &own, &files;
+    int part = -1;                                   // which of Pocket's own files is being put, if one is
+    Fat& to() { return part < 0 ? files : own; }
     Stream stream;
     Computer at;                                     // the one that's chosen, or it has no number
     int leave = 0;
+    bool only = false;                               // it was a web server
     std::string state = "", about;
     bool wifi = false, changed = true, met = false;
     // What's being sent or put, and how much of it has been.
@@ -165,8 +171,8 @@ private:
         return !name.empty() && !(folder.empty() && &own == &files && (up.compare(0, 7, "POCKET.") == 0 || up == "KERNEL.SYS"));      // those are us
     }
     void stop() {
-        if (busy == PUTTING) files.remove(folder, HALF);
-        busy = NOTHING; rest = std::string(); file.runs = {};
+        if (busy == PUTTING) to().remove(part < 0 ? folder : "", part < 0 ? HALF : READY[part]);
+        busy = NOTHING; part = -1; rest = std::string(); file.runs = {};
         shown = -1; changed = true;
     }
 
@@ -182,9 +188,20 @@ private:
                 say("Connected to " + at.called(), "Look after the files from there. Esc finishes.");
                 return;
             }
+            case 'w': {                              // it's a web server, which has no use for files
+                Linked l;
+                l.load();
+                if (Computer* c = l.find(at.n)) { if (c->itself.empty()) c->itself = s; l.chosen[Linked::ALL] = c->n; l.keep(); at = *c; }
+                only = true;
+                draw();
+                say("Paired with " + at.called(), "It's a web server, for Web and Email. Files need Kilobyte Pocket Link on a computer.");
+                return;
+            }
             case 'I': {
-                char b[200];
-                snprintf(b, sizeof b, "size=%lu\nfree=%lu\nclock=%lu\npower=%s\n", static_cast<unsigned long>(hw::cardSectors() / 2), static_cast<unsigned long>(files.freeKB()), static_cast<unsigned long>(hw::clock()), hw::charging() ? "mains" : "batteries");
+                char b[240];
+                Fat::Whole w;
+                const bool card = own.open("", NEW[0], w);           // it's on this card, and not only in an emulator
+                snprintf(b, sizeof b, "size=%lu\nfree=%lu\nclock=%lu\npower=%s\npocket=%s\n", static_cast<unsigned long>(hw::cardSectors() / 2), static_cast<unsigned long>(files.freeKB()), static_cast<unsigned long>(hw::clock()), hw::charging() ? "mains" : "batteries", !card ? "" : waiting.empty() ? BUILT + sizeof "KBBUILT" : waiting.c_str());
                 answer('K', b);
                 return;
             }
@@ -219,16 +236,52 @@ private:
                 answer('K');
                 return;
             }
+            case 'U': {                              // one of Pocket's own files, which waits beside the old one until V
+                const auto p = parts(s, '\n');
+                stop();
+                busy = IGNORING;
+                const int n = p[0] == NEW[0] ? 0 : p[0] == NEW[1] ? 1 : -1;
+                if (n < 0 || p.size() < 3) { no("That isn't part of Pocket"); return; }
+                const uint32_t size = number(p[1]);
+                own.remove("", READY[n]);
+                own.remove("", OLD);
+                if (own.freeKB() < size / 1024 + 32) { no("There isn't room in Pocket's part of the card"); return; }
+                if (!own.create("", READY[n], size, number(p[2]), file)) { no("The card couldn't be written to"); return; }
+                part = n; name = "a new Pocket";
+                busy = PUTTING; done = 0; sum = ~0u; rest.clear(); changed = true;
+                answer('K');
+                return;
+            }
+            case 'V': {                              // they've all come, so the new ones take the old ones' places
+                stop();
+                say("Changing to the new Pocket", "Leave it switched on."); show();
+                keepOld();
+                for (int n : {1, 0}) { Fat::Whole w; if (own.open("", READY[n], w) && !own.move("", READY[n], "", NEW[n], true)) { say("Connected"); no("The card couldn't be written to"); return; } }
+                waiting = s.substr(0, 40);
+                answer('K');
+                say("The new Pocket is on the card", "To change to it: press the reset button, and start it again as usual.");
+                return;
+            }
+            case 'd': {                              // some of a file, squashed: how big it is, and then it
+                if (busy != PUTTING || s.size() < 3) return;
+                const size_t n = size_t(uint8_t(s[0]) | uint8_t(s[1]) << 8);
+                std::string o(n, 0);
+                if (n > 16384 || !inflate(reinterpret_cast<const uint8_t*>(s.data()) + 2, s.size() - 2, reinterpret_cast<uint8_t*>(o.data()), n)) { stop(); busy = IGNORING; no("It was damaged on the way"); return; }
+                got(o);
+                return;
+            }
             case 'D':
-                if (busy != PUTTING) return;
-                sum = check(sum, s.data(), s.size());
-                rest += s;
-                if (!flush(false)) { stop(); busy = IGNORING; no("The card couldn't be written to"); }
+                if (busy == PUTTING) got(s);
                 return;
             case 'Z': {
                 if (busy != PUTTING) { busy = NOTHING; return; }
                 const bool good = done + rest.size() == file.size && flush(true) && number(s) == ~sum;
                 if (!good) { stop(); no("It was damaged on the way"); return; }
+                if (part >= 0) {
+                    if (!whole(number(s))) { stop(); no("The card didn't keep it properly. The Pocket that was there still is"); return; }
+                    busy = NOTHING; stop(); answer('K');
+                    return;
+                }
                 busy = NOTHING;
                 if (!files.move(folder, HALF, folder, name)) { files.remove(folder, HALF); stop(); no("It can't have that name, or the one there can't be changed"); return; }
                 put++;
@@ -250,14 +303,40 @@ private:
             default: no("This Pocket is too old for that");
         }
     }
+    void got(const std::string& s) {
+        sum = check(sum, s.data(), s.size());
+        rest += s;
+        if (!flush(false)) { stop(); busy = IGNORING; no("The card couldn't be written to"); }
+    }
+    // What's on the card is what came: read back, for something that has to be right.
+    bool whole(uint32_t want) {
+        uint32_t c = ~0u;
+        uint8_t b[512];
+        for (uint32_t i = 0; i * 512 < file.size; i++) {
+            if (!to().raw(file.at(i), b, false) || (!i && memcmp(b + 16, "EPOC", 4))) return false;
+            c = check(c, reinterpret_cast<const char*>(b), std::min<uint32_t>(512, file.size - i * 512));
+            if (i % 64 == 0) { poll(); active(); }
+        }
+        return ~c == want;
+    }
+    // The one that's being replaced, in case the new one won't start. It's done without if there isn't room.
+    void keepOld() {
+        Fat::Whole a, b;
+        if (!own.open("", NEW[0], a) || own.freeKB() < a.size / 1024 + 32 || !own.create("", OLD, a.size, now().dos, b)) return;
+        uint8_t s[512];
+        for (uint32_t i = 0; i * 512 < a.size; i++) {
+            if (!own.raw(a.at(i), s, false) || !own.raw(b.at(i), s, true)) { own.remove("", OLD); return; }
+            if (i % 64 == 0) { poll(); active(); }
+        }
+    }
     bool flush(bool all) {
         size_t at = 0;
         for (; at < rest.size() && (all || rest.size() - at >= 512); at += 512) {
             uint8_t b[512] = {};
             const size_t n = std::min<size_t>(512, rest.size() - at);
             memcpy(b, rest.data() + at, n);
-            const uint32_t to = file.at(done / 512);
-            if (!to || !files.raw(to, b, true)) return false;
+            const uint32_t where = file.at(done / 512);
+            if (!where || !to().raw(where, b, true)) return false;
             done += uint32_t(n);
         }
         rest.erase(0, at);
@@ -279,9 +358,11 @@ private:
 
     // Which version of this it speaks, and what it's known by: on the cable, there's no telling yet which computer's there.
     void greet() {
+        // The other end has taken the code, so that's what we're known by from now on, whatever comes next.
+        if (wifi && at.fresh) { at.pass = stream.own(); at.fresh = false; Linked::met(at.n, at.pass); }
         std::string id = at.pass.id.empty() || at.fresh ? "" : hex(at.pass.id), more;
         if (!wifi) { Linked l; l.load(); for (auto& c : l.all) if (!c.fresh && c.n != at.n) more += (more.empty() ? "" : ",") + hex(c.pass.id); }
-        answer('H', "2\n" + id + "\n" + more);
+        answer('H', "3\n" + id + "\n" + more);
     }
 
     // Everything that happens. True if there's something new to show.
@@ -289,7 +370,11 @@ private:
         switch (stream.poll()) {
             case Stream::SAID: say(stream.text); break;
             case Stream::THROUGH: greet(); say("Connected"); break;
-            case Stream::LOST: stop(); say(met ? "It's finished" : "Not connected", stream.text + (!met && wifi && !at.link ? ". A web server without Link only does Web and Email." : ". Enter tries again.")); met = false; break;
+            case Stream::LOST:
+                stop();
+                if (only) { only = false; changed = true; break; }
+                if (wifi && at.fresh && stream.text.find("needs pairing") != std::string::npos) { say("That code didn't work", "They're for once, and for 15 minutes. Get another one there: then Connections, Menu, Change this one."); break; }
+                say(met ? "It's finished" : "Not connected", stream.text + (!met && wifi && !at.link ? ". A web server without Link only does Web and Email." : ". Enter tries again.")); met = false; break;
             default: break;
         }
         std::string m;
@@ -342,6 +427,7 @@ private:
     }
 };
 Share* Share::self = nullptr;
+std::string Share::waiting;
 }
 
 int share(Fat& own, Fat& files) {

@@ -123,6 +123,7 @@ class Page:
         g = lambda k: form.get(k, [''])[0]
         clean = lambda t: re.sub(r'[\x00-\x1f]', ' ', t).strip()[:40]
         if path == '/pair':
+            self.watch.wrong.clear()
             s.new_code(clean(g('name')))
             return '', ''
         if path == '/cancel':

@@ -36,6 +36,7 @@ func main() {
 		base = home
 	}
 	data := flag.String("data", filepath.Join(base, "Kilobyte Pocket Link"), "where its settings are kept")
+	flag.StringVar(&newestAt, "newest", newestAt, "where the newest Pocket is")
 	saves := flag.String("saves", filepath.Join(home, "Downloads", "Kilobyte Pocket"), "where files from the Psion go")
 	port := flag.Int("port", usualPort, "for Psions on WiFi")
 	noWindow := flag.Bool("no-window", false, "only says where the window is, instead of opening it")

@@ -26,8 +26,18 @@ function box(title, text, yes, typed) {
   if (typed !== undefined) { $('boxIn').focus(); const dot = typed.lastIndexOf('.'); $('boxIn').setSelectionRange(0, dot > 0 ? dot : typed.length); } else $('boxYes').focus();
   return new Promise(done => d.addEventListener('close', () => done(d.returnValue ? typed === undefined ? true : $('boxIn').value.trim() || null : null), { once: true }));
 }
+// One of several: [what it gives, what it says]. Null for none of them.
+function choose(title, text, all) {
+  $('choiceTitle').textContent = title; $('choiceText').textContent = text;
+  $('choices').replaceChildren(...[['', 'Cancel'], ...all].map(([v, w]) => { const b = document.createElement('button'); b.value = v; b.textContent = w; if (!v) b.className = 'plain'; return b; }));
+  const d = $('choice');
+  d.returnValue = '';
+  d.showModal();
+  return new Promise(done => d.addEventListener('close', () => done(d.returnValue || null), { once: true }));
+}
 $('boxIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('box').close('yes'); } });
 
+const day = s => new Date(s.replace(' ', 'T') + 'Z').toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const howBig = n => n < 1000 ? n + ' bytes' : n < 1e6 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB' : n < 1e9 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(1) + ' GB';
 function howLong(s) { return s < 60 ? Math.max(1, Math.round(s)) + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' hours'; }
 
@@ -38,6 +48,13 @@ function show() {
   document.title = s.connected ? 'Psion - Kilobyte Pocket Link' : 'Kilobyte Pocket Link';
   $('status').textContent = !s.connected ? s.online ? `The Psion is using this as a modem, and is connected to ${s.online}` : 'No Psion is connected' : `Connected by ${s.way}. ${howBig(s.info.free * 1024)} free on the card. ${s.info.mains ? 'On the mains' : 'On batteries'}.`;
   $('connect').hidden = s.connected; $('files').hidden = !s.connected;
+  $('turned').hidden = !s.turned;
+  if (s.turned) $('turned').textContent = `Something at ${s.turned.From} tried to connect at ${new Date(s.turned.When).toLocaleTimeString([], { timeStyle: 'short' })}, ` + (s.turned.Out ? 'and is being kept out for a while, for trying too often without being paired. Pair by WiFi lets it try again, with a new code.' : 'but isn\u2019t paired with this, or had an old code. Pair by WiFi gives you a new one.');
+  $('newer').hidden = !s.newer;
+  if (s.newer) $('newerHow').textContent = `It\u2019s from ${day(s.newer)}, and the one that\u2019s there is from ${day(s.info.pocket)}.`;
+  $('backedWhen').textContent = s.copying ? 'Copying\u2026' : s.backedUp ? `Last backed up ${new Date(s.backedUp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.` : 'This card hasn\u2019t been backed up here yet.';
+  $('putBack').hidden = $('showBackup').hidden = !s.backedUp;
+  $('backUp').disabled = $('putBack').disabled = $('update').disabled = !!s.copying;
   $('clock').hidden = !s.connected || Math.abs(s.info.behind) < 60;
   const names = s.ports.includes(s.port) || !s.port ? s.ports : [s.port, ...s.ports];
   if (document.activeElement !== $('port')) {
@@ -269,6 +286,32 @@ async function working(f) {
   finally { busy = false; stopping = null; }
 }
 $('stop').onclick = () => stopping && stopping.abort();
+
+// The whole card, and Pocket itself.
+const long = async (what, body, signal) => {
+  const r = await fetch('/api/' + what, { method: 'POST', signal, body: JSON.stringify(body) }), v = await r.json();
+  if (!r.ok) throw new Error(v.error);
+  return v;
+};
+const several = n => n === 1 ? '1 file' : `${n} files`;
+$('backUp').onclick = trying(() => working(async signal => {
+  const r = await long('backup', {}, signal);
+  say(!r.Copied && !r.Gone ? 'Nothing had changed since the last backup' : `Backed up: ${several(r.Copied)} copied${r.Same ? `, and ${several(r.Same)} hadn\u2019t changed` : ''}`);
+}));
+$('putBack').onclick = trying(async () => {
+  const how = await choose('Put the backup back on the card?', 'Nothing on the card is deleted either way.', [['missing', 'Only what\u2019s missing'], ['all', 'Everything, over what\u2019s there']]);
+  if (how) await working(async signal => {
+    try {
+      const r = await long('putback', { Sure: how === 'all' }, signal), kept = (r.Kept || []).length;
+      say((r.Copied ? `${several(r.Copied)} put back` : 'Nothing needed putting back') + (kept ? `. ${several(kept)} on the card ${kept === 1 ? 'is' : 'are'} different, and ${kept === 1 ? 'was' : 'were'} left alone` : ''));
+    } finally { list(); }
+  });
+});
+$('showBackup').onclick = trying(() => api('saves', { On: true }));
+$('update').onclick = trying(async () => {
+  if (!await box('Update Pocket on this Psion?', (state.info.mains ? '' : 'It\u2019s on batteries, so be sure that they aren\u2019t nearly flat. ') + 'It takes a few minutes. Your files aren\u2019t touched, and the Pocket that\u2019s there goes on working until the new one has all arrived and been checked.', 'Update it')) return;
+  await working(async signal => { await long('update', {}, signal); await box('The new Pocket is on the card', 'To change to it: press the Psion\u2019s reset button, and start Pocket again as usual.', 'OK'); });
+});
 
 const save = f => working(async signal => {
   const r = await fetch('/api/save', { method: 'POST', signal, body: JSON.stringify({ path: inside(f.name), folder: f.folder }) }), v = await r.json();

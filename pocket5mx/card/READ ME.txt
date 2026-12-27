@@ -1,0 +1,112 @@
+Pocket for the 5mx - notes, a diary, contacts, a calculator, a word
+processor, a spreadsheet, email, the web, a terminal, BBC BASIC and DOS,
+for a Psion Series 5mx
+A test version: it hasn't been tried on a real one yet.
+
+1. Copy anything you want to keep from the Psion's C: to a different card.
+   Starting this wipes everything in the Psion's own memory.
+2. Write "Pocket card.img" to a CompactFlash card of 64 MB to 8 GB, with
+   balenaEtcher or Raspberry Pi Imager. This wipes the card.
+3. Put the card in the Psion. On the System screen, tap the C at the bottom
+   left and choose D.
+4. Tap POCKET.EXE, then tap it again.
+5. The first time, it asks about the free space on the card. Say yes: that's
+   where your files go. Pocket keeps the first 10 MB to itself.
+6. If taps land in the wrong place, choose Set up, then Pen, on the home screen.
+
+Anywhere    Fn and Esc: off (any key: on again)
+            Fn and Tab: Caps Lock
+            The Menu key: a menu
+            The icons printed round the screen: System is home, Word is
+            Words, Sheet is Sheet, Jotter is notes, and Contacts, Agenda and
+            Calc are what they say. The scissors cut, copy and paste. Choose
+            what each one does with Extras, or in Set up.
+Notes       Ctrl+N new, Ctrl+D delete, Esc back
+            Ctrl+A, C, X and V as usual; Shift and the arrows select
+            They save themselves, as text files in the card's NOTES folder
+            The magnifying glasses change the size of the text
+Diary       Type to add something: 10:30 Dentist works, too
+            Enter opens a day or changes an entry, Ctrl+D deletes
+            Alarms ring whatever you're doing, even if it's switched off
+            It's one calendar file, DIARY\DIARY.ICS, on the card
+Contacts    Type to find someone, Enter changes them, Ctrl+N adds someone
+            One file, CONTACTS\CONTACTS.VCF: a .vcf from a phone can go there
+            Kilobyte Pocket Link can keep both the same as your online ones
+Calculator  12.50*3+20% then Enter. Up brings a sum back
+Words       A word processor. Its files are Word's (.docx), OpenOffice's (.odt)
+            or plain text, in the card's WORDS folder. It saves by itself
+            Ctrl+B, I, U: bold, italic, underlined. Ctrl+1 to 4: headings
+            Ctrl+D: font. Ctrl+[ and ]: size. Ctrl+T: styles, and making your own
+            The strip at the top and the menu have all of it
+            Ctrl+K checks the spelling, Ctrl+H finds and changes, Ctrl+O is the
+            outline. The menu has templates for letters, memos and reports,
+            tables, pictures (.jpg and .png, best in a PICTURES folder on the
+            card), sketches, page numbers, a look at the pages, PDFs, and
+            passwords that Word knows (Sheet has those too)
+            * or 1. and a space begins a list. Ctrl+Z undoes, Ctrl+F finds
+            Menu, Save as: another name, or another kind of file
+Sheet       A spreadsheet. Its files are Excel's (.xlsx), OpenOffice's (.ods) or
+            commas (.csv), in the card's SHEETS folder. It saves by itself
+            Type = to begin a sum, then tap or drag over the cells for it
+            Enter changes a cell, Tab goes along, Shift and the arrows choose
+            Menu: numbers, looks, rows and columns, sorting, copying down
+            Graphs: put the cursor in some numbers and tap the graph at the top
+            Menu, File: see the pages, paper, and PDFs
+BBC BASIC   Acorn's BASIC V, with an ARM assembler. Type at the > as ever
+            EDIT changes the program with no line numbers, Ctrl+R runs it
+            SAVE, LOAD and *CAT use the card's BASIC folder. Plain text
+            listings can go there too. HELP PRINT is about PRINT
+            Fn and Tab is Caps Lock, and BASIC remembers it
+            Esc is Escape. The Menu has running, opening and saving
+Web         Gets its pages from Kilobyte Pocket Link, once Link below has joined
+            them, by cable or WiFi. Or from the web server: see the address below
+            and its pairing code. Ctrl+U chooses which computer pages come through
+            Tab finds links, Enter opens, Space reads on, Esc goes back
+            Files you download go in the card's DOWNLOAD folder, up to 1 MB each
+Email       By way of either, in the same way. Accounts are added in Link, or on the
+            server's settings page. Then: Send and receive
+            Enter reads, R answers, F passes on, D deletes, A files away
+            Ctrl+Enter sends. Esc keeps it as a draft
+            Reading and writing work with nothing plugged in
+            Menu, Folders and settings: it can look for new email by itself
+Terminal    SSH, telnet and serial: Tab or a tap chooses
+            SSH and telnet need a WiFi modem, or a cable to Link. SSH is encrypted here, telnet
+            isn't at all. Type who and where: pete@192.168.1.50, then Enter
+            Serial talks to whatever's on the cable
+            A new WiFi modem: Menu, Set up a WiFi modem, before connecting
+            The magnifying glasses change the letters' size
+            Shift with up and down looks back. Ctrl with 1 to 0: F1 to F10
+            Menu: paste, hang up, and logging in without a password
+DOS         Its C: is your files. FORMAT and FDISK are stopped from wiping them
+            Menu and a number: F1 to F10. Menu and Esc: home
+            Menu and Enter: floppies, and using a DOS of your own. Put images of
+            its floppies (.img) in the card's DISKS folder, make a new hard disk
+            and start from the first floppy. Then C: is that disk, which can be
+            formatted safely, and D: is your files
+            Fn and Shift with \ is | (everywhere, not only here)
+            TERM is a terminal for the WiFi modem (Menu and X leaves)
+            NET gets mTCP online, if it's in C:\MTCP or was downloaded with Web
+Link        Joins this to Kilobyte Pocket Link on a Windows, Mac or Linux
+            computer, by the serial cable or by WiFi, to look after the files
+            Get it from https://github.com/pjwalton1972/KilobytePocket/releases/tag/link
+            It remembers every computer you join. Connections, there or under Set up,
+            has the list: Enter uses one, for Web and Email too unless they have
+            one of their own (Ctrl+U in either)
+            It can also back the card up, and bring Pocket up to date
+Programs    Your own shortcuts to DOS and BASIC programs. Menu adds one from the
+            card, then a tap or Enter starts it. Esc goes back
+To go back to EPOC: press the reset button.
+
+To update Pocket: join it to Kilobyte Pocket Link, which says when there's a
+newer one and puts it on. Or by hand: POCKET.EXE and POCKET.LDD are the same two files as on the card. To update a
+card and keep what's on it, copy these two over the old ones, and say yes if
+you're asked about replacing a read-only file. POCKET.LDD is hidden on the card.
+
+Kilobyte Pocket (C) 2026 Pete Walton, GPL-3.0:
+https://github.com/pjwalton1972/KilobytePocket
+FreeDOS kernel and FreeCOM: GPL, https://www.freedos.org
+Letters drawn from IBM Plex Sans and Mono, (C) 2017 IBM Corp., SIL Open Font License
+Fonts in documents: Carlito, (C) tyPoland Lukasz Dziedzic, and Liberation, (C) Google
+and Red Hat, both SIL Open Font License
+Dictionary: SCOWL, (C) 2000-2018 Kevin Atkinson and others: see DICTIONARY LICENCE.txt
+Encryption: Monocypher, (C) Loup Vaillant, CC0, https://monocypher.org

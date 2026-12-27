@@ -275,6 +275,12 @@ bool Fat::open(const std::string& folder, const std::string& name, Whole& w) {
     return folderStart(folder, f) && find(f, name, p, e) && !(e[11] & 0x10) && chain(startOf(e), get32(e + 28), w);
 }
 
+bool Fat::touch(const std::string& folder, const std::string& name, uint32_t when) {
+    uint32_t f; Place p; uint8_t e[32];
+    if (!folderStart(folder, f) || !find(f, name, p, e) || !io(p.sector, buffer, false)) return false;
+    put32(buffer + p.at + 22, when);
+    return io(p.sector, buffer, true);
+}
 bool Fat::create(const std::string& folder, const std::string& name, uint32_t size, uint32_t when, Whole& w) {
     return put(folder, name, nullptr, size, when) && open(folder, name, w);
 }
@@ -441,7 +447,7 @@ bool Fat::removeFolder(const std::string& name) {
     return !any && forget(f, p) && noted(release(c));
 }
 
-bool Fat::move(const std::string& folder, const std::string& name, const std::string& toFolder, const std::string& toName) {
+bool Fat::move(const std::string& folder, const std::string& name, const std::string& toFolder, const std::string& toName, bool over) {
     uint32_t f, t, old = 0; Place p, q; uint8_t e[32], o[32], want[11];
     if (!folderStart(folder, f) || !folderStart(toFolder, t) || !find(f, name, p, e) || (e[11] & 1)) return false;
     if ((e[11] & 0x10) && f != t) return false;      // (the way out of it would be wrong)
@@ -451,7 +457,8 @@ bool Fat::move(const std::string& folder, const std::string& name, const std::st
         if (q.sector == p.sector && q.at == p.at) {  // the same name, with other capitals
             if (!forget(f, p)) return false;
         } else {
-            if ((o[11] & 0x11) || (e[11] & 0x10)) return false;
+            if ((o[11] & (over ? 0x10 : 0x11)) || (e[11] & 0x10)) return false;
+            if (over) e[11] = o[11];
             // It takes that one's place.
             old = startOf(o);
             memcpy(want, o, 11);

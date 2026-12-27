@@ -34,17 +34,21 @@
         <p class="big" id="code" hidden></p>
         <button id="pair">Pair by WiFi</button>
       </div>
+      <p id="turned" class="warn" hidden></p>
       <p id="airNote" class="note"></p>
     </article>
   </section>
   <section id="files" hidden>
+    <article id="newer" hidden><p><b>There's a newer Pocket for this Psion.</b> <span id="newerHow"></span></p><button id="update">Update it</button></article>
     <nav><ol id="where"></ol>
       <button id="up">Send files…</button>
       <button id="fresh" class="plain">New folder</button>
+      <button id="backUp" class="plain">Back up</button>
     </nav>
     <input type="file" id="pick" multiple hidden>
     <div id="list" tabindex="-1"></div>
     <p id="hint" class="note">Drop files or folders here to send them to the Psion.</p>
+    <p id="backedUp" class="note"><span id="backedWhen"></span> <button id="putBack" class="plain">Put it back…</button> <button id="showBackup" class="plain">Show it</button></p>
   </section>
 </div>
   <section id="webTab" class="sheet" hidden>
@@ -155,6 +159,7 @@
 </footer>
 <div id="said" role="alert" hidden></div>
 <dialog id="box"><form method="dialog"><h2 id="boxTitle"></h2><p id="boxText"></p><input id="boxIn" hidden autocomplete="off"><div class="row"><button value="" class="plain" id="boxNo">Cancel</button><button value="yes" id="boxYes">OK</button></div></form></dialog>
+<dialog id="choice"><form method="dialog"><h2 id="choiceTitle"></h2><p id="choiceText"></p><div class="row" id="choices"></div></form></dialog>
 <dialog id="accountBox"><form method="dialog"><h2 id="accountName"></h2><label>Your name, as others see it<input name="Name" autocomplete="off"></label><label>Signature<textarea name="Sign" rows="3"></textarea></label><label>New password, if it's changed<input name="Password" type="password" autocomplete="new-password"></label><div class="row"><button value="" class="plain" formnovalidate>Cancel</button><button value="yes">Save</button></div></form></dialog>
 <script src="page.js"></script>
 </html>

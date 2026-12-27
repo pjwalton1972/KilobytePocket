@@ -13,6 +13,7 @@ SMALL="main.cpp disks.cpp drives5mx.cpp programs.cpp share.cpp linked.cpp connec
 rm -rf "$1.o"; mkdir "$1.o"
 one() { arm-none-eabi-g++ $F $1 -c "$2" -o "$3"; }
 for f in $FAST; do one "-marm -O2" $f "$1.o/$(basename $f).o" & [ $(($(jobs -p | wc -l) % 2)) = 1 ] || wait; done; wait
+echo "extern const char BUILT[]; const char BUILT[] = \"KBBUILT $(date -u '+%Y-%m-%d %H:%M')\";" > "$1.o/built.cpp"; one "-mthumb -mthumb-interwork -Os" "$1.o/built.cpp" "$1.o/built.cpp.o"
 for f in $SMALL; do one "-mthumb -mthumb-interwork -Os" $f "$1.o/$(basename $f).o" & [ $(($(jobs -p | wc -l) % 2)) = 1 ] || wait; done; wait
 arm-none-eabi-g++ $F -marm -nostartfiles -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments -o "$1.elf" start.S bbc.S "$1.core.S" "$1.basic.S" "$1.o"/*.o
 arm-none-eabi-objcopy -O binary "$1.elf" "$1"

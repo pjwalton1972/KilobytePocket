@@ -6,6 +6,7 @@ package psion
 
 import (
 	"bytes"
+	"compress/flate"
 	"context"
 	"errors"
 	"fmt"
@@ -23,8 +24,9 @@ import (
 )
 
 type Psion struct {
-	S  *wire.Stream
-	mu sync.Mutex // one thing at a time
+	S      *wire.Stream
+	mu     sync.Mutex // one thing at a time
+	Speaks int        // the version of all this that it does
 }
 
 type Info struct {
@@ -32,6 +34,7 @@ type Info struct {
 	Free   int64     `json:"free"`
 	Clock  time.Time `json:"clock"`
 	Mains  bool      `json:"mains"`
+	Pocket string    `json:"pocket"` // when the Pocket on its card was made, or "" if it can't be changed from here
 	Behind int64     `json:"behind"` // seconds that its clock is slow by
 }
 
@@ -160,6 +163,8 @@ func (p *Psion) Info() (i Info, err error) {
 			i.Behind = int64(local(time.Now()).Sub(i.Clock) / time.Second)
 		case "power":
 			i.Mains = v == "mains"
+		case "pocket":
+			i.Pocket = v
 		}
 	}
 	return i, nil
@@ -267,13 +272,20 @@ func (p *Psion) Put(ctx context.Context, file string, r io.Reader, size int64, w
 	if size >= 1<<32 {
 		return Refused("Files on the card have to be under 4 GB")
 	}
-	if _, err := p.do('P', fmt.Sprintf("%s\n%d\n%d", file, size, toDos(when))); err != nil {
+	return p.put(ctx, 'P', file, r, size, when, progress)
+}
+
+func (p *Psion) put(ctx context.Context, kind byte, file string, r io.Reader, size int64, when time.Time, progress func(done, size int64)) error {
+	if _, err := p.do(kind, fmt.Sprintf("%s\n%d\n%d", file, size, toDos(when))); err != nil {
 		return err
 	}
 	var done int64
 	sum := crc32.NewIEEE()
 	progress(0, size)
 	buf := make([]byte, 3600)
+	if p.Speaks >= 3 {
+		buf = make([]byte, 8192)
+	}
 	for done < size {
 		n, err := io.ReadFull(r, buf[:min(int64(len(buf)), size-done)])
 		if err != nil {
@@ -284,7 +296,7 @@ func (p *Psion) Put(ctx context.Context, file string, r io.Reader, size int64, w
 			return fmt.Errorf("it couldn't be read: %w", err)
 		}
 		sum.Write(buf[:n])
-		if err := p.S.Send(append([]byte{'D'}, buf[:n]...)); err != nil {
+		if err := p.S.Send(p.squashed(buf[:n])); err != nil {
 			return err
 		}
 		done += int64(n)
@@ -303,6 +315,40 @@ func (p *Psion) Put(ctx context.Context, file string, r io.Reader, size int64, w
 		}
 	}
 	_, err := p.do('Z', strconv.FormatUint(uint64(sum.Sum32()), 10))
+	return err
+}
+
+// squashed is some of a file, made smaller if it can be, and if the Psion understands that.
+func (p *Psion) squashed(b []byte) []byte {
+	if p.Speaks >= 3 {
+		o := bytes.NewBuffer([]byte{'d', byte(len(b)), byte(len(b) >> 8)})
+		w, _ := flate.NewWriter(o, 9)
+		w.Write(b)
+		if w.Close(); o.Len() < len(b)*9/10 {
+			return o.Bytes()
+		}
+	}
+	return append([]byte{'D'}, b...)
+}
+
+// Update puts a new Pocket on the card. made is what it says about when it was made. Both files wait beside the old ones until they've all come, and been read back.
+func (p *Psion) Update(ctx context.Context, exe, ldd []byte, made string, when time.Time, progress func(done, size int64)) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Speaks < 3 {
+		return Refused("The Pocket on the Psion is too old for that")
+	}
+	size, before := int64(len(exe)+len(ldd)), int64(0)
+	for _, f := range []struct {
+		name string
+		b    []byte
+	}{{"POCKET.EXE", exe}, {"POCKET.LDD", ldd}} {
+		if err := p.put(ctx, 'U', f.name, bytes.NewReader(f.b), int64(len(f.b)), when, func(done, _ int64) { progress(before+done, size) }); err != nil {
+			return err
+		}
+		before += int64(len(f.b))
+	}
+	_, err := p.do('V', made)
 	return err
 }
 

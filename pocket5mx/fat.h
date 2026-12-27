@@ -33,8 +33,10 @@ public:
     bool makeFolder(const std::string& name, uint32_t when);
     bool removeFolder(const std::string& name);      // if there's nothing in it
     // Gives something another name, and another folder if it's a file. If there's a file with that name already, it's gone once this is done.
-    bool move(const std::string& folder, const std::string& name, const std::string& toFolder, const std::string& toName);
+    // over: even if it's marked as not to be changed, and then this gets its marks.
+    bool move(const std::string& folder, const std::string& name, const std::string& toFolder, const std::string& toName, bool over = false);
     bool open(const std::string& folder, const std::string& name, Whole& w);
+    bool touch(const std::string& folder, const std::string& name, uint32_t when);       // it was changed then
     bool create(const std::string& folder, const std::string& name, uint32_t size, uint32_t when, Whole& w);       // with whatever was there before in it
 
 private:

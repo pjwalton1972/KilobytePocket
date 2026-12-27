@@ -7,7 +7,7 @@ email too (mail.py).
 It listens for the Psion, which calls through a WiFi modem or the emulator's, and answers only those that have been paired
 with it. What passes between them is encrypted (secure.py). For Debian, with only Debian's own packages: chromium,
 python3-pil and python3-cryptography."""
-import argparse, asyncio, base64, io, ipaddress, json, os, re, shutil, signal, struct, sys, threading, time, unicodedata, urllib.parse, zipfile, zlib
+import argparse, asyncio, base64, io, ipaddress, json, os, re, shutil, signal, socket, struct, sys, threading, time, unicodedata, urllib.parse, zipfile, zlib
 try:
     from cryptography.exceptions import InvalidTag
     from secure import PAIRING, Settings, Tunnel, Watch, at_home
@@ -799,6 +799,12 @@ class Psion:
                     kind, request, index = struct.unpack('<BBH', out[:4])
                     if kind == ord('X'):
                         return
+                    if kind == ord('M') and not self.job:      # it's Link on the Psion, which is after files: say what this is
+                        self.say(ord('M'), 0, 0, b'w' + socket.gethostname().encode()[:40])
+                        self.say(ord('a'), 0, 1)
+                        await self.writer.drain()
+                        await asyncio.sleep(3)
+                        return
                     if kind == ord('Q'):
                         if request == self.request:     # it wasn't sure that we'd heard
                             self.sent = self.had
@@ -1105,6 +1111,7 @@ class Server:
         try:
             what, _, more = (await reader.readline()).decode().strip().partition(' ')
             if what == 'pair':
+                self.watch.wrong.clear()             # whoever wants it may have been kept out for asking without
                 r = self.settings.new_code(more)
             elif what == 'password':
                 r = await asyncio.get_running_loop().run_in_executor(None, self.settings.new_password)

@@ -349,7 +349,11 @@ private:
         Link::Message m;
         while (link.take(m)) switch (m.kind) {
             case 'S': status = m.data; foot(); break;
-            case 'E': file.stop(); greeting = false; draw(); say(m.data + (several && !link.on() ? ". Ctrl+U goes through another" : "")); break;
+            case 'E':
+                file.stop(); draw();
+                if (greeting && m.data.find("needs pairing") != m.data.npos) { greeting = false; say("That code didn't work. Get another one there: Ctrl+U, then Menu, Change this one"); break; }
+                greeting = false;
+                say(m.data + (several && !link.on() ? ". Ctrl+U goes through another" : "")); break;
             case 'F': getting(file.begin(m.data, lessPast, this)); break;
             case 'B': getting(file.more(m.data)); break;
             case 'P': {

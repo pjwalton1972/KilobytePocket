@@ -37,6 +37,7 @@ struct Cable : SerialPlug {
 
 class Dos : public Lx200 {
 public:
+    std::vector<std::string> written;            // the disks that have been changed, to be given a new date
     Drives drives;
     std::string typing;                          // when DOS is ready for it
     int still = 0;
@@ -97,6 +98,7 @@ public:
         disks[CARD] = Disk();
         cardChanged = true;
         if (drives.floppy.empty()) return;
+        wrote[CARD] = false;
         if (filesPart->open(DISKS, drives.floppy, image[CARD]) && floppy(disks[CARD], image[CARD].size / 512)) { disks[CARD].outside = image[CARD].size / 512; disks[CARD].plain = true; }
     }
 
@@ -141,7 +143,11 @@ protected:
     }
     bool driveSector(int n, uint32_t at, uint8_t* p, bool write) override {
         quiet = 0;
-        if (n != card) { at = image[n].at(at); return at && hw::cardSector(at, p, write); }
+        if (n != card) {
+            if (write && n < 3 && !wrote[n]) { wrote[n] = true; written.push_back(n == INTERNAL ? drives.hard : drives.floppy); }
+            at = image[n].at(at);
+            return at && hw::cardSector(at, p, write);
+        }
         if (write && (locked = locked || !allowed(at, p))) return false;
         if (!write && !at) { memcpy(p, table, 512); return true; }
         if (!write && mine.count && at - mine.start >= mine.count) { memset(p, 0, 512); return true; }
@@ -152,6 +158,7 @@ protected:
     uint8_t table[512] = {};                     // of its parts, as DOS sees them
     Fat::Part mine;                              // the one that DOS has, if there's one it hasn't
     Fat::Whole image[3];
+    bool wrote[3] = {};
     Fat *ownPart = nullptr, *filesPart = nullptr;
     const char* missing = "\r\nThere's nothing to start on this disk.\r\nMenu and Enter: disks and floppies.\r\n";
     static void shaped(Disk& d, uint32_t n, disks::Shape s) { d.heads = s.heads; d.spt = s.spt; d.cyls = int(std::min<uint32_t>(1024, n / uint32_t(s.heads * s.spt))); d.outside = n; }
@@ -420,7 +427,11 @@ void dos(Fat& own, Fat& files, const char* run) {
         const bool was = run;
         if (again) run = nullptr;                // whatever's been chosen now is what's wanted
         // DOS may have written to what they'd read already.
-        if (!own.again() || !files.again()) again = false; else if (!was || again) d->drives.keep(own);
+        if (!own.again() || !files.again()) again = false;
+        else {
+            for (auto& w : d->written) files.touch(DISKS, w, ui::now().dos);
+            if (!was || again) d->drives.keep(own);
+        }
         d->~Dos();
         free(room);
         hw::serialOff();

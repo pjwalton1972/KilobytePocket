@@ -65,6 +65,7 @@ type Hub struct {
 	code     string // for pairing, till when
 	codeEnds time.Time
 	wrong    map[string][]time.Time
+	turned   *turned // the last to be turned away
 
 	psion   *psion.Psion
 	way     string // how it's connected
@@ -82,6 +83,8 @@ type Hub struct {
 	air     string // and with this
 	port    int
 	job     *job
+	newest  newest
+	copying bool           // the card's being backed up, or put back
 	asking  []*wire.Stream // those that are
 	web     *web.Server
 	mail    *mail.Mail
@@ -238,6 +241,7 @@ func (h *Hub) ask(from string) func(context.Context, *wire.Stream, []byte, func(
 				s.Who = hex.EncodeToString([]byte(s.ID))
 			}
 			delete(h.wrong, from)
+			h.turned = nil
 			var l []*wire.Stream
 			for _, x := range h.asking {
 				select {
@@ -497,6 +501,7 @@ func (h *Hub) call(c net.Conn) {
 		h.mu.Unlock()
 	}()
 	if out {
+		h.turnedAway(who, true)
 		return
 	}
 	// Someone who's only looking doesn't get to stay.
@@ -534,14 +539,29 @@ func (h *Hub) call(c net.Conn) {
 		}
 		h.wrong[who] = append(h.wrong[who], time.Now())
 		h.mu.Unlock()
+		h.turnedAway(who, false)
 		c.Close()
 	}})
+}
+
+type turned struct {
+	From string
+	When time.Time
+	Out  bool // it's being kept out, for asking too often
+}
+
+func (h *Hub) turnedAway(who string, out bool) {
+	h.mu.Lock()
+	h.turned = &turned{who, time.Now(), out}
+	h.changed()
+	h.mu.Unlock()
 }
 
 func (h *Hub) newCode() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.code, h.codeEnds = tunnel.NewCode(), time.Now().Add(codeLasts)
+	h.wrong, h.turned = map[string][]time.Time{}, nil // whoever wants it is here, and may have been kept out for asking without
 	h.changed()
 	return h.code
 }
@@ -600,6 +620,7 @@ func (h *Hub) found(s *wire.Stream, way string) {
 		s.Who = h.add(s.T.Own)
 	}
 	h.saw(s.Who, way)
+	h.turned = nil
 	if s.ID == tunnel.Pairing { // a code's for one
 		h.code = ""
 	}
@@ -619,6 +640,7 @@ func (h *Hub) found(s *wire.Stream, way string) {
 	if p.Greet(name, address, known) != nil {
 		return
 	}
+	p.Speaks = speaks
 	info, err := p.Info()
 	if err != nil {
 		s.Close()
@@ -628,6 +650,9 @@ func (h *Hub) found(s *wire.Stream, way string) {
 	h.psion, h.way, h.info, h.speaks = p, way, info, speaks
 	h.changed()
 	h.mu.Unlock()
+	if info.Pocket != "" {
+		go h.lookForNewest()
+	}
 	if auto, _ := h.dates.Wanted(s.Who); auto {
 		go h.organise(context.Background(), p, false)
 	}

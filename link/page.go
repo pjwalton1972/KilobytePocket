@@ -31,11 +31,13 @@ var pages embed.FS
 // Page is the window: only this computer can open it, and only with the key that's in its address.
 type Page struct {
 	*Hub
-	key   string
-	host  string
-	saves string // where files from the Psion go
-	show  func() // brings up the window
-	quit  func()
+	key     string
+	host    string
+	saves   string // where files from the Psion go
+	lastOf  string // whose lastWas is
+	lastWas *time.Time
+	show    func() // brings up the window
+	quit    func()
 }
 
 type problem struct {
@@ -79,6 +81,19 @@ func (p *Page) handler() http.Handler {
 			p.with(w, func(x *psion.Psion) (any, error) { return p.save(r.Context(), x, a.Path, a.Folder) })
 		}
 	})
+	// These can take a while, and are stopped by the page letting go.
+	for name, f := range map[string]func(ctx context.Context, a ask) (any, error){
+		"backup":  func(ctx context.Context, a ask) (any, error) { return p.backUp(ctx, a.Most) },
+		"putback": func(ctx context.Context, a ask) (any, error) { return p.putBack(ctx, a.Sure) },
+		"update":  func(ctx context.Context, a ask) (any, error) { return p.update(ctx) },
+	} {
+		m.HandleFunc("POST /api/"+name, func(w http.ResponseWriter, r *http.Request) {
+			if a, ok := asked(w, r); ok {
+				v, err := f(r.Context(), a)
+				give(w, v, err)
+			}
+		})
+	}
 	for name, f := range map[string]func(a ask) (any, error){
 		"serial": func(a ask) (any, error) { p.useSerial(a.Port); return true, nil },
 		"wifi":   func(a ask) (any, error) { p.useWiFi(a.On); return true, nil },
@@ -159,12 +174,18 @@ func (p *Page) handler() http.Handler {
 			return p.organise(context.Background(), x, a.Sure)
 		},
 		"saves": func(a ask) (any, error) {
-			os.MkdirAll(p.saves, 0o755)
+			at := p.saves
+			if a.On { // the backups
+				if at = filepath.Join(p.saves, "Backups"); p.phone != nil {
+					at = p.saves
+				}
+			}
+			os.MkdirAll(at, 0o755)
 			if p.phone != nil {
 				p.phone.Tell("reveal", true)
 				return true, nil
 			}
-			return true, reveal(p.saves)
+			return true, reveal(at)
 		},
 		"show": func(a ask) (any, error) { go p.show(); return true, nil },
 		"quit": func(a ask) (any, error) {
@@ -213,6 +234,7 @@ type ask struct {
 	Web                                 web.Settings
 	Server, URL, Zone                   string
 	Card, Sure                          bool
+	Most                                int64
 }
 
 func asked(w http.ResponseWriter, r *http.Request) (a ask, ok bool) {
@@ -383,6 +405,10 @@ func (p *Page) state(w http.ResponseWriter, r *http.Request) {
 	if p.psion != nil {
 		here = p.psion.S.Who
 	}
+	var last *time.Time
+	if here != "" {
+		last = p.last(here)
+	}
 	program, usb := "phone", ""
 	if p.phone == nil {
 		program, _ = browser("", "")
@@ -394,7 +420,7 @@ func (p *Page) state(w http.ResponseWriter, r *http.Request) {
 	}
 	give(w, map[string]any{"seen": p.version, "connected": p.psion != nil, "way": p.way, "info": p.info, "job": p.job,
 		"port": p.set.Serial, "ports": p.ports(), "cable": p.cable, "wifi": p.set.WiFi, "air": p.air, "address": p.address(), "code": code,
-		"psions": psions, "here": here, "accounts": accounts, "dates": p.dates.State(), "tidying": p.tidying, "speaks": p.speaks, "web": p.set.Web, "internet": p.set.Internet, "modem": !p.set.NoModem, "online": p.online, "browser": program != "", "phone": p.phone != nil, "usb": usb, "stay": p.set.Stay, "saves": strings.TrimPrefix(p.saves, "/storage/emulated/0/"), "version": version}, nil)
+		"psions": psions, "here": here, "backedUp": last, "copying": p.copying, "turned": p.turned, "newer": p.newer(), "accounts": accounts, "dates": p.dates.State(), "tidying": p.tidying, "speaks": p.speaks, "web": p.set.Web, "internet": p.set.Internet, "modem": !p.set.NoModem, "online": p.online, "browser": program != "", "phone": p.phone != nil, "usb": usb, "stay": p.set.Stay, "saves": strings.TrimPrefix(p.saves, "/storage/emulated/0/"), "version": version}, nil)
 }
 
 func (p *Page) put(w http.ResponseWriter, r *http.Request) {

@@ -854,6 +854,7 @@ private:
     enum Job { NOTHING, ACCOUNTS, SENDING, SYNCING, NAMES, PART } job = NOTHING;
     std::string me;
     Computer through;                                // the one it goes by way of
+    bool stranger = false;                           // it doesn't know this Psion
     bool others = false;                            // there are others
     Download file;
     struct Up { std::string name, from, text; };     // from: a file, or it's just the text
@@ -878,6 +879,7 @@ private:
         const Computer* c = l.use(Linked::MAIL);
         through = c ? *c : Computer();
         others = l.all.size() > 1;
+        stranger = false;
         me.clear();
         card.read("WEB", "WEB.TXT", s, 200000);
         for (size_t i = 0; i < s.size();) { const size_t e = std::min(s.find('\n', i), s.size()); std::string x = s.substr(i, e - i); while (!x.empty() && x.back() == '\r') x.pop_back(); if (x.compare(0, 3, "me\t") == 0) me = x.substr(3); i = e + 1; }
@@ -919,7 +921,7 @@ private:
         const uint32_t t = hw::clock();
         if (!post.every || view != LIST || job != NOTHING || line.busy() || (t >= touched_ && t - touched_ < 3)) return;
         if (looked && t >= looked && t - looked < uint32_t(post.every) * 60) return;
-        if (!through.ready() || !secretsReady(card)) return;
+        if (!through.ready() || stranger || !secretsReady(card)) return;
         note.clear();
         receive(true);
     }
@@ -979,6 +981,7 @@ private:
         const Job was = job;
         const bool alone = automatic;
         job = NOTHING; automatic = false;
+        if (why.find("needs pairing") != why.npos) stranger = true;                  // asking over and over only gets it kept out
         if (alone && why == "It was switched off") looked = 0;                       // so it looks when it's on again
         up.clear(); data = std::string();
         for (auto& b : post.boxes) for (auto& m : b.messages) m.told = 0;
