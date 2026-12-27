@@ -26,6 +26,9 @@ def find(what, wait=30):
         l = seen()
         for text, box in l:
             if re.search(what, text) and box[3] > box[1]: return text, box
+        if any("isn't responding" in t for t, _ in l):          # something of the emulator's own is slow, and in the way
+            for t, (x, y, r, b) in l:
+                if t == 'Wait': adb('shell', 'input', 'tap', str((x + r) // 2), str((y + b) // 2))
         time.sleep(1)
     shot('lost'); raise AssertionError(f'{what} never came: {[t for t, _ in l if t]}')
 def tap(what, wait=30):

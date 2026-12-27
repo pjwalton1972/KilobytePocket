@@ -127,7 +127,7 @@ private:
         stop(); stream.close();
         wifi = w; met = false;
         draw();
-        begin();
+        again();
     }
     void again() { if (wifi && !at.n) leave = settings(true); else begin(); }
     void begin() {
