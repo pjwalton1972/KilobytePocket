@@ -7,7 +7,9 @@
 #include "buttons.h"
 #include "contacts.h"
 #include "diary.h"
+#include "disks.h"
 #include "dos.h"
+#include "drives5mx.h"
 #include "fat.h"
 #include "hardware.h"
 #include "mail.h"
@@ -44,15 +46,17 @@ int _isatty(int) { return 1; }
 
 namespace {
 using namespace ui;
-Fat card;
+Fat card, pocketPart;                            // the part for files, and Pocket's own if it has one
+Fat& own() { return pocketPart.ready() ? pocketPart : card; }
 DiaryFile dates(card);
-enum { NOTES, DIARY, PEOPLE, MAIL, WORDS, SHEET, WEB, TERM, SUMS, BASIC, PC, ITEMS, SET_UP = ITEMS, ALL, CLOCK_PAGE = ALL, PEN_PAGE, SERVER_PAGE, BUTTONS, PLACES };
+enum { NOTES, DIARY, PEOPLE, MAIL, WORDS, SHEET, WEB, TERM, SUMS, BASIC, PC, ITEMS, SET_UP = ITEMS, ALL, CLOCK_PAGE = ALL, PEN_PAGE, SERVER_PAGE, BUTTONS, SPACE_PAGE, PLACES };
 const char* const NAMES[ALL] = {"Notes", "Diary", "Contacts", "Email", "Words", "Sheet", "Web", "Terminal", "Calculator", "BBC BASIC", "DOS", "Set up"};
-constexpr int GOES[PLACES] = {GO_NOTES, GO_DIARY, GO_CONTACTS, GO_MAIL, GO_WORDS, GO_SHEET, GO_WEB, GO_TERM, GO_SUMS, GO_BASIC, GO_DOS, -1, GO_CLOCK, -1, -1, GO_BUTTONS};
+constexpr int GOES[PLACES] = {GO_NOTES, GO_DIARY, GO_CONTACTS, GO_MAIL, GO_WORDS, GO_SHEET, GO_WEB, GO_TERM, GO_SUMS, GO_BASIC, GO_DOS, -1, GO_CLOCK, -1, -1, GO_BUTTONS, -1};
 constexpr int SIDE = 184, COLUMNS = 3, ROW = 59, FIRST = 2, ACROSS = (W - SIDE - 6) / COLUMNS;
 constexpr int FIRST_YEAR = 2026, LAST_YEAR = 2079;
 int chosen = 0;
 char freeText[48] = "";
+std::string itsDos;                                  // what DOS starts from, if it isn't FreeDOS
 
 bool sector(uint32_t n, uint8_t* p, bool write) {
     poll();
@@ -70,29 +74,34 @@ bool wasThere = false;
 void findCard() {
     wasThere = hw::cardThere();
     freeText[0] = 0;
-    if (!hw::cardStart()) { card.mount(sector); snprintf(freeText, sizeof freeText, "No card"); return; }
-    if (!card.mount(sector)) { snprintf(freeText, sizeof freeText, "This card can't be read"); return; }
+    if (!hw::cardStart()) { disks::find(pocketPart, card, sector); snprintf(freeText, sizeof freeText, "No card"); return; }
+    disks::find(pocketPart, card, sector);
+    if (!card.ready()) { snprintf(freeText, sizeof freeText, "This card can't be read"); return; }
     const unsigned long k = card.freeKB();
     if (k >= 10240) snprintf(freeText, sizeof freeText, "%lu MB free on the card", k / 1024);
     else snprintf(freeText, sizeof freeText, "%lu KB free on the card", k);
     dates.load();
     alarms::plan(dates.diary);
+    Drives d;
+    d.load(own());
+    itsDos = d.hard.substr(0, d.hard.rfind('.'));
     std::string s;
-    if (!settingsChanged && card.read("", "POCKET.SET", s, 64) && (s.size() == sizeof MARK + ICONS + 1 || s.size() == sizeof MARK + ICONS + 2) && !memcmp(s.data(), MARK, 3)) {
+    if (!settingsChanged && own().read("", "POCKET.SET", s, 64) && s.size() > sizeof MARK + ICONS && s.size() <= sizeof MARK + ICONS + 4 && !memcmp(s.data(), MARK, 3)) {
         const bool older = s[3] == '1';              // from before there was the web, which had nothing on Infrared
         for (int i = 0; i < ICONS; i++) { uint8_t v = uint8_t(s[sizeof MARK + size_t(i)]); if (older && v != 255 && v >= GO_WEB - GO_HOME) v++; if (older && v == 255 && i == 2) v = GO_WEB - GO_HOME; if (s[3] < '3' && v != 255 && v >= GO_TERM - GO_HOME) v++; if (s[3] < '4' && v != 255 && v >= GO_WORDS - GO_HOME) v += 2; if (s[3] < '4' && i == 6 && v == GO_NOTES - GO_HOME) v = GO_WORDS - GO_HOME; if (s[3] < '5' && i == 7 && v == 255) v = GO_SHEET - GO_HOME; if (s[3] < '6' && v != 255 && v >= GO_MAIL - GO_HOME) v++; if (s[3] < '6' && i == 10 && v == 255) v = GO_MAIL - GO_HOME; if (s[3] < '7' && v != 255 && v >= GO_BASIC - GO_HOME) v++; settings.icon[i] = v < DO_END - GO_HOME ? v : 255; }
         settings.size = std::min<uint8_t>(uint8_t(s[sizeof MARK + ICONS]), 3);
-        settings.spelling = s.size() < sizeof MARK + ICONS + 2 || s.back();
+        auto more = [&](size_t n, uint8_t usual) { return s.size() > sizeof MARK + ICONS + n ? uint8_t(s[sizeof MARK + ICONS + n]) : usual; };
+        settings.spelling = more(1, 1); settings.basicCaps = more(2, 0); settings.asked = more(3, 0);
     }
-    if (card.read("", "POCKET.PEN", s, 16) && s.size() == 16) pen = {get32(s, 0), get32(s, 4), get32(s, 8), get32(s, 12)};
+    if (own().read("", "POCKET.PEN", s, 16) && s.size() == 16) pen = {get32(s, 0), get32(s, 4), get32(s, 8), get32(s, 12)};
 }
 
 void keepSettings() {
     if (!settingsChanged || !card.ready()) return;
     std::string s(MARK, sizeof MARK);
     for (uint8_t i : settings.icon) s += char(i);
-    s += char(settings.size); s += char(settings.spelling);
-    if (card.write("", "POCKET.SET", s, now().dos)) settingsChanged = false;
+    s += char(settings.size); s += char(settings.spelling); s += char(settings.basicCaps); s += char(settings.asked);
+    if (own().write("", "POCKET.SET", s, now().dos)) settingsChanged = false;
 }
 
 int noteCount() {
@@ -177,7 +186,7 @@ void item(int n) {
             for (int k = 0; k < 17; k++) { fill(x + 2 + k, y + 13 + k * 14 / 17, 2, 2, 3); fill(x + 34 - k, y + 13 + k * 14 / 17, 2, 2, 3); }
             break;
         case PC:
-            about = card.ready() ? "FreeDOS" : "Needs a card";
+            about = !card.ready() ? "Needs a card" : itsDos.empty() ? "FreeDOS" : itsDos;
             frame(x, y + 9, 38, 30, 3); frame(x + 1, y + 10, 36, 28, 3);
             ui::text(x + 7, y + 11, ">_", BOLD);
             fill(x + 10, y + 42, 18, 3, 3);
@@ -242,7 +251,7 @@ void setUpPen() {
     pen = p;
     std::string s;
     for (int32_t v : {p.x0, p.y0, p.xs, p.ys}) put32(s, v);
-    if (card.ready()) card.write("", "POCKET.PEN", s, now().dos);
+    if (card.ready()) own().write("", "POCKET.PEN", s, now().dos);
 }
 
 void setTheClock() {
@@ -308,18 +317,41 @@ void setTheClock() {
 void extras() {
     std::vector<Fat::Entry> there;
     if (!card.list("", there)) return;
-    auto add = [&](const char* name, const char* p, size_t n) {
-        if (std::none_of(there.begin(), there.end(), [&](const Fat::Entry& f) { return f.name == name; })) card.write("", name, std::string(p, n), now().dos);
-    };
+    auto lacks = [&](const char* name) { return std::none_of(there.begin(), there.end(), [&](const Fat::Entry& f) { return f.name == name; }); };
+    auto add = [&](const char* name, const char* p, size_t n) { if (lacks(name)) card.write("", name, std::string(p, n), now().dos); };
+    if (lacks(DISKS)) card.makeFolder(DISKS, now().dos);
+    if (std::string s; pocketPart.ready() && lacks("COMMAND.COM")) for (const char* n : {"COMMAND.COM", "CONFIG.SYS", "AUTOEXEC.BAT"}) if (pocketPart.read("", n, s)) add(n, s.data(), s.size());
     add("TERM.COM", reinterpret_cast<const char*>(TERM_COM), sizeof TERM_COM);
     add("NET.BAT", NET_BAT, sizeof NET_BAT - 1);
     add("MTCP.CFG", MTCP_CFG, sizeof MTCP_CFG - 1);
 }
 
+// A card that's just been written has Pocket in a small part at the start, and nothing in the rest of it.
+void useSpace(bool asked) {
+    const Fat::Part p = !card.ready() || pocketPart.ready() ? Fat::Part{} : disks::spare(sector, hw::cardSectors());
+    std::string s;
+    if (!p.count || !card.read("", "POCKET.EXE", s, 1)) { if (asked) ask("There's no space to add", "All of the card is in use, or it isn't one that Pocket was put on.", "OK"); return; }
+    if (!asked && settings.asked) return;
+    const uint32_t mb = p.count >> 11;
+    const std::string size = mb < 1024 ? std::to_string(mb) + " MB" : std::to_string(mb / 1024) + "." + std::to_string(mb % 1024 * 10 / 1024) + " GB";
+    settings.asked = 1; settingsChanged = true;
+    uint32_t most = disks::MOST;
+    if (p.count > disks::SIXTEEN) {
+        const int k = ask("There's " + size + " free on this card", "Get it ready for your files? Pocket, FreeDOS and Windows can use all of it. MS-DOS can only see it if it's 2 GB or less.", "All of it", "Only 2 GB", 0);
+        if (k < 0) return;
+        if (k == 1) most = disks::SIXTEEN;
+    } else if (ask("There's " + size + " free on this card", "Get it ready for your files? What you have already moves there, and Pocket keeps a small part to itself.", "Yes", "Not now", 0) != 0) return;
+    fill(0, 0, W, H, 0);
+    for (int i = 0; i < 2; i++) { const char* t = i ? "It may take a few minutes. Leave the card in." : "Getting the card ready\u2026"; ui::text((W - width(t, i ? SMALL : BOLD)) / 2, 96 + i * 30, t, i ? SMALL : BOLD); }
+    keepSettings();
+    if (!disks::divide(card, pocketPart, sector, hw::cardSectors(), most, now().dos)) ask("That didn't work", "The card is as it was, with everything still on it.", "OK");
+    findCard();
+}
+
 void open(int n) {
     for (;;) {
         if (n < ALL) chosen = n;
-        if ((n == NOTES || n == MAIL || n == WORDS || n == SHEET || n == DIARY || n == PEOPLE || n == PC || n == WEB || n == TERM || n == BASIC || n == SERVER_PAGE) && !card.ready()) {
+        if ((n == NOTES || n == MAIL || n == WORDS || n == SHEET || n == DIARY || n == PEOPLE || n == PC || n == WEB || n == TERM || n == BASIC || n == SERVER_PAGE || n == SPACE_PAGE) && !card.ready()) {
             findCard();
             if (!card.ready()) { ask(std::string(n >= ALL ? "This" : NAMES[n]) + (n == PEOPLE || n == NOTES ? " need a card" : " needs a card"), "Put a CompactFlash card in and try again.", "OK"); draw(); return; }
         }
@@ -332,19 +364,27 @@ void open(int n) {
             case MAIL: then = mail(card); break;
             case PEOPLE: then = contacts(card); break;
             case SUMS: then = sums(); break;
-            case PC: extras(); dos(); findCard(); break;
+            case PC: extras(); dos(own(), card); findCard(); break;
             case BUTTONS: then = buttons(); break;
             case WEB: then = web(card); break;
             case TERM: then = terminal(card); break;
-            case BASIC: then = bbc(card); break;
+            case BASIC: {                            // its Caps Lock is its own
+                const bool was = caps;
+                caps = settings.basicCaps;
+                then = bbc(card);
+                if (caps != bool(settings.basicCaps)) { settings.basicCaps = caps; settingsChanged = true; }
+                caps = was;
+                break;
+            }
             case SET_UP: {
-                static const Item I[] = {{"What the printed buttons do", BUTTONS + 1}, {"Clock", CLOCK_PAGE + 1}, {"Pen, if taps miss", PEN_PAGE + 1}, {"Web server", SERVER_PAGE + 1}};
-                const int k = menu(I, 4).key;
+                static const Item I[] = {{"What the printed buttons do", BUTTONS + 1}, {"Clock", CLOCK_PAGE + 1}, {"Pen, if taps miss", PEN_PAGE + 1}, {"Web server", SERVER_PAGE + 1}, {"The card's free space", SPACE_PAGE + 1}};
+                const int k = menu(I, 5).key;
                 if (isGo(k)) then = k; else if (k) { n = k - 1; continue; }
                 break;
             }
             case CLOCK_PAGE: setTheClock(); break;
             case PEN_PAGE: setUpPen(); break;
+            case SPACE_PAGE: useSpace(true); break;
             default: then = web(card, true);
         }
         keepSettings();
@@ -370,6 +410,8 @@ int main() {
     draw();
     // Some versions of EPOC count from somewhere else, and a flat backup battery means starting again.
     if (const int y = now().year; y < FIRST_YEAR || y > LAST_YEAR) { open(CLOCK_PAGE); chosen = 0; draw(); }
+    useSpace(false);
+    settle(); draw();
     for (;;) {
         const Event e = wait();
         const int was = chosen;

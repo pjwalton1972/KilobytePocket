@@ -25,7 +25,12 @@ struct Modem : WifiModem {
     uint8_t give() override { uint8_t b = WifiModem::give(); if (noise && rand() % noise == 0) { if (rand() & 1 && WifiModem::ready()) b = WifiModem::give(); else b ^= uint8_t(1 << rand() % 8); } say('<', b); return b; }
 };
 
-static std::vector<uint8_t> slurp(const char* p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
+static std::vector<uint8_t> slurp(const char* p) {
+    std::ifstream f(p, std::ios::binary | std::ios::ate);
+    std::vector<uint8_t> d(f ? size_t(f.tellg()) : 0);
+    f.seekg(0); f.read(reinterpret_cast<char*>(d.data()), long(d.size()));
+    return d;
+}
 
 int main(int argc, char** argv) {
     auto j = std::make_unique<Psion5mx>();

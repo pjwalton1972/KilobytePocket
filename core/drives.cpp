@@ -20,13 +20,17 @@ std::vector<uint8_t> internal(const std::vector<uint8_t>& freedos, std::string& 
     return pcdisk::makeHardDisk(10, files, "INTERNAL", err);
 }
 
-std::vector<uint8_t> pocket(const std::vector<uint8_t>& freedos, std::vector<pcdisk::File> files, int sizeMB, std::string& err) {
-    std::vector<pcdisk::File> from;
+std::vector<uint8_t> pocket(const std::vector<uint8_t>& freedos, std::vector<pcdisk::File> files, int sizeMB, std::string& err, int filesMB) {
+    std::vector<pcdisk::File> from, start;
     if (!pcdisk::listFiles(freedos, from, true)) { err = "The FreeDOS disk is damaged"; return {}; }
     for (auto& f : from) if (f.path == "KERNEL.SYS" || f.path == "COMMAND.COM") files.push_back(f);
     files.push_back({"CONFIG.SYS", text("SWITCHES=/F\r\nVERSION=5.0\r\nLASTDRIVE=Z\r\nFILES=40\r\nBUFFERS=20\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n")});
-    files.push_back({"AUTOEXEC.BAT", text("@ECHO OFF\r\nPROMPT $P$G\r\nPATH C:\\\r\nECHO DOS on a Psion Series 5mx, from Kilobyte Pocket\r\nECHO Menu and a number: F1 to F10. Fn and Esc: off. Menu and Esc: home.\r\nECHO.\r\n")});
-    return pcdisk::makeHardDisk(sizeMB, files, "POCKET", err);
+    files.push_back({"AUTOEXEC.BAT", text("@ECHO OFF\r\nPROMPT $P$G\r\nPATH C:\\\r\nECHO DOS on a Psion Series 5mx, from Kilobyte Pocket\r\nECHO Menu and a number: F1 to F10. Menu and Enter: disks. Menu and Esc: home.\r\nECHO.\r\n")});
+    std::vector<uint8_t> d = pcdisk::makeHardDisk(sizeMB, files, "POCKET", err);
+    if (d.empty() || !filesMB) return d;
+    for (auto& f : files) if (f.path == "COMMAND.COM" || f.path == "CONFIG.SYS" || f.path == "AUTOEXEC.BAT") start.push_back(f);
+    if (!pcdisk::addPart(d, filesMB, start, "FILES", err)) return {};
+    return d;
 }
 
 std::vector<uint8_t> card(const std::vector<pcdisk::File>& files, std::string& err) {

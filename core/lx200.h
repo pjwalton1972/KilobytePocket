@@ -59,7 +59,12 @@ public:
 protected:
     // For a machine with real drives: a sector to or from disk n, if its Disk says it's outside.
     virtual bool driveSector(int n, uint32_t at, uint8_t* p, bool write) { (void)n; (void)at; (void)p; (void)write; return false; }
-    bool geometry(int n, const uint8_t* mbr, size_t size);
+    bool geometry(int n, const uint8_t* mbr, uint32_t sectors);
+    struct Disk;
+    static bool floppy(Disk& d, uint32_t sectors);   // the shape of one that size
+    virtual bool boot();
+    bool bootFrom(int n);
+    virtual const char* nothing() const { return "\r\nThere is nothing to start on the internal drive or the card.\r\n"; }
     I8088 cpu;
 #ifdef I8088_FLAT
     alignas(4096) uint8_t space[0x110000];           // and what's past the end, which there's no time to check for
@@ -79,7 +84,8 @@ protected:
         std::vector<uint8_t> data;
         uint32_t outside = 0;                        // or it's elsewhere, and has this many sectors
         bool there() const { return outside || !data.empty(); }
-        size_t size() const { return outside ? size_t(outside) * 512 : data.size(); }
+        bool plain = false;                          // outside, but can be formatted
+        uint32_t sectors() const { return outside ? outside : uint32_t(data.size() / 512); }
         int cyls = 0, heads = 0, spt = 0;
         bool dirty = false;
     } disks[3];
@@ -155,7 +161,6 @@ protected:
     void keyInterrupt();
     void keyService();
     void clockService();
-    bool boot();
     uint8_t ah() const { return uint8_t(cpu.r[I8088::AX] >> 8); }
     uint8_t al() const { return uint8_t(cpu.r[I8088::AX]); }
     void setAh(uint8_t v) { cpu.setR8(4, v); }

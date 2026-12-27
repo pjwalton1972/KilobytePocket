@@ -231,6 +231,8 @@ class MainActivity : Activity() {
             val image = assets.open("pocket5mx.img").use { it.readBytes() }
             if (!folders.rom.exists() || !folders.rom.readBytes().contentEquals(image)) folders.rom.writeBytes(image)
             val first = folders.pocketCard
+            // They used to be 16 MB. Pocket offers to use what's new.
+            if (first.length() in 1L..(20L shl 20)) java.io.RandomAccessFile(first, "rw").use { it.setLength(first.length() + (64L shl 20)) }
             if (!first.exists()) {
                 check(Native.makePocketCard(assets.open("freedos.img").use { it.readBytes() }, first.path))
                 if (prefs.getString(cardKey, null) == null) prefs.edit().putString(cardKey, first.path).apply()
@@ -238,7 +240,7 @@ class MainActivity : Activity() {
         }.isSuccess
         if (!ok) {
             panelBack = { setMachine(Machine.LX200) }
-            showPanel("There's no room for its card", "It needs 20 MB in ${folders.root}", listOf(Row("Go back to the HP 200LX") { setMachine(Machine.LX200) }))
+            showPanel("There's no room for its card", "It needs 80 MB in ${folders.root}", listOf(Row("Go back to the HP 200LX") { setMachine(Machine.LX200) }))
         }
         return ok
     }

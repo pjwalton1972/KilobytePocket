@@ -48,6 +48,7 @@ void poll();                                         // for something long: keys
 void active();                                       // something's going on, so it isn't being left alone
 void looked();                                       // as poll does, for whoever's already seen the tick
 void idle(bool alone);                               // for something that never waits, every tick: switches off if it's been asked to, or left alone
+extern bool caps;                                    // Caps Lock: Fn and Tab
 void settle();                                       // forgets keys that are down
 
 struct Pen { int32_t x0, y0, xs, ys; };              // dots = (panel - x0) * xs / 65536
@@ -61,7 +62,7 @@ extern const char* const MONTHS[12];
 
 // The icons: Menu, Cut, Infrared, + and - down the left, and then System to Extras along the bottom. Kept on the card.
 constexpr int ICONS = 14;
-struct Settings { uint8_t icon[ICONS]; uint8_t size, spelling; };               // which Key, from GO_HOME: or 255 for nothing. size: of Notes' text. spelling: whether Words shows mistakes
+struct Settings { uint8_t icon[ICONS]; uint8_t size, spelling, basicCaps, asked; };               // which Key, from GO_HOME: or 255 for nothing. size: of Notes' text. spelling: whether Words shows mistakes. basicCaps: BASIC's Caps Lock. asked: about the card's free space
 extern Settings settings;
 extern bool settingsChanged;
 extern const uint8_t USUAL[ICONS];

@@ -26,7 +26,7 @@ const uint8_t CIS[] = {
 }
 
 bool CfCard::insert(std::vector<uint8_t> disk, uint64_t which) {
-    if (disk.size() < 1 << 20 || disk.size() % 512 || disk.size() > (2u << 30)) return false;
+    if (disk.size() < 1 << 20 || disk.size() % 512 || uint64_t(disk.size()) > uint64_t(8) << 30) return false;
     image = std::move(disk);
     id = which;
     dirty = false;

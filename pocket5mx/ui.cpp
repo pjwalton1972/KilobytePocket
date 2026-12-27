@@ -170,7 +170,20 @@ int queued = 0;
 
 void push(const Event& e) { if (queued < 32) waiting[queued++] = e; }
 
-int meaning(int code, bool shift, bool fn) {
+// There's no light for it, so it says so for a moment, over whatever's there.
+void changeCaps() {
+    constexpr int WIDE = 160, TALL = 34, X = (W - WIDE) / 2, Y = (H - TALL) / 2;
+    static uint8_t under[TALL * size_t(hw::LINE)];
+    caps = !caps;
+    memcpy(under, hw::screen + Y * hw::LINE, sizeof under);
+    const char* s = caps ? "Caps Lock on" : "Caps Lock off";
+    fill(X, Y, WIDE, TALL, 0); frame(X, Y, WIDE, TALL, 3); frame(X + 1, Y + 1, WIDE - 2, TALL - 2, 3);
+    text(X + (WIDE - width(s, BOLD)) / 2, Y + 6, s, BOLD);
+    for (const uint32_t t = hw::ticks(); hw::ticks() - t < hw::TIMER / 2;) hw::rest();
+    memcpy(hw::screen + Y * hw::LINE, under, sizeof under);
+}
+
+int meaning(int code, bool shift, bool fn, bool ctrl) {
     static const char32_t PLAIN[64] = {
         '6', '5', '4', '3', '2', '1', 0, 0,   '\'', BACK, '0', '9', '8', '7', 0, 0,
         'y', 't', 'r', 'e', 'w', 'q', ESC, 0,   ENTER, 'l', 'p', 'o', 'i', 'u', 0, 0,
@@ -190,7 +203,7 @@ int meaning(int code, bool shift, bool fn) {
     if (shift && code == 0x51) return '?';
     if (shift && code == 0x72) return '/';
     const char32_t c = PLAIN[at];
-    return int(shift && c >= 'a' && c <= 'z' ? c - 32 : c);
+    return int(shift != (caps && !ctrl) && c >= 'a' && c <= 'z' ? c - 32 : c);
 }
 
 void pressed(int code) {
@@ -199,7 +212,8 @@ void pressed(int code) {
     e.shift = held[7] & 0x40 || held[6] & 0x40;
     e.ctrl = held[4] & 0x40;
     if (fn && code == 0x26) { quiet = OFF_AFTER * 2; return; }
-    e.key = meaning(code, e.shift, fn);
+    if (fn && code == 0x45) { changeCaps(); again = 0; return; }
+    e.key = meaning(code, e.shift, fn, e.ctrl);
     if (e.key) push(e);
 }
 
@@ -300,6 +314,7 @@ bool rawTap(int& x, int& y) {
 }
 
 Settings settings = {};
+bool caps = false;
 bool settingsChanged = false;
 #define USE(k) uint8_t((k) - GO_HOME)
 const uint8_t USUAL[ICONS] = {USE(DO_MENU), USE(DO_CLIP), USE(GO_WEB), USE(DO_BIGGER), USE(DO_SMALLER),
@@ -399,11 +414,22 @@ Event clipMenu() {
 }
 
 int ask(std::string_view title, std::string_view body, const char* yes, const char* no, int start) {
-    const int bw = std::max({110, width(yes) + 24, no ? width(no) + 24 : 0}), w = std::max({300, bw * 2 + 50, width(title, BOLD) + 40, width(body) + 40}), h = 112, x = (W - w) / 2, y = (H - h) / 2;
+    const int bw = std::max({110, width(yes) + 24, no ? width(no) + 24 : 0}), most = W - 100;
+    std::vector<std::string_view> lines;
+    for (std::string_view left = body; ;) {          // as many lines as it needs
+        size_t cut = left.size();
+        while (width(left.substr(0, cut)) > most) { const size_t s = left.rfind(' ', cut - 1); if (s == std::string_view::npos || !s) break; cut = s; }
+        lines.push_back(left.substr(0, cut));
+        if (cut >= left.size()) break;
+        left.remove_prefix(cut + 1);
+    }
+    int wide = 0;
+    for (auto l : lines) wide = std::max(wide, width(l));
+    const int w = std::max({300, bw * 2 + 50, width(title, BOLD) + 40, wide + 40}), h = 90 + int(lines.size()) * 22, x = (W - w) / 2, y = (H - h) / 2;
     fill(x + 4, y + 4, w, h, 2);
     fill(x, y, w, h, 0); frame(x, y, w, h, 3); frame(x + 1, y + 1, w - 2, h - 2, 3);
     text(x + 18, y + 12, title, BOLD);
-    text(x + 18, y + 38, body);
+    for (size_t i = 0; i < lines.size(); i++) text(x + 18, y + 38 + int(i) * 22, lines[i]);
     const int by = y + h - 36, x1 = x + w - 18 - bw, x0 = no ? x1 - bw - 10 : x1;
     int on = no ? start : 0;
     auto button = [&](int i) {

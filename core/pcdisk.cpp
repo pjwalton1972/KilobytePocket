@@ -324,47 +324,55 @@ std::vector<uint8_t> makeFloppy(size_t bytes, const std::vector<File>& files, co
     return img;
 }
 
-std::vector<uint8_t> makeHardDisk(int sizeMB, const std::vector<File>& files, const std::string& label, std::string& err, bool longNames) {
-    if (sizeMB < 10 || sizeMB > 500) { err = "Hard disks can be 10 to 500 MB"; return {}; }
-    const int heads = 16, spt = 63;
-    uint32_t cyls = uint32_t((uint64_t(sizeMB) * 1024 * 1024) / (512u * heads * spt));
-    uint32_t total = cyls * heads * spt;
-    std::vector<uint8_t> img(size_t(total) * 512, 0);
-    // MBR with one active partition from track 1 to the end
-    memcpy(img.data(), PC_MBR, sizeof PC_MBR);
-    uint32_t start = spt, count = total - spt;
-    uint8_t* e = &img[0x1BE];
-    e[0] = 0x80;
-    e[1] = 1; e[2] = 1; e[3] = 0;                                   // CHS start: cyl 0, head 1, sector 1
+// Makes a part of a disk from start to its end.
+static bool makePart(std::vector<uint8_t>& img, int n, uint32_t start, const std::vector<File>& files, const std::string& label, std::string& err, bool longNames) {
+    const uint32_t heads = 16, spt = 63, end = uint32_t(img.size() / 512) - 1, count = end + 1 - start;
+    uint8_t* e = &img[size_t(0x1BE + n * 16)];
+    auto place = [&](uint8_t* p, uint32_t at) { const uint32_t c = at / (heads * spt); p[0] = uint8_t(at / spt % heads); p[1] = uint8_t((at % spt + 1) | (c >> 2 & 0xC0)); p[2] = uint8_t(c); };
+    e[0] = n ? 0 : 0x80;
+    place(e + 1, start);
     e[4] = count < 65536 ? 0x04 : 0x06;
-    uint32_t lastCyl = cyls - 1;
-    e[5] = uint8_t(heads - 1);
-    e[6] = uint8_t(spt | ((lastCyl >> 2) & 0xC0));
-    e[7] = uint8_t(lastCyl);
+    place(e + 5, end);
     put32(e + 8, start);
     put32(e + 12, count);
-    img[510] = 0x55; img[511] = 0xAA;
     Volume v{};
     v.base = img.data() + size_t(start) * 512;
     v.sectors = count;
-    v.reserved = 1; v.fats = 2; v.rootEntries = 512; v.spt = spt; v.heads = heads;
+    v.reserved = 1; v.fats = 2; v.rootEntries = 512; v.spt = int(spt); v.heads = int(heads);
     v.hidden = start; v.media = 0xF8; v.fat16 = true;
     v.spc = 4;
     while (count / v.spc > 65000) v.spc *= 2;
     uint32_t clusters = count / v.spc;
     v.spf = int((clusters + 2) * 2 / 512 + 1);
-    if (!format(v, files, label, true, err, longNames)) return {};
+    return format(v, files, label, true, err, longNames);
+}
+
+std::vector<uint8_t> makeHardDisk(int sizeMB, const std::vector<File>& files, const std::string& label, std::string& err, bool longNames) {
+    if (sizeMB < 10 || sizeMB > 500) { err = "Hard disks can be 10 to 500 MB"; return {}; }
+    const size_t track = 63 * 512, cylinder = 16 * track;
+    std::vector<uint8_t> img(size_t(sizeMB) * 1024 * 1024 / cylinder * cylinder, 0);
+    // MBR with one active partition from track 1 to the end
+    memcpy(img.data(), PC_MBR, sizeof PC_MBR);
+    img[510] = 0x55; img[511] = 0xAA;
+    if (!makePart(img, 0, 63, files, label, err, longNames)) return {};
     return img;
+}
+
+bool addPart(std::vector<uint8_t>& img, int sizeMB, const std::vector<File>& files, const std::string& label, std::string& err) {
+    const uint32_t start = uint32_t((img.size() / 512 + 2047) / 2048 * 2048);
+    if (sizeMB < 10 || img.size() < 512 || img[0x1BE + 16 + 4]) { err = "It can't have another part"; return false; }
+    img.resize(size_t(start) * 512 + (size_t(sizeMB) << 20), 0);
+    return makePart(img, 1, start, files, label, err, true);
 }
 
 bool listFiles(const std::vector<uint8_t>& image, std::vector<File>& out, bool withData, bool longNames) {
     if (image.size() < 1024) return false;
     size_t base = 0;
-    // A hard disk: find the first FAT partition
+    // A hard disk: find the first FAT partition, or the last if the first is only Pocket's own (pocket5mx/disks.h)
     if (image[510] == 0x55 && image[511] == 0xAA && !(image[0] == 0xEB || image[0] == 0xE9)) {
         for (int p = 0; p < 4; p++) {
             const uint8_t* e = &image[0x1BE + p * 16];
-            if (e[4] == 0x01 || e[4] == 0x04 || e[4] == 0x06 || e[4] == 0x0E) { base = size_t(get32(e + 8)) * 512; break; }
+            if (e[4] == 0x01 || e[4] == 0x04 || e[4] == 0x06 || e[4] == 0x0E) { base = size_t(get32(e + 8)) * 512; if (base + 512 > image.size() || memcmp(&image[base + 43], "POCKET     ", 11)) break; }
         }
     }
     if (base + 512 > image.size()) return false;

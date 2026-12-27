@@ -487,7 +487,7 @@ private:
 
     // ------------------------------------------------ the menu
 
-    enum { RUN_IT = 0x130000, STOP_IT, EDIT_IT, OPEN_IT, SAVE_IT, NEW_IT, TURN, BIG, SMALL_ };
+    enum { RUN_IT = 0x130000, STOP_IT, EDIT_IT, OPEN_IT, SAVE_IT, NEW_IT, TURN, LOCK, BIG, SMALL_ };
     void menuHere() {
         std::vector<Item> I;
         const bool still = atPrompt && !muted;
@@ -496,6 +496,7 @@ private:
         I.push_back({"Copy the screen's words", 'c', true});
         I.push_back({vdu.light() ? "White on black" : "Black on white", TURN});
         if (still) I.push_back(vdu.columns() > 40 ? Item{"Bigger letters", BIG} : Item{"Smaller letters", SMALL_});
+        I.push_back({caps ? "Caps Lock off (Fn Tab)" : "Caps Lock on (Fn Tab)", LOCK});
         I.push_back({"Home", GO_HOME});
         const Event e = menu(I.data(), int(I.size()));
         last = hw::ticks();
@@ -505,6 +506,7 @@ private:
             case EDIT_IT: type("EDIT\r"); break;
             case BIG: type("MODE 49\r"); break;
             case SMALL_: type("MODE 26\r"); break;
+            case LOCK: caps = !caps; break;
             case TURN: vdu.paper(!vdu.light()); break;
             case NEW_IT: { uint32_t at; if (program(at) <= 2 || ask("Start a new program?", "The one that's here goes, unless it's been saved.", "New", "Keep it") == 0) type("NEW\r"); break; }
             case OPEN_IT: { FilePlace p; std::string note; int to = 0; if (chooseFile(card, USE, p, to, note) == Chosen::OPEN) { place = p; type("LOAD \"" + p.folder + "/" + p.name + "\"\r"); } else if (to && to != GO_BASIC && to != GO_HOME) { go = to; leaving = 1; } break; }

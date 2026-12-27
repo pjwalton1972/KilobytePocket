@@ -97,6 +97,13 @@ add_test(NAME apps COMMAND apps card16.img 40000)
 set_tests_properties(apps PROPERTIES ENVIRONMENT PAGES=pages.bin)
 add_test(NAME makecard COMMAND makecard ${CMAKE_SOURCE_DIR}/assets/freedos.img ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE 16 card16.img)
 add_test(NAME fat COMMAND fat card16.img card16.out)
+add_executable(disks tests/disks.cpp pocket5mx/disks.cpp pocket5mx/fat.cpp)
+add_test(NAME makecards COMMAND makecard ${CMAKE_SOURCE_DIR}/assets/freedos.img ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE 10+22 cards.img)
+add_test(NAME disks COMMAND disks card16.img)
+# DOS starts from Pocket's part of the card, and sees only the other.
+add_test(NAME dos5mx COMMAND psion - image cards.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 360 210 run 900
+    type "MD HERE\nECHO IT WORKS>C:\\HERE\\A.TXT\n" run 300 files)
+set_tests_properties(dos5mx PROPERTIES PASS_REGULAR_EXPRESSION "HERE/A.TXT")
 add_executable(vdu tests/vdu.cpp pocket5mx/vdu.cpp)
 add_test(NAME vdu COMMAND vdu)
 add_test(NAME basic COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 210 210 run 100
@@ -113,8 +120,8 @@ add_test(NAME vcard COMMAND cards5mx)
 add_executable(work tests/work.cpp pocket5mx/work.cpp)
 add_test(NAME sums COMMAND work)
 add_test(NAME pocket COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 colour 330 5 101410 colour 470 100 99AA88 key 0x30 run 30 type "Hello" run 300 colour 2 30 101410 eject)
-set_tests_properties(makecard PROPERTIES FIXTURES_SETUP card16)
-set_tests_properties(fat post pocket basic PROPERTIES FIXTURES_REQUIRED card16)
+set_tests_properties(makecard makecards PROPERTIES FIXTURES_SETUP card16)
+set_tests_properties(fat disks dos5mx post pocket basic PROPERTIES FIXTURES_REQUIRED card16)
 set_tests_properties(apps PROPERTIES FIXTURES_REQUIRED "card16;pages")
 
 # The 5mx's pretend WiFi modem.

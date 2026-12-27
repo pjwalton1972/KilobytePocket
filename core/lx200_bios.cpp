@@ -58,7 +58,7 @@ void Lx200::service(int n) {
         case 15: packetService(); break;
         case 12: if (boot()) return; break;
         case 13:
-            for (const char* s = "\r\nThere is nothing to start on the internal drive or the card.\r\n"; *s; s++) teletype(uint8_t(*s), 0, 7, false);
+            for (const char* s = nothing(); *s; s++) teletype(uint8_t(*s), 0, 7, false);
             waited = true;
             break;
     }
@@ -425,24 +425,27 @@ bool Lx200::setDisk(int n, std::vector<uint8_t> image) {
     d.data = std::move(image);
     const size_t size = d.data.size();
     if (n == CARD) {
-        static const struct { size_t size; int c, h, s; } SIZES[] = {
-            {163840, 40, 1, 8}, {184320, 40, 1, 9}, {327680, 40, 2, 8}, {368640, 40, 2, 9},
-            {737280, 80, 2, 9}, {1228800, 80, 2, 15}, {1474560, 80, 2, 18}, {2949120, 80, 2, 36}};
-        for (auto& s : SIZES) if (s.size == size) { d.cyls = s.c; d.heads = s.h; d.spt = s.s; }
-        if (!d.cyls) return false;
+        if (size % 512 || !floppy(d, uint32_t(size / 512))) return false;
         cardChanged = true;
     } else {
         if (!isHardDisk(d.data)) return false;
         disks[n] = Disk();
-        if (!geometry(n, d.data.data(), size)) return false;
+        if (!geometry(n, d.data.data(), uint32_t(size / 512))) return false;
         d.cyls = disks[n].cyls; d.heads = disks[n].heads; d.spt = disks[n].spt;
     }
     disks[n] = std::move(d);
     return true;
 }
 
+bool Lx200::floppy(Disk& d, uint32_t sectors) {
+    static const struct { uint32_t size; int c, h, s; } SIZES[] = {
+        {320, 40, 1, 8}, {360, 40, 1, 9}, {640, 40, 2, 8}, {720, 40, 2, 9}, {1440, 80, 2, 9}, {2400, 80, 2, 15}, {2880, 80, 2, 18}, {5760, 80, 2, 36}};
+    for (auto& s : SIZES) if (s.size == sectors) { d.cyls = s.c; d.heads = s.h; d.spt = s.s; return true; }
+    return false;
+}
+
 // The shape that a hard disk's partitions were made for.
-bool Lx200::geometry(int n, const uint8_t* mbr, size_t size) {
+bool Lx200::geometry(int n, const uint8_t* mbr, uint32_t sectors) {
     Disk& d = disks[n];
     d.spt = 0;
     for (int i = 0; i < 4 && !d.spt; i++) {
@@ -450,7 +453,7 @@ bool Lx200::geometry(int n, const uint8_t* mbr, size_t size) {
         if (e[4] && (e[6] & 63)) { d.heads = e[5] + 1; d.spt = e[6] & 63; }
     }
     if (!d.spt) return false;
-    d.cyls = int(std::min<size_t>(1024, size / (size_t(d.heads) * size_t(d.spt) * 512)));
+    d.cyls = int(std::min<uint32_t>(1024, sectors / uint32_t(d.heads * d.spt)));
     return true;
 }
 
@@ -475,19 +478,19 @@ void Lx200::diskService() {
             if (n == CARD && cardChanged) { cardChanged = false; setAl(0); done(0x06); return; }
             const int cyl = cpu.r8(5) | (cpu.r8(1) & 0xC0) << 2, sector = cpu.r8(1) & 63, head = cpu.r8(6), count = al();
             if (!sector || sector > d.spt || head >= d.heads || cyl >= d.cyls) { setAl(0); done(0x04); return; }
-            size_t at = size_t((cyl * d.heads + head) * d.spt + sector - 1) * 512;
+            uint32_t at = uint32_t((cyl * d.heads + head) * d.spt + sector - 1);
             int k = 0;
             if (d.outside) {
-                for (; k < count && at + 512 <= d.size(); k++, at += 512) {
+                for (; k < count && at < d.outside; k++, at++) {
                     uint8_t b[512];
                     if (fn == 3) for (int i = 0; i < 512; i++) b[i] = read(cpu.linear(I8088::ES, uint16_t(r[I8088::BX] + k * 512 + i)));
-                    if (fn != 4 && !driveSector(n, uint32_t(at / 512), b, fn == 3)) break;
+                    if (fn != 4 && !driveSector(n, at, b, fn == 3)) break;
                     if (fn == 2) for (int i = 0; i < 512; i++) write(cpu.linear(I8088::ES, uint16_t(r[I8088::BX] + k * 512 + i)), b[i]);
                 }
-            } else for (; k < count && at + 512 <= d.data.size(); k++, at += 512) for (int i = 0; i < 512; i++) {
+            } else for (; k < count && at < d.sectors(); k++, at++) for (int i = 0; i < 512; i++) {
                 const uint32_t a = cpu.linear(I8088::ES, uint16_t(r[I8088::BX] + k * 512 + i));
-                if (fn == 2) write(a, d.data[at + size_t(i)]);
-                else if (fn == 3) d.data[at + size_t(i)] = read(a);
+                if (fn == 2) write(a, d.data[size_t(at) * 512 + size_t(i)]);
+                else if (fn == 3) d.data[size_t(at) * 512 + size_t(i)] = read(a);
             }
             if (fn == 3 && k) d.dirty = true;
             setAl(uint8_t(k));
@@ -496,9 +499,16 @@ void Lx200::diskService() {
         }
         case 0x05: {                                 // format a track: the sectors are always there, so blank them
             if (!there) { done(0x80); return; }
-            if (d.outside) { done(0x01); return; }
+            if (d.outside && !d.plain) { done(0x01); return; }
             const int cyl = cpu.r8(5) | (cpu.r8(1) & 0xC0) << 2, head = cpu.r8(6);
             if (head >= d.heads || cyl >= d.cyls) { done(0x04); return; }
+            if (d.outside) {
+                uint8_t b[512];
+                memset(b, 0xF6, 512);
+                for (int i = 0; i < d.spt; i++) if (!driveSector(n, uint32_t((cyl * d.heads + head) * d.spt + i), b, true)) { done(0x04); return; }
+                done(0);
+                return;
+            }
             memset(&d.data[size_t((cyl * d.heads + head) * d.spt) * 512], 0xF6, size_t(d.spt) * 512);
             d.dirty = true;
             done(0);
@@ -535,9 +545,11 @@ void Lx200::diskService() {
 }
 
 bool Lx200::boot() {
-    int n = INTERNAL;
-    uint8_t dl = 0x80;
-    if (!disks[n].there()) { n = CARD; dl = 0; }
+    return bootFrom(disks[INTERNAL].there() ? INTERNAL : CARD);
+}
+
+bool Lx200::bootFrom(int n) {
+    const uint8_t dl = n == CARD ? 0 : 0x80;
     uint8_t d[512];
     if (disks[n].outside) { if (!driveSector(n, 0, d, false)) return false; }
     else { if (disks[n].data.size() < 512) return false; memcpy(d, disks[n].data.data(), 512); }

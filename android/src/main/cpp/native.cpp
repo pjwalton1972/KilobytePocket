@@ -522,7 +522,7 @@ JNI(jboolean, makePocketCard)(JNIEnv* env, jobject, jbyteArray freedos, jstring 
     Bytes f(size_t(env->GetArrayLength(freedos)));
     env->GetByteArrayRegion(freedos, 0, jsize(f.size()), reinterpret_cast<jbyte*>(f.data()));
     std::string err;
-    const Bytes d = drives::pocket(f, {}, 16, err);
+    const Bytes d = drives::pocket(f, {{"POCKET.EXE", Bytes(1)}}, 10, err, 54);
     return !d.empty() && spit(text(env, out), d);
 }
 

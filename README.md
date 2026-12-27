@@ -257,7 +257,14 @@ DOS has a serial port, COM1, on the 5mx and on the 200LX in the app. Two things 
 It's made for the batteries. In the emulator the 5mx's processor is stopped for 99.9% of the time while you read, about 99% while you type and about 90%
 at DOS's prompt, and it switches itself off after three minutes alone. DOS runs a small test program about one and a half times as fast as a 200LX.
 
-DOS's C: is the real card, so it's guarded: FORMAT, FDISK and anything else that tries to write over how the card is laid out is refused, and can't write anything more until DOS is started again.
+Pocket has the first 10 MB of the card to itself, and your files have the rest. The first time it starts from a new card it offers to get the rest ready: FAT16, or
+FAT32 on cards over 2 GB, up to 8 GB. Cards from before there were two parts go on working as they were, and Pocket offers them the same if there's space left on them; *Set up* has it too.
+EPOC shows both, as D: and E:, or just Pocket's if the other is FAT32. DOS only sees the part with your files. That's guarded as well: FORMAT, FDISK and anything else that tries to write over how the card is laid out is refused, and can't write anything more until DOS is started again.
+
+**Your own DOS:** FreeDOS is what's there to begin with, with your files as C:. Menu and Enter, in DOS, has the rest. *New hard disk* makes a disk that's really a file in the card's DISKS folder, which can be
+formatted, divided and generally mistreated without harm to anything else. Put images of your DOS's floppies in the DISKS folder, start from the first, and change them from the
+same menu while it sets itself up. Then C: is that disk and D: is your files. *Which DOS* changes between them. Images made elsewhere work too. It should suit DOS up to 6.22, but it has only been tried with
+FreeDOS's own; Windows 95's needs a 386. MS-DOS and PC DOS can't see FAT32, so choose *Only 2 GB* when the card is made ready if you want D: in those.
 
 To put it on a real 5mx, write `Pocket card.img` to a CompactFlash card (this wipes the card), open the card on the Psion's
 System screen and tap `POCKET.EXE`. **It takes over the whole machine, so everything on the Psion's C: is lost**; copy what you
@@ -266,12 +273,12 @@ when EPOC sets it up. In the emulator that works with every Series 5mx, 5mx PRO 
 
 | | |
 |---|---|
-| Anywhere | Fn and Esc: off. The Menu key: a menu. The icons printed round the screen open things and more, and *Extras* is where to choose what each one does |
+| Anywhere | Fn and Esc: off. Fn and Tab: Caps Lock (BASIC remembers its own). The Menu key: a menu. The icons printed round the screen open things and more, and *Extras* is where to choose what each one does |
 | Notes | Ctrl+N new, Ctrl+D delete, Ctrl+A, C, X and V as usual, Shift and the arrows to select. The magnifying glasses change the size of the text |
 | Contacts | Type to find someone, by name, company or number. Enter changes them, Ctrl+N adds someone |
 | Calculator | Type a sum and press Enter: `12.50*3+20%`, `sqrt(2)`, `2 pi`, `sin 30`. Up brings one back, and `ans` is the last answer |
 | Diary | *Agenda*, printed under the screen, opens it. Type to add something: `10:30 Dentist` and `10:30-11:15 Dentist` both work. Enter opens a day or changes an entry, Ctrl+D deletes, Ctrl+T is today, and Fn with up and down is a week or a month |
-| DOS | Menu and a number: F1 to F10. Menu and Esc: home |
+| DOS | Menu and a number: F1 to F10. Menu and Enter: disks, floppies and other kinds of DOS. Menu and Esc: home |
 
 `pocket5mx/build.sh OUT` makes it all (with `arm-none-eabi-g++`), in `OUT.files`; add `app` to put it in the app as well. `build/psion - image CARD.img run 100
 start OUT 0x20000 run 60 ppm OUT.ppm` runs it with no window. `build/core86` compares its processor with the one the 200LX uses, a random instruction at a time.
