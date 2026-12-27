@@ -294,7 +294,7 @@ start OUT 0x20000 run 60 ppm OUT.ppm` runs it with no window. `build/core86` com
 
 ## Kilobyte Pocket Link
 
-For Windows, Mac and Linux (and Raspberry Pi): it joins a Psion that's running Pocket to your computer, by the serial cable or by WiFi. It looks after the files on it, and gets it web pages and email.
+For Windows, Mac, Linux (and Raspberry Pi) and Android phones: it joins a Psion that's running Pocket to your computer or phone, by the serial cable or by WiFi. It looks after the files on it, and gets it web pages and email.
 [Download it here](https://github.com/pjwalton1972/KilobytePocket/releases/tag/link). Drag files and folders in, save what's on the Psion to *Downloads*, rename, delete, and set its clock.
 
 - **By cable:** choose the port in Link, then *Link* and *Cable* on the Psion. There's nothing to set up, and it pairs them for WiFi too.
@@ -304,9 +304,10 @@ For Windows, Mac and Linux (and Raspberry Pi): it joins a Psion that's running P
 - What passes between them is encrypted, and only Psions that are paired can connect. A file on the card is only replaced once all of the new one has arrived and been checked.
 - It uses Chrome, Edge or Chromium for its window, or a page in whatever browser there is. Web pages for the Psion do need one of those three.
 - On a Mac, the first time, it has to be allowed in *System Settings, Privacy & Security*, as it isn't signed yet. Windows may ask too: *More info*, then *Run anyway*.
+- **On an Android phone** (9 or later) it's an app, which carries on in the background, with a notification, until you choose *Quit*. For the cable it needs a USB serial adapter: FTDI, CP210x, PL2303, CH340 and most others will do. *Web* and *Email* then go by the phone's WiFi or mobile network, so there's no need for a WiFi modem. A WiFi modem can join the phone's hotspot instead. Web pages use the phone's own browser parts (Android System WebView), which keep one Psion's cookies at a time. Files from the Psion go in *Download/Kilobyte Pocket*.
 - On Linux, if the port isn't allowed: `sudo usermod -aG dialout $USER`, then log out and in.
 
-It's in `link/`, in Go, with nothing to fetch: `cd link && go build`. It has been tried with the emulated 5mx, by an emulated cable and modem, and **not with real ones yet**.
+It's in `link/`, in Go, with nothing to fetch: `cd link && go build`. The Android app is made with `sh link/packaging/android.sh VERSION NDK` and then `./gradlew :link:assembleRelease`. It has all been tried with the emulated 5mx, by an emulated cable and modem, and **not with real ones yet**. The Android app has only been tried in Android's emulator, by WiFi: there's nowhere to plug an adapter in there.
 
 ## Computers to come
 
