@@ -9,8 +9,8 @@
 #include "hardware.h"
 #include "menus.h"
 #include "screen.h"
+#include "pascal/letters.h"
 #include "pascal/runtime.h"
-#include "../core/font8x8.inc"
 #include <algorithm>
 #include <cstring>
 #include <memory>
@@ -53,17 +53,26 @@ public:
     explicit Outside(Fat& f) : card(f) {}
     int go = 0;
     bool stopped = false;
+    // While it's being looked at a line at a time, what's looking covers its screen.
+    bool (*pausing)(void*, const pascal::Place&) = nullptr; void* who = nullptr;
+    bool covered = false;
+    bool line(const pascal::Place& p) override { if (!pausing) return true; const bool on = pausing(who, p); if (!on) stopped = true; return on; }
+    void uncover() { if (covered) { covered = false; all(); } }
+    bool itsOwn() const { return own; }
 
     // PC colours, as how dark they are here. Nothing's as white as the paper, so that's what black is.
     static int shade(int c) { static const uint8_t S[16] = {0, 1, 2, 2, 2, 2, 2, 3, 2, 2, 3, 3, 3, 3, 3, 3}; return S[c & 15]; }
     void draw(bool cursor = false) {
+        if (own || covered) return;
+        if (canvas) { picture(); pictured = true; return; }
+        if (pictured) { pictured = false; fill(0, 0, W, H, 0); screen.changed = (1u << 25) - 1; }
         if (y != screen.y || x != screen.x || cursor != shown) screen.changed |= (y < 25 ? 1u << y : 0) | 1u << screen.y;
         for (int j = 0; j < 25; j++) if (screen.changed >> j & 1) row(j);
         screen.changed = 0;
         x = screen.x; y = screen.y; shown = cursor;
         if (cursor) fill(x * 8, TOP + y * TALL + 7, 8, 2, 3);
     }
-    void all() { fill(0, 0, W, H, 0); screen.changed = (1u << 25) - 1; draw(); }
+    void all() { fill(0, 0, W, H, 0); if (canvas) { canvas->from = 0; canvas->to = H; } screen.changed = (1u << 25) - 1; draw(); }
 
     int key() override {
         uint32_t flash = hw::ticks();
@@ -72,6 +81,7 @@ public:
         for (;;) {
             if (leaving()) return -1;
             if (!keys.empty()) { const int c = uint8_t(keys[0]); keys.erase(0, 1); return c; }
+            uncover();
             draw(on);
             static uint32_t due;
             due = flash + hw::TIMER * 9 / 20;
@@ -101,14 +111,16 @@ public:
         for (;;) { const Event e = ui::wait(); if (e.kind == Event::DATA) break; event(e); if (leaving()) break; }
         ui::watch = nullptr;
         beats++;
+        if (!covered) coveredFor = 0; else if (++coveredFor > 20) uncover();
         if (!(beats & 63) && alarms::due()) alarms::attend();
-        if (screen.changed && ++since >= 4) { since = 0; draw(); }
+        if ((screen.changed || (canvas && canvas->to > canvas->from)) && ++since >= 4) { since = 0; draw(); }
         ui::idle(false);
     }
 
     uint32_t thousandths() override { const uint32_t t = hw::ticks(); passed += t - last; last = t; return uint32_t(passed / (hw::TIMER / 1000)); }
     void pause(uint32_t ms) override {
         const uint32_t end = thousandths() + ms;
+        if (ms > 100) uncover();
         draw();
         while (int32_t(end - thousandths()) > 0 && !leaving()) {
             if (int32_t(end - thousandths()) > 20) hw::rest();
@@ -130,8 +142,8 @@ private:
     static constexpr int TALL = 9, TOP = 7;
     Fat& card;
     std::string keys;
-    int x = 0, y = 0, beats = 0, since = 0;
-    bool shown = false;
+    int x = 0, y = 0, beats = 0, since = 0, coveredFor = 0;
+    bool shown = false, pictured = false;
     uint32_t last = hw::ticks(), looked = 0;
     uint64_t passed = 0;
 
@@ -143,7 +155,7 @@ private:
             int ink = shade(a);
             if ((a & 15) != (a >> 4 & 7) && std::abs(ink - behind) < 2) ink = behind <= 1 ? behind + 2 : behind - 2;
             const uint16_t in = uint16_t(ink * 0x5555), back = uint16_t(behind * 0x5555);
-            const uint8_t* g = FONT8 + c * 8;
+            const uint8_t* g = pascal::LETTERS + c * 8;
             const bool joins = c >= 0xB0 && c <= 0xDF;            // lines and blocks, which meet
             uint8_t* p = o;
             for (int k = 0; k < TALL; k++, p += hw::LINE) {
@@ -157,7 +169,96 @@ private:
         }
     }
 
+    // What Graph has drawn: two of its dots at a time.
+    void picture() {
+        static uint8_t two[256];
+        if (!two[255]) for (int i = 0; i < 256; i++) { static const uint8_t S[16] = {0, 2, 2, 2, 2, 2, 2, 3, 1, 3, 3, 3, 3, 3, 3, 3}; two[i] = uint8_t(S[i & 15] | S[i >> 4] << 2); }
+        for (int j = canvas->from; j < canvas->to; j++) { const uint8_t* f = canvas->dots + j * pascal::Canvas::LINE; uint8_t* o = hw::screen + j * hw::LINE; for (int i = 0; i < hw::LINE; i++, f += 2) o[i] = uint8_t(two[f[0]] | two[f[1]] << 4); }
+        canvas->from = H; canvas->to = 0;
+    }
+
+    // ---- the Pocket unit
+
+    bool waiting = false;
+    bool own = false;                                // it draws on the screen itself
+    std::vector<Event> events;
+    static const Font& letters(int n) { const Font* const F[] = {&TEXT, &SMALL, &BOLD, &BIG, &HUGE_, &CLOCK}; return *F[n >= 0 && n < 6 ? n : 0]; }
+    static std::string words(const uint8_t* s) { std::string o; for (int i = 1; i <= *s; i++) o += s[i] < 128 ? std::string(1, char(s[i])) : utf8(WIDE[s[i] - 128]); return o; }
+    static void words(uint8_t* to, const std::string& s) { uint8_t n = 0; for (size_t i = 0; i < s.size() && n < 255;) { const uint32_t c = next(s, i); to[++n] = c == '\n' ? 13 : narrow(c); } *to = n; }
+    static void tell(uint8_t* to, const Event& e) {
+        struct { int16_t kind, x, y, none; int32_t key; char ch; bool shift, ctrl, no; } r = {};
+        r.kind = int16_t(e.kind == Event::KEY ? 1 : e.kind == Event::PEN ? 2 : e.kind == Event::MOVE ? 3 : e.kind == Event::UP ? 4 : e.kind == Event::TICK ? 5 : 0);
+        r.x = int16_t(e.x); r.y = int16_t(e.y); r.shift = e.shift; r.ctrl = e.ctrl;
+        r.key = e.key == DO_MENU ? 0x110100 : e.key;
+        r.ch = e.key > 0 && e.key < 0x110000 ? char(narrow(uint32_t(e.key))) : char(0);
+        memcpy(to, &r, 15);
+    }
+    uint64_t pocket(uint32_t n, uint32_t* a) override {
+        auto v = [&](int i) { return int(int16_t(a[i])); };
+        auto p = [&](int i) { return reinterpret_cast<uint8_t*>(uintptr_t(a[i])); };
+        if (!own) { own = true; fill(0, 0, W, H, 0); }
+        if (hw::tick()) beat();
+        switch (n) {
+            case 300:
+                keys.clear();
+                waiting = true;
+                while (events.empty() && !leaving()) { const Event e = ui::wait(); if (e.kind == Event::TICK) { events.push_back(e); break; } event(e); }
+                waiting = false;
+                if (leaving()) return 0;
+                [[fallthrough]];
+            case 301: {
+                if (events.empty()) { const uint32_t t = hw::ticks(); if (t - looked < hw::TIMER / 4000) { while (!hw::tick()) hw::rest(); beat(); } looked = hw::ticks(); }
+                Event e{Event::DATA};
+                const bool some = !events.empty();
+                if (some) { e = events[0]; events.erase(events.begin()); }
+                tell(p(0), e);
+                return some;
+            }
+            case 302: fill(v(4), v(3), v(2), v(1), v(0) & 3); return 0;
+            case 303: frame(v(4), v(3), v(2), v(1), v(0) & 3); return 0;
+            case 304: invert(v(3), v(2), v(1), v(0)); return 0;
+            case 305: fill(v(2), v(1), 1, 1, v(0) & 3); return 0;
+            case 306: ui::text(v(3), v(2), words(p(1)), letters(v(0))); return 0;
+            case 307: return uint32_t(width(words(p(1)), letters(v(0))));
+            case 308: {
+                const Now t = now();
+                const char c[6] = {char('0' + t.hour / 10), char('0' + t.hour % 10), ':', char('0' + t.minute / 10), char('0' + t.minute % 10), 0};
+                fill(0, 0, W, 23, 0); ui::text(10, 0, fitted(words(p(0)), W - 100, BOLD), BOLD); ui::text(W - 14 - width(c), 0, c); invert(0, 0, W, 23);
+                return 0;
+            }
+            case 309: fill(0, 220, W, 20, 0); fill(0, 220, W, 1, 2); ui::text(10, 221, fitted(words(p(0)), W - 20, SMALL), SMALL, 2); return 0;
+            case 310: {
+                Under u;
+                const std::string t = words(p(3)), b = words(p(2)), y = words(p(1)), no = words(p(0));
+                return uint32_t(ask(t, b, y.empty() ? "OK" : y.c_str(), no.empty() ? nullptr : no.c_str()) + 1);
+            }
+            case 311: {
+                const std::string s = words(p(0));
+                std::vector<std::string> l;
+                for (size_t i = 0; i <= s.size();) { const size_t e = std::min(s.find('|', i), s.size()); l.push_back(s.substr(i, e - i)); i = e + 1; }
+                if (l.size() > 14) l.resize(14);
+                std::vector<Item> m;
+                for (size_t i = 0; i < l.size(); i++) m.push_back({l[i].c_str(), int(i) + 1});
+                const int k = menu(m.data(), int(m.size())).key;
+                if (isGo(k)) { go = k; return 0; }
+                return uint32_t(k);
+            }
+            case 312: { Under u; std::string s = words(p(0)); if (!askWords(words(p(2)).c_str(), words(p(1)).c_str(), s)) return 0; words(p(0), s); return 1; }
+            case 313: ui::clip = words(p(0)); for (char& c : ui::clip) if (c == '\r') c = '\n'; return 0;
+            case 314: words(p(0), ui::clip); return 0;
+            case 315: return hw::charging();
+        }
+        return 0;
+    }
+    // Puts back what was there before something that covers it.
+    struct Under { std::unique_ptr<uint8_t[]> was{new (std::nothrow) uint8_t[hw::LINE * hw::HEIGHT]}; Under() { if (was) memcpy(was.get(), hw::screen, hw::LINE * hw::HEIGHT); } ~Under() { if (was) memcpy(hw::screen, was.get(), hw::LINE * hw::HEIGHT); } };
+
     void event(const Event& e) {
+        if (own && events.size() < 32 && !isGo(e.key) && e.kind != Event::DATA && e.kind != Event::TICK) {
+            // Moving the pen comes many times over, and only the last of them matters.
+            if (e.kind == Event::MOVE && !events.empty() && events.back().kind == Event::MOVE) events.back() = e; else if (e.kind != Event::KEY || e.key) events.push_back(e);
+            if (e.kind == Event::KEY && e.key == DO_MENU) return;
+        }
         if (e.kind != Event::KEY || !e.key) return;
         if (e.key == DO_MENU) {
             static uint8_t was[hw::LINE * hw::HEIGHT];
@@ -189,7 +290,7 @@ private:
         if (e.key >= UP) return;
         if (e.ctrl) {
             const int k = e.key | 32;
-            if (k == 'c') { stopped = true; return; }
+            if (k == 'c' && !(own && waiting)) { stopped = true; return; }
             if (e.key >= '0' && e.key <= '9') { two(e.key == '0' ? 68 : 58 + e.key - '0'); return; }       // F1 to F10
             if (k >= 'a' && k <= 'z') { keys += char(k & 31); return; }
         }
@@ -212,13 +313,13 @@ bool find(void* w, const std::string& name, std::string& text) {
     for (const std::string& in : {s.folder, std::string(FOLDER)}) if (s.card->read(both(in, f), n, text) && !text.empty()) { text = narrowed(widened(text), false); return true; }
     return false;
 }
-struct Making { const std::string *name, *text; pascal::Program* p; pascal::Mistake* m; Source* s; bool fine; };
-bool make(const std::string& name, const std::string& text, pascal::Program& p, pascal::Mistake& m, Source& s) {
-    Making k{&name, &text, &p, &m, &s, false};
+struct Making { const std::string *name, *text; pascal::Program* p; pascal::Mistake* m; Source* s; bool careful, fine; };
+bool make(const std::string& name, const std::string& text, pascal::Program& p, pascal::Mistake& m, Source& s, bool careful = false) {
+    Making k{&name, &text, &p, &m, &s, careful, false};
     constexpr size_t STACK = 160000;                 // brackets in brackets in brackets take some
     std::unique_ptr<uint8_t[]> stack(new (std::nothrow) uint8_t[STACK]);
     if (!stack) { m = {}; m.why = "There isn't enough memory just now"; return false; }
-    pascalOn([](void* w) { Making& q = *static_cast<Making*>(w); q.fine = pascal::compile(*q.name, *q.text, *q.p, *q.m, find, q.s); }, &k, stack.get() + STACK - 16 - (uintptr_t(stack.get()) & 15));
+    pascalOn([](void* w) { Making& q = *static_cast<Making*>(w); q.fine = pascal::compile(*q.name, *q.text, *q.p, *q.m, find, q.s, q.careful); }, &k, stack.get() + STACK - 16 - (uintptr_t(stack.get()) & 15));
     return k.fine;
 }
 
@@ -261,12 +362,13 @@ bool unpack(const std::string& s, pascal::Program& p) {
 }
 
 // Runs it, and says how it ended. The screen's left as it was, with a line under it.
-pascal::Ending go(Fat& card, const pascal::Program& p, const std::string& name, const std::string& words, const std::string& folder, int& then, pascal::Console* last = nullptr) {
+pascal::Ending go(Fat& card, const pascal::Program& p, const std::string& name, const std::string& words, const std::string& folder, int& then, pascal::Console* last = nullptr, bool (*pausing)(void*, const pascal::Place&) = nullptr, void* who = nullptr) {
     std::vector<std::string> w{"C:\\" + name};
     for (size_t i = 0; i < words.size();) { while (i < words.size() && words[i] == ' ') i++; const size_t a = i; while (i < words.size() && words[i] != ' ') i++; if (i > a) w.push_back(words.substr(a, i - a)); }
     for (char& c : w[0]) if (c == '/') c = '\\';
     Outside o(card);
     running = &o;
+    o.pausing = pausing; o.who = who;
     settle();
     o.all();
     // As much as there is, leaving some for files.
@@ -279,6 +381,7 @@ pascal::Ending go(Fat& card, const pascal::Program& p, const std::string& name, 
     hw::beep(0);
     then = o.go;
     if (!o.go) {
+        o.uncover();
         o.draw();
         const std::string s = e.left ? "Stopped" : !e.why.empty() ? e.why + (e.line ? ", at line " + std::to_string(e.line) + (e.file.empty() || lower(e.file) == lower(name.substr(name.rfind('/') + 1)) ? "" : " of " + e.file) : "") : e.code ? "It's finished, and says " + std::to_string(e.code) : "It's finished";
         if (!e.left || !e.why.empty()) {
@@ -298,16 +401,17 @@ pascal::Ending go(Fat& card, const pascal::Program& p, const std::string& name, 
 
 // ------------------------------------------------ writing one
 
-enum Do { NEW = 1, OPEN_IT, SAVE, SAVE_AS, REVERT, LEAVE, UNDO, REDO, CUT, COPY, PASTE, ALL_OF_IT, FIND, FIND_NEXT, REPLACE, GO_LINE, RUN, RUN_WITH, SCREEN, CHECK, MAKE, BIGGER, SMALLER, CAPS, KEYS, ABOUT, UNITS };
+enum Do { NEW = 1, OPEN_IT, SAVE, SAVE_AS, REVERT, LEAVE, UNDO, REDO, CUT, COPY, PASTE, ALL_OF_IT, FIND, FIND_NEXT, REPLACE, GO_LINE, RUN, RUN_WITH, SCREEN, CHECK, MAKE, STEP, OVER, MARK, NO_MARKS, BIGGER, SMALLER, CAPS, KEYS, ABOUT, UNITS };
 const Choice FILE_[] = {{"New", NEW, "Ctrl+N"}, {"Open\u2026", OPEN_IT, "Ctrl+O"}, {"Save", SAVE, "Ctrl+S"}, {"Save as\u2026", SAVE_AS}, {"Go back to what's on the card", REVERT, "", true}, {"Home", LEAVE, "", true}};
 const Choice EDIT[] = {{"Undo", UNDO, "Ctrl+Z"}, {"Do it again", REDO, "Ctrl+Y"}, {"Cut", CUT, "Ctrl+X", true}, {"Copy", COPY, "Ctrl+C"}, {"Paste", PASTE, "Ctrl+V"}, {"All of it", ALL_OF_IT, "Ctrl+A"}};
 const Choice SEARCH[] = {{"Find\u2026", FIND, "Ctrl+F"}, {"Find the next", FIND_NEXT, "Ctrl+G"}, {"Replace\u2026", REPLACE, "Ctrl+H"}, {"Go to line\u2026", GO_LINE, "Ctrl+L", true}};
 const Choice RUNS[] = {{"Run", RUN, "Ctrl+R"}, {"Run with some words\u2026", RUN_WITH}, {"What it last showed", SCREEN, "Ctrl+U", true}};
 const Choice COMPILES[] = {{"Check for mistakes", CHECK, "Ctrl+K"}, {"Make a program file", MAKE, "Ctrl+M"}};
+const Choice DEBUG[] = {{"Start, a line at a time", STEP, "Ctrl+T"}, {"Mark this line, to stop at", MARK, "Ctrl+B", true}, {"Take all the marks off", NO_MARKS}};
 const Choice OPTIONS[] = {{"Bigger letters", BIGGER, "+"}, {"Smaller letters", SMALLER, "\u2013"}, {"Caps Lock", CAPS, "Fn+Tab", true}};
 const Choice HELPS[] = {{"Keys", KEYS}, {"What's in the units", UNITS}, {"About this Pascal", ABOUT}};
 #define N(x) int(sizeof x / sizeof *x)
-const DropDown MENUS[] = {{"File", FILE_, N(FILE_)}, {"Edit", EDIT, N(EDIT)}, {"Search", SEARCH, N(SEARCH)}, {"Run", RUNS, N(RUNS)}, {"Compile", COMPILES, N(COMPILES)}, {"Options", OPTIONS, N(OPTIONS)}, {"Help", HELPS, N(HELPS)}};
+const DropDown MENUS[] = {{"File", FILE_, N(FILE_)}, {"Edit", EDIT, N(EDIT)}, {"Search", SEARCH, N(SEARCH)}, {"Run", RUNS, N(RUNS)}, {"Compile", COMPILES, N(COMPILES)}, {"Debug", DEBUG, N(DEBUG)}, {"Options", OPTIONS, N(OPTIONS)}, {"Help", HELPS, N(HELPS)}};
 const MenuBar BAR(MENUS, N(MENUS));
 
 constexpr const char* FIRST = "program Untitled;\n\nbegin\n  WriteLn('Hello');\nend.\n";
@@ -414,7 +518,7 @@ private:
         }
     }
     static int shortcut(int k) {
-        switch (k) { case 'n': return NEW; case 'o': return OPEN_IT; case 's': return SAVE; case 'f': return FIND; case 'g': return FIND_NEXT; case 'h': return REPLACE; case 'l': return GO_LINE; case 'r': return RUN; case 'u': return SCREEN; case 'k': return CHECK; case 'm': return MAKE; }
+        switch (k) { case 'n': return NEW; case 'o': return OPEN_IT; case 's': return SAVE; case 'f': return FIND; case 'g': return FIND_NEXT; case 'h': return REPLACE; case 'l': return GO_LINE; case 'r': return RUN; case 'u': return SCREEN; case 'k': return CHECK; case 'm': return MAKE; case 't': return STEP; case 'b': return MARK; }
         return 0;
     }
     void edits(int k) { code.key({Event::KEY, k, false, true}); }
@@ -453,6 +557,9 @@ private:
             case GO_LINE: { std::string s; if (askWords("Go to a line", "Which line", s) && atoi(s.c_str()) > 0) code.go(atoi(s.c_str()) - 1, 0); draw(); break; }
             case RUN_WITH: if (!askWords("Run with some words", "What ParamStr is to have", words)) { draw(); break; } [[fallthrough]];
             case RUN: return start();
+            case STEP: return start(true);
+            case MARK: code.mark(code.line()); if (code.marked(code.line())) say("It'll stop when it gets to this line"); break;
+            case NO_MARKS: code.marks.clear(); break;
             case SCREEN: if (!last) { say("It hasn't been run yet"); break; } { Outside o(card); o.screen = *last; o.all(); settle(); for (;;) { const Event v = wait(); if (v.kind == Event::PEN || (v.kind == Event::KEY && v.key)) break; } } draw(); break;
             case CHECK: { auto p = made(); if (p) say("No mistakes: " + sizes(*p)); break; }
             case MAKE: {
@@ -497,14 +604,14 @@ private:
 
     // ---- making it, and running it
 
-    std::unique_ptr<pascal::Program> made() {
+    std::unique_ptr<pascal::Program> made(bool careful = false) {
         say("Compiling\u2026"); foot();
         auto p = std::make_unique<pascal::Program>();
         pascal::Mistake m;
         Source s{&card, place.folder, title(), &code.text};
         const std::string text = narrowed(code.text, false);
         const uint32_t t = hw::ticks();
-        if (make(title(), text, *p, m, s)) { say(""); (void)t; return p; }
+        if (make(title(), text, *p, m, s, careful)) { say(""); (void)t; return p; }
         if (m.file.empty() || m.file == title()) {
             // Where it says is in bytes of what the compiler had, which has one for each letter.
             code.go(std::max(0, m.line - 1), 0);
@@ -526,14 +633,16 @@ private:
         }
         return nullptr;
     }
-    bool start() {
-        auto p = made();
+    bool start(bool step = false) {
+        const bool careful = step || !code.marks.empty();
+        auto p = made(careful);
         if (!p) return true;
         if (code.changed) keep();
         if (!last) last = std::make_unique<pascal::Console>();
         int to = 0;
-        const pascal::Ending e = ::go(card, *p, both(place.folder, title()), words, place.folder, to, last.get());
-        p.reset();
+        made_ = p.get(); how = step ? INTO : GOING; wasLine = -1;
+        const pascal::Ending e = ::go(card, *p, both(place.folder, title()), words, place.folder, to, last.get(), careful ? +[](void* w, const pascal::Place& at) { return static_cast<Desk*>(w)->pause(at); } : nullptr, this);
+        p.reset(); made_ = nullptr; code.here = -1;
         if (to) { if (to == GO_PASCAL) to = 0; else if (keep()) { then = to; return false; } }
         if (!e.why.empty()) {
             if (e.line && (e.file.empty() || e.file == title())) code.go(e.line - 1, 0);
@@ -543,9 +652,82 @@ private:
         return true;
     }
 
+    // ---- a line at a time
+
+    enum How { GOING, INTO, PAST, OUT } how = GOING;
+    const pascal::Program* made_ = nullptr;
+    int wasLine = -1; uint32_t wasFrame = 0, wasAt = 0, fromFrame = 0;
+
+    // It's got to a line. False if it's to stop altogether.
+    bool pause(const pascal::Place& p) {
+        if (how == GOING && code.marks.empty()) return true;
+        const auto& l = made_->lines;
+        auto i = std::upper_bound(l.begin(), l.end(), p.at, [](uint32_t a, const pascal::Program::Line& x) { return a < x.at; });
+        if (i == l.begin()) return true;
+        const int line = (--i)->line - 1;
+        // There may be several things on a line, but going round again to the same one counts.
+        const bool same = line == wasLine && p.frame == wasFrame && p.at > wasAt;
+        wasLine = line; wasFrame = p.frame; wasAt = p.at;
+        if (same) return true;
+        if (!(how == INTO || (how == PAST && p.frame >= fromFrame) || (how == OUT && p.frame > fromFrame) || code.marked(line))) return true;
+        Outside& o = *running;
+        std::unique_ptr<uint8_t[]> under;
+        if (o.itsOwn()) { under.reset(new (std::nothrow) uint8_t[hw::LINE * hw::HEIGHT]); if (under) memcpy(under.get(), hw::screen, hw::LINE * hw::HEIGHT); }
+        o.covered = true;
+        std::string where;
+        const std::vector<pascal::Seen> seen = pascal::look(*made_, p, where);
+        code.here = line; code.go(line, 0);
+        constexpr int SPLIT = 128, EACH = 18;
+        const int rows = (FOOT - SPLIT - 2) / EACH, n = int(seen.size());
+        int top = 0;
+        auto list = [&] {
+            fill(0, SPLIT, W, FOOT - SPLIT, 0); fill(0, SPLIT, W, 1, 3);
+            for (int k = 0; k < rows * 2 && top + k < n; k++) {
+                const pascal::Seen& s = seen[size_t(top + k)];
+                const int x = 8 + k / rows * (W / 2), y = SPLIT + 2 + k % rows * EACH, w = std::min(width(s.name, SMALL), 130);
+                ui::text(x, y, fitted(s.name, 130, SMALL), SMALL, s.own ? 3 : 2);
+                ui::text(x + std::max(w + 10, 90), y, fitted(s.value, W / 2 - std::max(w + 10, 90) - 14, SMALL), SMALL);
+            }
+            if (!n) ui::text(8, SPLIT + 2, "It has no variables", SMALL, 2);
+            if (n > rows * 2) { const int t = FOOT - SPLIT - 4, h = std::max(10, t * rows * 2 / n); fill(W - 4, SPLIT + 2 + (t - h) * top / std::max(1, n - rows), 3, h, 2); }
+        };
+        auto show = [&] {
+            fill(0, 0, W, H, 0);
+            ui::text(10, 0, "Line " + std::to_string(line + 1) + ", in " + where, BOLD); ui::text(W - 14 - width(title()), 0, title()); invert(0, 0, W, MenuBar::TALL);
+            code.place(MenuBar::TALL + 1, SPLIT); code.middle(); code.draw(); list();
+            fill(0, FOOT, W, H - FOOT, 0); fill(0, FOOT, W, 1, 2);
+            ui::text(10, FOOT + 1, "Space: next line    P: past it    O: out of here    R: run on    S: its screen    Esc: stop", SMALL, 2);
+        };
+        show();
+        bool on = true;
+        for (;;) {
+            const Event e = ui::wait();
+            if (e.kind != Event::KEY || !e.key) continue;
+            const int k = e.key < 128 ? e.key | 32 : e.key;
+            if (e.key == ' ' || (e.ctrl && k == 't')) { how = INTO; break; }
+            if (e.key == ESC || e.key == DO_MENU) { on = false; break; }
+            if (isGo(e.key)) { o.go = e.key; break; }
+            if (k == 'p') { how = PAST; fromFrame = p.frame; break; }
+            if (k == 'o') { how = OUT; fromFrame = p.frame; break; }
+            if (k == 'r') { how = GOING; break; }
+            if (k == 'b') { code.mark(line); code.draw(); continue; }
+            if (k == 's') {
+                if (under) memcpy(hw::screen, under.get(), hw::LINE * hw::HEIGHT); else { o.covered = false; o.all(); }
+                for (;;) { const Event v = ui::wait(); if (v.kind == Event::PEN || (v.kind == Event::KEY && v.key)) break; }
+                o.covered = true; show();
+            }
+            if (e.key == DOWN && top + rows * 2 < n) { top += rows; list(); }
+            if (e.key == UP && top) { top = std::max(0, top - rows); list(); }
+        }
+        code.here = -1;
+        if (o.itsOwn()) { o.covered = false; if (under) memcpy(hw::screen, under.get(), hw::LINE * hw::HEIGHT); }
+        else if (how == GOING || !on) o.uncover();
+        return on;
+    }
+
     void help(int which) {
-        static const char* const K[] = {"Ctrl+R\tRuns it, having made it into ARM code", "Ctrl+K\tOnly looks for mistakes", "Ctrl+C or Menu\tStops a program that's running", "Ctrl+U\tWhat was on its screen", "Ctrl+M\tMakes a file of it that runs by itself", "Tab, Shift+Tab\tMoves what's chosen in and out", "Ctrl+1 to 0\tF1 to F10, in a program", "Ctrl+left, right\tA word at a time"};
-        static const char* const U[] = {"System\tThe usual: files, strings, sets, New and Dispose, objects", "Crt\tClrScr GotoXY WhereX WhereY Window TextColor TextBackground", "\tReadKey KeyPressed Delay Sound NoSound ClrEol InsLine DelLine", "Dos\tGetDate GetTime FindFirst FindNext FSplit FExpand FSearch", "\tPackTime UnpackTime DiskFree DiskSize", "Your own\tuses Name; looks for Name.pas beside the program"};
+        static const char* const K[] = {"Ctrl+R\tRuns it, having made it into ARM code", "Ctrl+K\tOnly looks for mistakes", "Ctrl+C or Menu\tStops a program that's running", "Ctrl+U\tWhat was on its screen", "Ctrl+M\tMakes a file of it that runs by itself", "Ctrl+T, Ctrl+B\tA line at a time, with its variables; or marks a line to stop at", "Tab, Shift+Tab\tMoves what's chosen in and out", "Ctrl+1 to 0\tF1 to F10, in a program", "Ctrl+left, right\tA word at a time"};
+        static const char* const U[] = {"System\tThe usual: files, strings, sets, New and Dispose, objects", "Crt\tClrScr GotoXY WhereX WhereY Window TextColor TextBackground", "\tReadKey KeyPressed Delay Sound NoSound ClrEol InsLine DelLine", "Dos\tGetDate GetTime FindFirst FindNext FSplit FExpand FSearch", "\tPackTime UnpackTime DiskFree DiskSize", "Graph\tOn 640 by 240. Its colours are greys here, and it needs no driver", "Pocket\tPocket's own letters, boxes, menus and pen, for programs like its own", "Your own\tuses Name; looks for Name.pas beside the program"};
         static const char* const A[] = {"It's the language of Turbo Pascal 5.5, objects and all, written afresh.", "Programs are made into ARM code, so they run at the Psion's full speed.", "Real is 8 bytes, not 6, so files of records from a PC may not match.", "Sums are done in 32 bits. Pointers are 4 bytes, and there's no 64 KB limit.", "Nothing that's only for a PC works: asm, inline, Mem, Port and Intr."};
         const char* const* l = which == KEYS ? K : which == UNITS ? U : A;
         const int n = which == KEYS ? N(K) : which == UNITS ? N(U) : N(A);
@@ -554,7 +736,7 @@ private:
         ui::text(10, 0, t, BOLD); invert(0, 0, W, MenuBar::TALL);
         for (int i = 0; i < n; i++) {
             const char* tab = strchr(l[i], '\t');
-            const int y = 30 + i * 23;
+            const int y = 26 + i * 21;
             if (tab) { ui::text(16, y, std::string_view(l[i], size_t(tab - l[i])), BOLD); ui::text(which == KEYS ? 160 : 100, y, tab + 1); } else ui::text(16, y, l[i]);
         }
         fill(0, FOOT, W, 1, 2);

@@ -51,6 +51,7 @@ x_\name:
 across:
         ldr     r5, =pascalWhere
         str     lr, [r5]
+        str     r11, [r5, #4]
         mov     r4, sp
         ldr     r5, [r4, #16]
         ldr     r6, [r4, #20]
@@ -84,6 +85,7 @@ across:
         far     strReal
         far     valReal
         far     call
+        far     line
 
 @ stop(number, where): there's no coming back from this, so it only has to be on our stack.
         .global x_stop
@@ -113,6 +115,7 @@ pascalOn:
 
         .bss
         .balign 4
-        .global pascalOurs, pascalWhere
+        .global pascalOurs, pascalWhere, pascalFrame
 pascalOurs: .space 4
 pascalWhere: .space 4
+pascalFrame: .space 4

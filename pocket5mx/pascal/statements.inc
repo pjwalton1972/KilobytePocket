@@ -125,6 +125,7 @@
             else { l->at = here(); fix(l->chain, here()); l->chain = 0; next(); need(':'); }
         }
         lineHere();
+        if (careful && src == sources[0].get() && bottom == 1 && loading.empty() && !is(BEGIN) && !is(ENDW) && !is(UNTIL) && !is(ELSE) && !is(';')) call(c_line);
         if (tok == WORD) switch (word) {
             case BEGIN: next(); block(ENDW); break;
             case IF: {
@@ -157,6 +158,7 @@
                 block(UNTIL);
                 fix(loops.back().again, here());
                 lineHere();
+                if (careful && loading.empty() && sources.size() == 1) call(c_line);
                 Item x = expression();
                 if (x.m == Item::CONST && x.t->k == BOOL) { if (!x.v) backTo(AL, top); }
                 else { condition(x); fix(x.no, top); backTo(x.cc ^ 1, top); fix(x.yes, here()); }

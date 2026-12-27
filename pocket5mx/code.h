@@ -13,11 +13,16 @@ public:
     std::string text;
     size_t at = 0, from = 0;                         // the cursor, and the selection's other end
     bool changed = false;
+    std::vector<int> marks;                          // lines that have been marked, in order: they move as lines come and go
+    int here = -1;                                   // one to show in black
+    bool marked(int l) const;
+    void mark(int l);                                // or takes it off again
     int size = 0;                                    // which of the terminal's four letters
     void set(std::string s, size_t cursor = 0);
     void place(int top, int bottom);                 // where on the screen, right across it
     bool key(const ui::Event& e);                    // false if it's not for this
     void pen(const ui::Event& e);
+    void middle();                                   // moves so that the cursor's line has some either side of it
     void draw();                                     // only what's changed
     void again() { for (Row& r : drawn) r.check = 1; }
     int line() const { return lineOf(at); }          // both from 0

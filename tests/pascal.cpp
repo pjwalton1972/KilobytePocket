@@ -21,7 +21,7 @@ static std::string upper(std::string s) { for (char& c : s) c = char(toupper(uin
 
 struct Machine : arm::Bus {
     std::vector<uint8_t> b = std::vector<uint8_t>(8 << 20);
-    std::string said, typed, sizes, code;
+    std::string said, typed, sizes, code, drawn;
     size_t at = 0;
     std::map<std::string, std::string> files;
     fs::path folder;
@@ -57,6 +57,7 @@ struct Machine : arm::Bus {
             case 11: over = true; cpu->stop(); break;
             case 12: compiled = cpu->cycles(); break;
             case 13: sizes = text(p); break;
+            case 15: drawn.assign(reinterpret_cast<char*>(&b[p]), 76800); break;
             case 14: code.assign(reinterpret_cast<char*>(&b[p]), q); break;
         }
         memcpy(&b[v], &back, 4);
@@ -91,7 +92,7 @@ int main(int argc, char** argv) {
         m->go(image, uint64_t(argc > 3 ? atoi(argv[3]) : 200) * 36864000);
         const std::string got = plain(m->said);
         const double ms = 36864.0;
-        if (!all) { fwrite(got.data(), 1, got.size(), stdout); fprintf(stderr, "[%.0f ms to compile, %.0f to run; %s bytes]\n", double(m->compiled) / ms, double(m->cpu->cycles() - m->compiled) / ms, m->sizes.c_str()); std::ofstream("code.bin", std::ios::binary) << m->code; return 0; }
+        if (!all) { fwrite(got.data(), 1, got.size(), stdout); fprintf(stderr, "[%.0f ms to compile, %.0f to run; %s bytes]\n", double(m->compiled) / ms, double(m->cpu->cycles() - m->compiled) / ms, m->sizes.c_str()); std::ofstream("code.bin", std::ios::binary) << m->code; if (!m->drawn.empty()) { std::ofstream f("drawn.pgm", std::ios::binary); f << "P5 640 240 15\n"; for (char c : m->drawn) f << char(15 - (c & 15)) << char(15 - (c >> 4 & 15)); } return 0; }
         const std::string want = plain(slurp(fs::path(p).replace_extension(".out")));
         if (got == want) { printf("%-24s fine: %.0f ms, %.0f ms\n", p.stem().string().c_str(), double(m->compiled) / ms, double(m->cpu->cycles() - m->compiled) / ms); continue; }
         wrong++;

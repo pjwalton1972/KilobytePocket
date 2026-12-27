@@ -344,6 +344,7 @@
         }
         goBack();
         making.pop_back();
+        if (careful) routines.push_back({uint32_t(p->entry), uint32_t(here()), p, result, {visible.begin() + long(visibleWas), visible.end()}});
         hide(visibleWas);
         near_ = nearWas; nearEnd = nearEndWas;
         level = levelWas; scope = scopeWas; locals = localsWas; method = methodWas; labels = std::move(labelsWas);
@@ -378,9 +379,12 @@
             hide(below_);
             const size_t scopeWas = scope;
             scope = below_;
-            const char* ours = n == "CRT" ? CRT_UNIT : n == "DOS" || n == "WINDOS" ? DOS_UNIT : nullptr;
+            struct Ours { const char *name, *text; int first; };
+            static const Ours OURS[] = {{"CRT", CRT_UNIT, 100}, {"DOS", DOS_UNIT, 150}, {"WINDOS", DOS_UNIT, 150}, {"GRAPH", GRAPH_UNIT, 200}, {"POCKET", POCKET_UNIT, 300}};
+            const Ours* ours = nullptr;
+            for (auto& o : OURS) if (n == o.name) ours = &o;
             if (ours) {
-                systemUnit(ours, n == "CRT" ? 100 : 150);
+                systemUnit(ours->text, ours->first);
                 units.push_back({n, {visible.begin() + long(below_), visible.end()}});
             } else {
                 std::string t;
@@ -455,4 +459,5 @@
         for (Type* t : tables) for (size_t i = 0; i < t->virtuals.size(); i++) places.push_back({t->virtuals[i]->p, t->vmt + 8 + int(i) * 4});
         for (auto& x : places) { if (x.first->entry < 0) { error("Something that's used was never written"); return; } poke(size_t(x.second), uint32_t(x.first->entry) * 4, 4); out.moves.push_back({uint32_t(x.second), true}); }
         if (here() > 1 << 20) error("The program's too big");
+        if (careful) globals.assign(visible.begin() + long(scope), visible.end());
     }

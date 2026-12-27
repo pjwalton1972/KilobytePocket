@@ -166,9 +166,12 @@ into ARM code on the Psion itself, in under half a second for a few hundred line
 
 * **Ctrl+R** makes it and runs it. If there's a mistake, the cursor goes to it and the line at the bottom says what it is. The same goes for something that goes wrong while it's running, such as a number
   that's outside an array. **Ctrl+K** only looks for mistakes. **Ctrl+C**, or the Menu key, stops a program, even one that's going round and round.
+* **Ctrl+T** goes through it a line at a time, with every variable and what's in it underneath. **Ctrl+B** marks a line, and then it runs until it gets there.
 * **Programs** are plain text in the card's `PASCAL` folder, saved as you leave or run them, so those from a PC can be copied there. *Compile, Make a program file* makes a `.KPP`, which starts straight away and has
   none of the text in it. *Programs* on the home screen can have shortcuts to either.
-* **Units**: `Crt`, on a screen of 80 by 25 with its colours as greys, `Dos`, and your own, which are looked for beside the program and then in `PASCAL`. `Graph` is still to come.
+* **Units**: `Crt`, on a screen of 80 by 25 with its colours as greys, `Dos`, and your own, which are looked for beside the program and then in `PASCAL`.
+* **`Graph`** draws on 640 by 240 with all of Turbo Pascal's lines, shapes, fills and letters, though every font but the first is a bigger version of it. It needs no `.BGI` file. Ask it for `GetMaxX` and `GetMaxY`, as nothing's 480 dots high here.
+* **`Pocket`** is for programs that look like Pocket's own: its letters, boxes, menus, questions and the pen. `WaitEvent` stops the processor until there's something to do, which is kind to the battery. *Help, What's in the units* lists them all.
 * **What's different**: a `Real` is 8 bytes and so is a `Double`, so files of records from a PC may not match. Sums are done in 32 bits, though an `Integer` is still 16. Pointers are 4 bytes and there's no 64 KB limit on
   anything. Arrays are checked unless there's a `{$R-}`. What's only for a PC (`asm`, `inline`, `Mem`, `Port`, `Intr`) isn't there. `POCKET` is defined, for `{$IFDEF POCKET}`.
 

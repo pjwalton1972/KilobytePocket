@@ -20,6 +20,16 @@ bool file(const std::string& n, std::string& t) {
     return true;
 }
 struct Host : pascal::Host {
+    const pascal::Program* p = nullptr;
+    bool line(const pascal::Place& at) override {
+        int l = 0;
+        for (auto& x : p->lines) if (x.at <= at.at) l = x.line;
+        std::string w, s;
+        for (auto& v : pascal::look(*p, at, w)) s += (v.own ? " " : " ~") + v.name + "=" + v.value;
+        s = "@" + std::to_string(l) + " " + w + ":" + s + "\n";
+        ask(1, s.data(), uint32_t(s.size()));
+        return true;
+    }
     int key() override { return int(ask(2)); }
     bool pressed() override { return ask(9) != 0; }
     void said(const char* s, size_t n) override { ask(1, s, uint32_t(n)); }
@@ -48,7 +58,8 @@ int main() {
     std::string source, name = "TEST.PAS";
     file(name, source);
     static pascal::Program p; pascal::Mistake w;
-    const bool fine = pascal::compile(name, source, p, w, [](void*, const std::string& n, std::string& t) { return file(n, t); });
+    const bool fine = pascal::compile(name, source, p, w, [](void*, const std::string& n, std::string& t) { return file(n, t); }, nullptr, source.compare(0, 7, "{watch}") == 0);
+    h.p = &p;
     ask(12);                                         // compiling's over
     if (!fine) {
         const std::string s = "MISTAKE " + w.file + " " + std::to_string(w.line) + ":" + std::to_string(w.column) + " " + w.why + "\n";
@@ -59,6 +70,7 @@ int main() {
     ask(14, p.code.data(), uint32_t(p.code.size() * 4));
     const pascal::Ending e = pascal::run(p, {"TEST", "one", "two"}, "", h, 1 << 20);
     std::string s;
+    if (h.canvas) { uint32_t k = 2166136261u; for (uint8_t d : h.canvas->dots) k = (k ^ d) * 16777619u; s = "DRAWN " + std::to_string(k) + "\n"; ask(1, s.data(), uint32_t(s.size())); s.clear(); ask(15, h.canvas->dots); }
     if (e.left) s = "LEFT\n"; else if (!e.why.empty()) s = "STOPPED " + e.file + " " + std::to_string(e.line) + " " + std::to_string(e.code) + " " + e.why + "\n"; else if (e.code) s = "CODE " + std::to_string(e.code) + "\n";
     ask(1, s.data(), uint32_t(s.size()));
     ask(11);

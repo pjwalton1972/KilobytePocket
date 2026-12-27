@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Pete Walton
 #include "compiler.h"
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -98,6 +99,7 @@ std::string upper(std::string s) { for (char& c : s) if (c >= 'a' && c <= 'z') c
 class Compiler {
 public:
     Compiler(Program& p, Mistake& m, Reader r, void* w) : out(p), wrong(m), reader(r), who(w) {}
+    bool careful = false;                            // it's to say which line it's at
 
     bool run(const std::string& name, const std::string& source) {
         start();
@@ -635,18 +637,22 @@ private:
 #include "expressions.inc"
 #include "statements.inc"
 #include "blocks.inc"
+#include "look.inc"
 };
 }
 
-bool compile(const std::string& name, const std::string& source, Program& p, Mistake& m, Reader read, void* who) {
+bool compile(const std::string& name, const std::string& source, Program& p, Mistake& m, Reader read, void* who, bool careful) {
     p = Program(); m = Mistake();
-    auto c = std::make_unique<Compiler>(p, m, read, who);
-    return c->run(name, source);
+    auto c = std::make_shared<Compiler>(p, m, read, who);
+    c->careful = careful;
+    if (!c->run(name, source)) return false;
+    if (careful) p.notes = c;
+    return true;
 }
-
+std::vector<Seen> look(const Program& p, const Place& at, std::string& where) { return p.notes ? static_cast<Compiler*>(p.notes.get())->look(at, where) : std::vector<Seen>(); }
 uint32_t version() {
     uint32_t h = 2166136261u;
-    for (const char* t : {SYSTEM_UNIT, CRT_UNIT, DOS_UNIT,
+    for (const char* t : {SYSTEM_UNIT, CRT_UNIT, DOS_UNIT, GRAPH_UNIT, POCKET_UNIT,
 #define R(x) #x,
 #include "calls.inc"
 #undef R

@@ -13,13 +13,13 @@ using std::string;
 extern "C" {
 int pascalEnter(uint32_t code, uint32_t data, uint32_t stack);
 [[noreturn]] void pascalLeave(uint32_t where);
-extern uint32_t pascalOurs, pascalWhere;
+extern uint32_t pascalOurs, pascalWhere, pascalFrame;
 void pascalFlush();                                  // some instructions have just been written
 void pascalBetween(uint32_t from, uint32_t to);      // while they're running, this is where they are
 [[noreturn]] void x_stop(int n, uint32_t where);
 #define FAR(x) void x_##x();
 FAR(checkIO) FAR(realDivide) FAR(realTrunc) FAR(realRound) FAR(writeString) FAR(writeInt) FAR(writeChar) FAR(writeBool) FAR(writeReal) FAR(writeLine) FAR(writeRecord)
-FAR(readString) FAR(readInt) FAR(readChar) FAR(readReal) FAR(readLine) FAR(readRecord) FAR(getMem) FAR(freeMem) FAR(strReal) FAR(valReal) FAR(call)
+FAR(readString) FAR(readInt) FAR(readChar) FAR(readReal) FAR(readLine) FAR(readRecord) FAR(getMem) FAR(freeMem) FAR(strReal) FAR(valReal) FAR(call) FAR(line)
 #undef FAR
 }
 
@@ -63,6 +63,7 @@ public:
     bool ended = false, typedEnd = false;
     int wait = -1;                                   // the second half of a key
     uint32_t outer = 0;
+    int graphResult = 0;
     std::vector<Host::Found> found; string pattern; size_t foundAt = 0; int wanted = 0;
 
     Machine(const Program& q, Host& o) : p(q), h(o) {}
@@ -497,6 +498,7 @@ void p_strReal(uint8_t* d, int most, double v, int width, int places) { char b[4
 static int p_valInt(const uint8_t* s, int* code) { int32_t v; *code = whole(reinterpret_cast<const char*>(s + 1), *s, v); return v; }
 double p_valReal(const uint8_t* s, int* code) { double v; *code = realOf(reinterpret_cast<const char*>(s + 1), *s, v); return v; }
 uint64_t p_call(uint32_t n, uint8_t* a);
+void p_line() { if (!m->h.line({(pascalWhere - uint32_t(uintptr_t(m->p.code.data()))) / 4 - 1, pascalFrame, uint32_t(uintptr_t(m->data)), uint32_t(uintptr_t(m->limit)), uint32_t(uintptr_t(m->highest))})) { m->end.left = true; m->leave(); } }
 }
 
 // ------------------------------------------------ the units
@@ -536,6 +538,109 @@ void nextFound(Search* s) {
     *m->dosError = 18;
 }
 void windowIs() { Console& c = m->h.screen; if (m->windMin) { *m->windMin = uint16_t(c.x0 | c.y0 << 8); *m->windMax = uint16_t(c.x1 | c.y1 << 8); } }
+}
+
+// ---- Graph
+
+static uint64_t graph(uint32_t n, uint32_t* a) {
+    Machine& t = *m;
+    Host& h = t.h;
+    auto p = [&](int i) { return reinterpret_cast<uint8_t*>(uintptr_t(a[i])); };
+    auto v = [&](int i) { return int(int16_t(a[i])); };
+    auto u = [&](int i) { return int(uint16_t(a[i])); };
+    auto words = [&](int i, std::initializer_list<int> l) { uint8_t* q = p(i); for (int w : l) { const uint16_t x = uint16_t(w); memcpy(q, &x, 2); q += 2; } };
+    static const char* const WHY[] = {"No error", "Graphics haven't been started", "There's nothing to draw on", "The driver isn't there", "That isn't a driver", "There isn't enough memory", "There isn't enough memory to look", "There isn't enough memory to fill", "The font isn't there", "There isn't enough memory for the font", "There's no such mode", "Something's wrong"};
+    // These can be done at any time.
+    switch (n) {
+        case 200: h.canvas.reset(new (std::nothrow) Canvas); t.graphResult = h.canvas ? 0 : -5; words(2, {9}); words(1, {2}); t.breathe(); return 0;
+        case 201: case 207: h.canvas.reset(); h.screen.changed = ~0u; t.breathe(); return 0;
+        case 202: { const int r = t.graphResult; t.graphResult = 0; return uint32_t(r); }
+        case 203: Machine::give(p(1), WHY[std::clamp(-v(0), 0, 11)]); return 0;
+        case 204: words(1, {9}); words(0, {2}); return 0;
+        case 205: return 2;
+        case 209: return Canvas::W - 1;
+        case 210: return Canvas::H - 1;
+        case 211: return 15;
+        case 267: words(1, {10000}); words(0, {10000}); return 0;
+        case 268: return 0;
+        case 269: Machine::give(p(0), "POCKET"); return 0;
+        case 270: Machine::give(p(1), "640 x 240 POCKET"); return 0;
+        case 271: return 2;
+        case 272: words(1, {0}); words(0, {2}); return 0;
+        case 273: case 274: return 9;
+        case 264: { const uint32_t s = Canvas::imageSize(v(3), v(2), v(1), v(0)); return s > 65535 ? 0 : s; }
+    }
+    if (n == 206 && !h.canvas) { h.canvas.reset(new (std::nothrow) Canvas); return 0; }
+    if (!h.canvas) { t.graphResult = -1; return 0; }
+    Canvas& c = *h.canvas;
+    switch (n) {
+        case 206: c.reset(); break;
+        case 208: { const int f = c.from, e = c.to; auto keep = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[sizeof c.dots]); if (keep) memcpy(keep.get(), c.dots, sizeof c.dots); c.reset(); if (keep) { memcpy(c.dots, keep.get(), sizeof c.dots); c.from = f; c.to = e; } break; }
+        case 212: return uint32_t(c.x);
+        case 213: return uint32_t(c.y);
+        case 214: c.clear(); break;
+        case 215: { const int f = c.fill; const uint8_t i = c.fillInk; uint8_t k[8]; memcpy(k, c.fillPattern, 8); c.setFill(1, c.back); c.bar(0, 0, c.vx1 - c.vx0, c.vy1 - c.vy0); c.setFill(f, i); memcpy(c.fillPattern, k, 8); c.x = c.y = 0; break; }
+        case 216: { const int x0 = v(4), y0 = v(3), x1 = v(2), y1 = v(1); if (x0 < 0 || y0 < 0 || x1 < x0 || y1 < y0 || x1 >= Canvas::W || y1 >= Canvas::H) { t.graphResult = -11; return 0; } c.view(x0, y0, x1, y1, a[0] & 255); return 0; }
+        case 217: words(0, {c.vx0, c.vy0, c.vx1, c.vy1}); p(0)[8] = c.clip; return 0;
+        case 218: case 219: return 0;
+        case 220: c.put(v(2), v(1), uint8_t(a[0] & 15)); break;
+        case 221: return c.get(v(1), v(0));
+        case 222: c.x = v(1); c.y = v(0); return 0;
+        case 223: c.x += v(1); c.y += v(0); return 0;
+        case 224: c.line(v(3), v(2), v(1), v(0)); break;
+        case 225: c.line(c.x, c.y, v(1), v(0)); c.x = v(1); c.y = v(0); break;
+        case 226: { const int x = c.x + v(1), y = c.y + v(0); c.line(c.x, c.y, x, y); c.x = x; c.y = y; break; }
+        case 227: { static const uint16_t P[4] = {0xFFFF, 0xCCCC, 0xFC78, 0xF8F8}; c.style = u(2); c.pattern = c.style < 4 ? P[c.style] : uint16_t(a[1]); c.wide = u(0) >= 3 ? 3 : 1; return 0; }
+        case 228: words(0, {c.style, c.pattern, c.wide}); return 0;
+        case 229: c.exclusive = v(0) == 1; return 0;
+        case 230: c.rectangle(v(3), v(2), v(1), v(0)); break;
+        case 231: c.bar(v(3), v(2), v(1), v(0)); break;
+        case 232: {
+            const int x0 = v(5), y0 = v(4), x1 = v(3), y1 = v(2), d = u(1), k = d * 3 / 4;
+            c.bar(x0, y0, x1, y1); c.rectangle(x0, y0, x1, y1);
+            if (d) { c.line(x1, y1, x1 + d, y1 - k); c.line(x1 + d, y1 - k, x1 + d, y0 - k); if (a[0] & 255) { c.line(x0, y0, x0 + d, y0 - k); c.line(x0 + d, y0 - k, x1 + d, y0 - k); c.line(x1, y0, x1 + d, y0 - k); } }
+            break;
+        }
+        case 233: case 234: c.polygon(reinterpret_cast<const int16_t*>(p(0)), u(1), n == 234); break;
+        case 235: c.ellipse(v(2), v(1), 0, 360, u(0), u(0)); break;
+        case 236: c.ellipse(v(4), v(3), u(2), u(1), u(0), u(0)); break;
+        case 237: c.ellipse(v(5), v(4), u(3), u(2), u(1), u(0)); break;
+        case 238: c.sector(v(3), v(2), 0, 360, u(1), u(0)); break;
+        case 239: c.sector(v(4), v(3), u(2), u(1), u(0), u(0)); break;
+        case 240: c.sector(v(5), v(4), u(3), u(2), u(1), u(0)); break;
+        case 241: words(0, {c.arcAt.x, c.arcAt.y, c.arcAt.x0, c.arcAt.y0, c.arcAt.x1, c.arcAt.y1}); return 0;
+        case 242: if (!c.flood(v(2), v(1), uint8_t(a[0] & 15))) t.graphResult = -7; break;
+        case 243: if (u(1) > 12) t.graphResult = -11; else c.setFill(u(1), uint8_t(a[0] & 15)); return 0;
+        case 244: c.setFill(12, uint8_t(a[0] & 15)); memcpy(c.fillPattern, p(1), 8); return 0;
+        case 245: words(0, {c.fill, c.fillInk}); return 0;
+        case 246: memcpy(p(0), c.fillPattern, 8); return 0;
+        case 247: c.ink = uint8_t(a[0] & 15); return 0;
+        case 248: return c.ink;
+        case 249: {                                  // as a palette would have it: what's in the old one is in the new one
+            const uint8_t w = c.back, k = uint8_t(a[0] & 15);
+            if (w == k) return 0;
+            for (uint8_t& d : c.dots) { if ((d & 15) == w) d = uint8_t((d & 240) | k); if (d >> 4 == w) d = uint8_t((d & 15) | k << 4); }
+            c.back = k; c.from = 0; c.to = Canvas::H;
+            break;
+        }
+        case 250: return c.back;
+        case 251: case 252: case 255: return 0;
+        case 253: p(0)[0] = 16; for (int i = 0; i < 16; i++) p(0)[i + 1] = uint8_t(i); return 0;
+        case 254: return 16;
+        case 256: c.text(c.x, c.y, Machine::text(p(0))); if (!c.upright && c.across == 0) c.x += c.wideText(Machine::text(p(0))); break;
+        case 257: c.text(v(2), v(1), Machine::text(p(0))); break;
+        case 258: c.font = u(2); c.upright = u(1); c.size = u(0) ? std::min(u(0), 10) : 4; return 0;
+        case 259: c.across = u(1); c.down = u(0); return 0;
+        case 260: words(0, {c.font, c.upright, c.size, c.across, c.down}); return 0;
+        case 261: return 0;
+        case 262: return uint32_t(c.wideText(Machine::text(p(0))));
+        case 263: return uint32_t(c.tallText());
+        case 265: c.take(v(4), v(3), v(2), v(1), p(0)); return 0;
+        case 266: c.give(v(3), v(2), p(1), u(0)); break;
+        default: return 0;
+    }
+    t.breathe();
+    return 0;
 }
 
 // What it was given last is first: a[0] is that. Something that isn't simple is where it is, and a real takes up two.
@@ -684,7 +789,10 @@ extern "C" uint64_t p_call(uint32_t n, uint8_t* b) {
             return 0;
         }
         case 161: Machine::give(p(1), ""); return 0;
-        default: t.stop(1);
+        default:
+            if (n >= 300) { const uint64_t r = h.pocket(n, a); if (h.leaving()) { t.end.left = true; t.leave(); } return r; }
+            if (n < 200) t.stop(1);
+            return graph(n, a);
     }
     t.breathe();
     return 0;
@@ -720,7 +828,7 @@ Ending run(const Program& p, const std::vector<string>& words, const string& fol
     NEAR(setUnion) NEAR(setDifference) NEAR(setMeet) NEAR(setEqual) NEAR(setWithin) NEAR(setAdd) NEAR(setOfWord)
     FAR(writeString) FAR(writeInt) FAR(writeChar) FAR(writeBool) FAR(writeReal) FAR(writeLine) FAR(writeRecord)
     FAR(readString) FAR(readInt) FAR(readChar) FAR(readReal) FAR(readLine) FAR(readRecord)
-    FAR(getMem) FAR(freeMem) NEAR(strInt) FAR(strReal) NEAR(valInt) FAR(valReal) FAR(call)
+    FAR(getMem) FAR(freeMem) NEAR(strInt) FAR(strReal) NEAR(valInt) FAR(valReal) FAR(call) FAR(line)
 #undef FAR
 #undef NEAR
 #undef AT

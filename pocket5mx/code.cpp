@@ -77,9 +77,13 @@ void CodeEditor::set(std::string s, size_t cursor) {
     at = from = std::min(cursor, text.size());
     top = left = 0; goal = -1; changed = false;
     changes.clear(); undone = kept = 0;
+    marks.clear(); here = -1;
     again();
 }
 void CodeEditor::place(int a, int b) { y0 = a; y1 = b; again(); }
+
+bool CodeEditor::marked(int l) const { return std::binary_search(marks.begin(), marks.end(), l); }
+void CodeEditor::mark(int l) { auto i = std::lower_bound(marks.begin(), marks.end(), l); if (i != marks.end() && *i == l) marks.erase(i); else marks.insert(i, l); }
 
 void CodeEditor::change(size_t a, size_t b, std::string_view with) {
     const int la = lineOf(a), lb = lineOf(b);
@@ -88,6 +92,12 @@ void CodeEditor::change(size_t a, size_t b, std::string_view with) {
     if (by) for (size_t i = size_t(lb) + 1; i < lines.size(); i++) lines[i] = uint32_t(int64_t(lines[i]) + by);
     std::vector<uint32_t> made;
     for (size_t i = 0; (i = with.find('\n', i)) != with.npos;) made.push_back(uint32_t(a + ++i));
+    if (!marks.empty() && (la != lb || !made.empty())) {
+        const bool before_ = a == lines[size_t(la)] && la == lb;      // it's all pushed down
+        std::vector<int> now;
+        for (int m : marks) { if (m > la || (m == la && before_)) m = m <= lb && !(m == la && before_) ? la : m + int(made.size()) - (lb - la); if (now.empty() || now.back() != m) now.push_back(m); }
+        marks = std::move(now);
+    }
     const size_t gone = size_t(lb - la), n = made.size(), first = size_t(la) + 1;
     if (gone > n) { lines.erase(lines.begin() + long(first + n), lines.begin() + long(first + gone)); inside.erase(inside.begin() + long(first + n), inside.begin() + long(first + gone)); }
     else if (n > gone) { lines.insert(lines.begin() + long(first + gone), n - gone, 0); inside.insert(inside.begin() + long(first + gone), n - gone, 0); }
@@ -220,6 +230,8 @@ void CodeEditor::pen(const Event& e) {
     goal = -1;
 }
 
+void CodeEditor::middle() { int w, h; cell(w, h); top = std::max(0, line() - (y1 - y0) / h / 2); }
+
 void CodeEditor::draw() {
     int w, h;
     cell(w, h);
@@ -241,6 +253,7 @@ void CodeEditor::draw() {
             for (size_t q = s; q < e; q++) check = (check ^ uint8_t(text[q])) * 16777619u;
             check = (check ^ inside[size_t(k)]) * 16777619u;
             if (k == l) check = (check ^ uint32_t(c + 7)) * 16777619u;
+            check = (check ^ uint32_t((k == here) * 2 + marked(k))) * 16777619u;
             if (a < b && a <= e && b > s) check = (check ^ uint32_t((a > s ? a - s : 0) * 997 + (std::min(b, e + 1) - s) * 13 + 3)) * 16777619u;
         } else check = 5;
         if (check < 2) check = 2;
@@ -258,6 +271,8 @@ void CodeEditor::draw() {
             for (int j = 0; j < n; j++, x++) if (x >= 0 && x < cols && (ch > ' ' || in)) Screen::drawLetter(size, MARGIN + x * w, y, ch == '\t' ? ' ' : uint16_t(ch > 0xFFFF ? 0xFFFD : ch), look);
         }
         if (e >= a && e < b && x >= 0 && x < cols) fill(MARGIN + x * w, y, w / 2, h, 3);
+        if (marked(k)) fill(0, y + 2, 4, h - 4, 3);
+        if (k == here) { invert(MARGIN - 1, y, W, h); continue; }
         if (k == l) fill(MARGIN + (c - left) * w - 1, y, 2, h, 3);
     }
     if (const int under = y0 + rows * h; under < y1) fill(0, under, W, y1 - under, 0);

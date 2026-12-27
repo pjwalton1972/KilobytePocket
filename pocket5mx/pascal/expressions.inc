@@ -622,8 +622,7 @@
             if (is('^')) {
                 next();
                 if (x.t->k != PTR) { error("This doesn't point at anything"); return x; }
-                if (!x.t->base) { error("There's no telling what this points at"); return x; }
-                Type* t = x.t->base;
+                Type* t = x.t->base ? x.t->base : tUntyped;      // (which is only any use where anything will do)
                 loadUp(x);
                 emit(dp(CMP, 0, x.r, 0, true)); link(errors[1], EQ);
                 const int r = x.r;
