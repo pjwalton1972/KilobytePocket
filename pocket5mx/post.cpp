@@ -15,6 +15,7 @@ void put32(std::string& s, uint32_t v) { for (int i = 0; i < 4; i++) s += char(v
 uint32_t get32(std::string_view s, size_t at) { uint32_t v = 0; for (size_t i = 0; i < 4; i++) v |= uint32_t(uint8_t(s[at + i])) << i * 8; return v; }
 bool take(std::string_view s, size_t& at, std::string& out) { const size_t e = s.find('\0', at); if (e == s.npos) return false; out = std::string(s.substr(at, e - at)); at = e + 1; return true; }
 std::string oneLine(std::string s) { for (char& c : s) if (uint8_t(c) < 32) c = ' '; return s; }
+bool sameAddress(const std::string& a, const std::string& b) { auto low = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; }; return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [&](char x, char y) { return low(x) == low(y); }); }
 bool upperIs(const std::string& s, const char* w) { size_t i = 0; for (; w[i]; i++) if (i >= s.size() || (s[i] >= 'a' && s[i] <= 'z' ? s[i] - 32 : s[i]) != w[i]) return false; return i == s.size(); }
 }
 
@@ -150,9 +151,20 @@ void Post::dropBox(size_t n) {
     boxes.erase(boxes.begin() + long(n));
     listChanged = true;
 }
+std::string Post::without(const std::vector<Account>& l) const {
+    for (auto& a : accounts) if (std::none_of(l.begin(), l.end(), [&](const Account& b) { return a.id == b.id || sameAddress(a.address, b.address); }))
+        for (auto& b : boxes) if (b.account == a.id && !b.messages.empty()) return a.address;
+    return "";
+}
 void Post::nowHas(const std::vector<Account>& l) {
     card.makeFolder(FOLDER, ui::now().dos);          // if there isn't one
     auto has = [&](const std::string& id) { return std::any_of(l.begin(), l.end(), [&](const Account& a) { return a.id == id; }); };
+    // One that's come by way of another computer has another ID there, and it's the same mail.
+    for (auto& a : accounts) if (!has(a.id)) for (auto& b : l) if (sameAddress(a.address, b.address)) {
+        for (auto& x : boxes) if (x.account == a.id) x.account = b.id;
+        for (Shelf s : {DRAFTS, WAITING}) { const auto all = shelf[s]; for (auto& k : all) { Letter t; std::string name = k.name; if (take(s, name, t) && t.account == a.id) { t.account = b.id; put(s, t, name); } } }
+        break;
+    }
     for (size_t i = boxes.size(); i--;) if (!has(boxes[i].account)) dropBox(i);
     accounts = l;
     for (auto& a : l) box(a.id, "INBOX");

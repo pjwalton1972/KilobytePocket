@@ -4,10 +4,11 @@
 import asyncio, html, ipaddress, re, secrets, socket, time, urllib.parse
 from secure import at_home
 import mail
+import search as looking
 
 e = lambda s: html.escape(str(s), quote=True)
 STAYS = 12 * 3600
-SEARCHES = [('https://frogfind.com/?q=%s', 'FrogFind'), ('https://lite.duckduckgo.com/lite/?q=%s', 'DuckDuckGo (often takes the server for a robot)'), ('https://en.wikipedia.org/w/index.php?search=%s', 'Wikipedia')]
+SEARCHES = [('', "Whichever's best"), ('searxng', 'SearXNG, if you have your own'), ('brave', 'Brave Search (needs a key)'), ('frog', 'FrogFind'), ('marginalia', 'Marginalia, for small and older websites (needs a key)'), ('wikipedia', 'Wikipedia'), ('wiby', 'Wiby, for old-fashioned websites')]
 LOOK = '''
 :root{color-scheme:light dark;--back:#f3f4ee;--box:#fff;--ink:#1d211b;--soft:#5e6658;--line:#d5d9cc;--do:#3f6b35;--on:#fff;--bad:#a5341f}
 @media(prefers-color-scheme:dark){:root{--back:#161915;--box:#20241e;--ink:#e8ebe3;--soft:#a2aa9a;--line:#383e34;--do:#8fc07f;--on:#10160e;--bad:#f09a86}}
@@ -79,7 +80,7 @@ class Page:
 <label>Where to send from (SMTP)<input type="text" name="smtp" autocapitalize="off" placeholder="mail.example.com" value="{g('smtp')}"><small>With :587 after it if it isn't on port 465.</small></label>
 <label class="tick"><input type="checkbox" name="homemade"{' checked' if self.half.get('homemade') else ''}><span>Its certificate is home-made<br><small>It's remembered now, and nothing's sent if it ever changes. Only on a network that you trust.</small></span></label></details>
 <p style="margin-top:.8rem"><button class="do">Try it, and add it</button></p></form></details>''' if s['psions'] else '<p class="soft">Pair a Psion first, as each account belongs to one.</p>')
-        search = s['search']
+        search = '' if s['search'] == looking.FROG else s['search']
         out = self.watch.kept_out()
         return self.whole('Pocket web server', f'''<h1>Pocket web server</h1>
 {f'<section class="said" role="status">{e(said)}</section>' if said else ''}{f'<section class="wrong" role="alert">{e(wrong)}</section>' if wrong else ''}{pairing}
@@ -88,8 +89,11 @@ class Page:
 <form method="post" action="/settings">{p}
 <section><h2>Where from</h2>{tick('internet', 'Answer Psions that call from the internet', f"Then have your router forward port {v.options.port} to this machine. Only that one: this page stays at home. Without pairing, nobody gets anything.")}
 {tick('home', 'Let Psions open pages on the home network', 'Such as a router or a printer. Pages on the web can\'t reach it either way.')}</section>
-<section><h2>Pages</h2><label>Search with<select name="search">{''.join(f'<option value="{e(u)}"{" selected" if u == search else ""}>{e(n)}</option>' for u, n in SEARCHES)}{'' if any(u == search for u, _ in SEARCHES) else f'<option value="{e(search)}" selected>{e(search)}</option>'}</select></label>
+<section><h2>Pages</h2><label>Look for words with this first. If it doesn\'t answer, the others are tried<select name="search">{''.join(f'<option value="{e(u)}"{" selected" if u == search else ""}>{e(n)}</option>' for u, n in SEARCHES)}{'' if any(u == search for u, _ in SEARCHES) else f'<option value="{e(search)}" selected>{e(search)}</option>'}</select></label>
 <label>Or somewhere else<input type="text" name="search2" placeholder="https://example.com/?q=%s" autocapitalize="off"><small>%s is where the words go.</small></label>
+<label>Where SearXNG is, if you have your own<input type="text" name="searxng" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://127.0.0.1:8888" value="{e(s['searxng'])}"><small>It asks many search engines at once. To put it on this machine: sh /opt/pocketweb/searxng.sh</small></label>
+<label>A key for Brave Search<input type="text" name="brave" autocomplete="off" autocapitalize="off" spellcheck="false" value="{e(s['brave'])}"><small>From <a href="https://brave.com/search/api/" target="_blank" rel="noopener noreferrer">brave.com/search/api</a>. Choose the Search plan, and set a limit there, so that it can't cost you anything you don't expect.</small></label>
+<label>A key for Marginalia<input type="text" name="marginalia" autocomplete="off" autocapitalize="off" spellcheck="false" value="{e(s['marginalia'])}"><small>Ask for one, as <a href="https://about.marginalia-search.com/article/api" target="_blank" rel="noopener noreferrer">its own page</a> says.</small></label>
 {tick('pictures', 'Send pictures', 'Each Psion can turn them off for itself.')}{tick('files', 'Let Psions download files')}</section>
 <section><h2>Websites that aren't worth trying</h2>{tick('heavy', 'Use the list that comes with it', 'YouTube and the like. They get a page that says so.')}
 <label>And these<textarea name="blocked" spellcheck="false" autocapitalize="off" placeholder="example.com A thing that moves">{e(s['blocked'])}</textarea><small>One to a line. Words after it are what to call it. A dash in front takes one off the list that comes with it.</small></label></section>
@@ -130,12 +134,10 @@ class Page:
                 self.server.hang_up(p['id'])
             return p['name'] + (' has been removed, and what it had open.' if path == '/remove' else ' is paused.' if p['paused'] else ' is let in again.'), ''
         if path == '/settings':
-            search = g('search2').strip() or g('search')
-            if not re.fullmatch(r'https?://[^\s"<>]+', search) or '%s' not in search:
-                return '', "Nothing was saved: that search address needs to start with https:// and have %s in it."
             for k in ('internet', 'home', 'pictures', 'files', 'heavy'):
                 s.all[k] = k in form
-            s.all['search'], s.all['blocked'] = search, g('blocked').replace('\r\n', '\n')[:50000]
+            self.server.finder.rests.clear()
+            s.all['blocked'] = g('blocked').replace('\r\n', '\n')[:50000]
             s.save()
             self.server.fence.home.clear()
             if not s['internet']:
@@ -212,8 +214,36 @@ class Page:
         if path == '/mail-add':
             me[2] = await self.add_mail(g)
             return 303, '/', None
+        if path == '/settings':
+            looks, wrong = await self.looks(g)
+            if wrong:
+                me[2] = '', 'Nothing was saved: ' + wrong
+                return 303, '/', None
+            self.settings.all.update(looks)
         me[2] = self.act(path, form, cookie)
         return 303, '/', None
+
+    async def looks(self, g):
+        """Where to look for words, and what's wrong with that."""
+        search = g('search2').strip() or g('search')
+        new = {k: re.sub(r'[\x00-\x20]', '', g(k))[:200] for k in looking.KEYS} | {'search': search}
+        if search in looking.KEYS and not new[search]:
+            return None, 'that one needs its address or key.'
+        if search and search not in looking.ENGINES and (not re.fullmatch(r'https?://[^\s"<>]+', search) or '%s' not in search):
+            return None, 'that search address needs to start with https:// and have %s in it.'
+        if new['brave'] and new['brave'] != self.settings['brave']:
+            try:
+                await asyncio.to_thread(looking.ask, new, 'brave', 'psion')
+            except looking.BadKey:
+                return None, "Brave Search won't have that key."
+            except looking.Wrong:
+                pass                    # there's no telling
+        if new['searxng'] and new['searxng'] != self.settings['searxng']:
+            try:
+                new['searxng'] = await asyncio.to_thread(looking.try_searxng, new['searxng'])
+            except looking.Wrong as x:
+                return None, f'SearXNG {x}.'
+        return new, ''
 
     async def add_mail(self, g):
         psions = [x['id'] for x in self.settings['psions']]

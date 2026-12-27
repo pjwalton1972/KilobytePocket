@@ -104,26 +104,32 @@ func (p *Psion) settle() {
 }
 
 // Greet is what's said first: our name, how to find us by WiFi, and whether the Psion's known here.
-func (p *Psion) Greet(name, address string, known bool) error {
+// known is the ID that it's known by, if it is.
+func (p *Psion) Greet(name, address, known string) error {
 	k := "new"
-	if known {
-		k = "known"
+	if known != "" {
+		k = "known\n" + strings.ToUpper(known)
 	}
 	return p.say('W', name+"\n"+address+"\n"+k)
 }
 
-// Hello waits for the Psion to say what it is: the version of this that it speaks, and the ID that it already has.
-func (p *Psion) Hello() (version int, id string, err error) {
+// Hello waits for the Psion to say what it is: the version of this that it speaks, and the IDs that computers know it by,
+// with the likeliest first.
+func (p *Psion) Hello() (version int, ids []string, err error) {
 	k, b, err := p.hear(context.Background())
 	if err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
 	l := strings.Split(string(b), "\n")
 	if k != 'H' || len(l) < 2 {
-		return 0, "", errors.New("the Psion said something strange")
+		return 0, nil, errors.New("the Psion said something strange")
 	}
 	version, _ = strconv.Atoi(l[0])
-	return version, l[1], nil
+	ids = l[1:2]
+	if len(l) > 2 && l[2] != "" {
+		ids = append(ids, strings.Split(l[2], ",")...)
+	}
+	return version, ids, nil
 }
 
 var epoch = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)

@@ -23,7 +23,7 @@ func TestFence(t *testing.T) {
 func TestAddresses(t *testing.T) {
 	s := Usual()
 	for in, want := range map[string]string{"example.com": "https://example.com", " HTTP://x.example/a ": "HTTP://x.example/a", "192.168.1.1": "http://192.168.1.1", "nas.local:80/x": "http://nas.local:80/x",
-		"psion 5mx": "https://frogfind.com/?q=psion+5mx", "psion": "https://frogfind.com/?q=psion", "http://frogfind.com/read.php?a=https://a.example/b": "https://a.example/b", "x.example:8080": "https://x.example:8080"} {
+		"psion 5mx": "pocketfind::psion+5mx", "psion": "pocketfind::psion", "pocketfind:wiby:a+b": "pocketfind:wiby:a+b", "http://frogfind.com/read.php?a=https://a.example/b": "https://a.example/b", "x.example:8080": "https://x.example:8080"} {
 		if got, _, err := s.address(in); got != want || err != nil {
 			t.Errorf("%q is %q, not %q", in, got, want)
 		}

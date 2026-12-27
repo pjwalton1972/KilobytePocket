@@ -8,6 +8,7 @@
 #include "../pocket5mx/diary.h"
 #include "../pocket5mx/fat.h"
 #include "../pocket5mx/hardware.h"
+#include "../pocket5mx/linked.h"
 #include "../pocket5mx/mail.h"
 #include "../pocket5mx/notes.h"
 #include "../pocket5mx/sheet.h"
@@ -78,6 +79,8 @@ int main(int argc, char** argv) {
     card.write("SSH", "SSH.TXT", std::string("letters\t1\r\nserver\ttester\t10.0.0.1:22\tkey\r\nserver\tx\t10.0.0.2:23\r\ntelnet\t10.0.0.3:23\r\nserial\t9600\r\nserial\t115200\r\n") + (getenv("KNOWN") ? std::string("known\t10.0.0.1:22\t") + getenv("KNOWN") + "\r\n" : ""), 0);
     card.write("SSH", "SEED.DAT", std::string(32, 's'), 0);
     card.write("SSH", "KEY.DAT", "KPK1" + std::string(32, 5), 0);
+    Linked::own = Linked::files = &card;
+    if (argc < 4 || atoi(argv[3]) & 1) { Linked l; l.load(); if (l.all.size() != 1 || !l.use(Linked::WEB) || l.use(Linked::MAIL)->server() != "10.0.0.1" || l.use(Linked::WEB)->pass.key != pretend::knows.key) { puts("the web server that there was isn't among the connections"); return 1; } }
     DiaryFile dates(card);
     memcpy(ui::settings.icon, ui::USUAL, ui::ICONS);
     ui::settings.size = 1;
@@ -89,7 +92,7 @@ int main(int argc, char** argv) {
             alarms::plan(dates.diary);
             (void)dates.coming();
             int go = 0;
-            switch (visits % 11) { case 8: case 9: go = mail(card); break; case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; case 6: go = words(card); break; case 7: go = sheet(card); break; case 5: go = terminal(card); break; default: go = buttons(); }
+            switch (visits % 12) { case 11: if (!(go = connections(Linked::For(visits / 12 % 3)))) go = ui::GO_HOME; break; case 8: case 9: go = mail(card); break; case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; case 6: go = words(card); break; case 7: go = sheet(card); break; case 5: go = terminal(card); break; default: go = buttons(); }
             if (!ui::isGo(go)) { puts("it doesn't say where to go"); return 1; }
         }
     } catch (Over) {}

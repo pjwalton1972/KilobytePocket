@@ -261,7 +261,32 @@ func (h *Hub) rename(id, name string) error {
 }
 
 func (h *Hub) changeWeb(s web.Settings) error {
-	if s.Search = strings.TrimSpace(s.Search); !strings.HasPrefix(s.Search, "http") || !strings.Contains(s.Search, "%s") || strings.ContainsAny(s.Search, " <>\"") {
+	s.Brave, s.Marginalia = oneLine(strings.TrimSpace(s.Brave), 200), oneLine(strings.TrimSpace(s.Marginalia), 200)
+	h.mu.Lock()
+	was, had := h.set.Web.Brave, h.set.Web.Searxng
+	h.mu.Unlock()
+	if s.Brave != "" && s.Brave != was {
+		if err := web.TryBrave(s.Brave); err != nil {
+			return err
+		}
+	}
+	if s.Search = strings.TrimSpace(s.Search); s.Search == web.Frog {
+		s.Search = ""
+	}
+	if s.Searxng = strings.TrimSpace(s.Searxng); s.Searxng != "" && s.Searxng != had {
+		at, err := web.TrySearxng(s.Searxng)
+		if err != nil {
+			return err
+		}
+		s.Searxng = at
+	}
+	if s.Search == "searxng" && s.Searxng == "" {
+		return errors.New("Say where SearXNG is, under Your own, and keys")
+	}
+	if s.Search == "brave" && s.Brave == "" || s.Search == "marginalia" && s.Marginalia == "" {
+		return errors.New("That one needs its key, under Your own, and keys")
+	}
+	if s.Search != "" && !web.Known(s.Search) && (!strings.HasPrefix(s.Search, "http") || !strings.Contains(s.Search, "%s") || strings.ContainsAny(s.Search, " <>\"")) {
 		return errors.New("That search address needs to start with https:// and have %s in it, where the words go")
 	}
 	s.Blocked = web.Short(s.Blocked, 50000)

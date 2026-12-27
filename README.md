@@ -173,7 +173,7 @@ work whenever it's running, by the cable or by WiFi. It needs Chrome, Edge or Ch
     wget -qO- https://raw.githubusercontent.com/pjwalton1972/KilobytePocket/main/server/install.sh | sh
 
 It installs Debian's Chromium and starts by itself from then on. It ends by saying where its settings page is and the password for that, and gives you a
-**pairing code**. On the Psion, choose *Web*, *Menu*, *The web server*, and put the server's address and the code. (If that's left empty, Link is used.) That's only needed once. Run it again to bring
+**pairing code**. On the Psion, choose *Link*, *Connections*, *Add another*, and put the server's address and the code. That's only needed once. Run it again to bring
 the server up to date. As root, `sh /opt/pocketweb/install.sh pair` gives another code, `password` instead makes a new password for the settings page, and `remove` takes it all off.
 
 * **Who can use it:** only Psions that have been paired. Each has a key of its own, and the settings page can pause one or take it off. Anyone else is hung up on, and kept out
@@ -188,9 +188,22 @@ the server up to date. As root, `sh /opt/pocketweb/install.sh pair` gives anothe
 Websites that are hopeless on a Psion, such as YouTube, are listed in `heavy.txt` there, and you can add your own on the settings page. The lock is our own work and new:
 it's tested against an independent version of Noise and against people being awkward, but no one else has looked it over.
 
-**On the Psion**, type an address or some words to look for. (It looks with [FrogFind](http://frogfind.com), which is made for old computers. Google and DuckDuckGo
-take the server for a robot, which is fair enough.) Tab goes from link to link, Enter opens one, Space reads on and Esc goes back. Menu has bookmarks, and
+**On the Psion**, type an address or some words to look for. (Where it looks is below.) Tab goes from link to link, Enter opens one, Space reads on and Esc goes back. Menu has bookmarks, and
 *Keep it on the card*, for reading later with nothing plugged in. The port goes off 20 seconds after the last page.
+
+**Connections:** the Psion remembers every computer that you've joined it to, whether that's Link on a Mac, Link on a phone or the server. *Connections*, in *Link* or under *Set up*, has
+the list. Enter on one uses it for everything. Web and Email go along with that unless you give them one of their own: Ctrl+U in either.
+
+**Searching** tries one place after another until one answers, and says where the results came from. In order, unless you choose another to go first in the *Web* tab of Link or on the server's settings page:
+
+* **[SearXNG](https://github.com/searxng/searxng)**, if you have your own. It asks many search engines at once. This puts it on a Debian machine, set up for Pocket (as root, and the server above is told about it if it's there):
+
+      wget -qO- https://raw.githubusercontent.com/pjwalton1972/KilobytePocket/main/server/searxng.sh | sh
+
+* **Brave Search**, if you give it a key of yours. Some searches each month are covered by its credit, and more cost money.
+* **[FrogFind](http://frogfind.com)**, which is made for old computers and gets its results from DuckDuckGo, when that lets it.
+* **Marginalia**, for small and older websites, if you give it a key of yours.
+* **Wikipedia and [Wiby](https://wiby.me)** together. They need nothing and know less.
 
 Files of up to 1 MB can be downloaded, to `DOWNLOAD` on the card, where DOS can run them and EPOC can find them. The server looks inside a zip, so that you can have
 what's in it, in a folder, or just one of its files. Names are cut to fit DOS, and nothing that's there already is written over. A megabyte takes about a minute and a half.

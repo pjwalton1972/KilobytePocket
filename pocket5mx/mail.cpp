@@ -298,6 +298,7 @@ private:
             case FOLDERS: choices(); return;
             case WHO: if (any) who(); return;
         }
+        if (e.ctrl && (e.key | 32) == 'u' && view == LIST) { another(); return; }
         if (view == READING) { pageKey(e); return; }
         if (e.key == ESC) { if (line.busy() || job != NOTHING) { stopped(); say("Stopped"); } else if (!sought.empty()) { sought.clear(); fillList(); draw(); } else go = GO_HOME; return; }
         if (e.key == LEFT || e.key == RIGHT || e.key == TAB) { const bool to = e.key == TAB ? !inSide : e.key == LEFT; if (to != inSide) { inSide = to; sides(); rows(); } else if (e.key == RIGHT && count()) open(); return; }
@@ -417,8 +418,11 @@ private:
         std::vector<std::string> l{"Look for new email: " + often(post.every), "How many messages to keep of each: " + std::to_string(post.keep)};
         for (auto& a : post.accounts) l.push_back("Folders of " + a.address + "\u2026");
         l.push_back("Accounts are added in Kilobyte Pocket Link");
+        l.insert(l.begin(), through.n ? "It comes through " + through.called() + ". Go through another\u2026" : "Choose the computer it comes through\u2026");
         int k = pick("Folders and settings", l);
         draw();
+        if (k < 0) return;
+        if (k-- == 0) { another(); return; }
         if (k == 0) {
             std::vector<std::string> n;
             int on_ = 0;
@@ -848,8 +852,9 @@ private:
     // ------------------------------------------------ the web server
 
     enum Job { NOTHING, ACCOUNTS, SENDING, SYNCING, NAMES, PART } job = NOTHING;
-    std::string server, me;
-    Pass pass;
+    std::string me;
+    Computer through;                                // the one it goes by way of
+    bool others = false;                            // there are others
     Download file;
     struct Up { std::string name, from, text; };     // from: a file, or it's just the text
     std::vector<Up> up;                              // still to be sent
@@ -868,29 +873,43 @@ private:
 
     void findServer() {
         std::string s;
-        server.clear(); me.clear(); pass = {};
+        Linked l;
+        l.load();
+        const Computer* c = l.use(Linked::MAIL);
+        through = c ? *c : Computer();
+        others = l.all.size() > 1;
+        me.clear();
         card.read("WEB", "WEB.TXT", s, 200000);
-        for (size_t i = 0; i < s.size();) { const size_t e = std::min(s.find('\n', i), s.size()); std::string l = s.substr(i, e - i); while (!l.empty() && l.back() == '\r') l.pop_back(); if (l.compare(0, 7, "server\t") == 0) server = l.substr(7); else if (l.compare(0, 3, "me\t") == 0) me = l.substr(3); i = e + 1; }
-        if (card.read("WEB", "KEY.DAT", s, 44) && s.size() == 44 && s.compare(0, 4, "KPW1") == 0) pass = {s.substr(4, 8), s.substr(12)};
-        if (server.empty()) { Linked l; l.load(); server = l.server(); pass = l.pass; }       // whatever Link's joined to
+        for (size_t i = 0; i < s.size();) { const size_t e = std::min(s.find('\n', i), s.size()); std::string x = s.substr(i, e - i); while (!x.empty() && x.back() == '\r') x.pop_back(); if (x.compare(0, 3, "me\t") == 0) me = x.substr(3); i = e + 1; }
+    }
+    // Which computer it comes by way of.
+    void another() {
+        if (job != NOTHING || line.busy()) stopped();
+        watch = nullptr;
+        const int k = connections(Linked::MAIL), was = through.n;
+        watch = heard;
+        findServer();
+        if (k && k != GO_MAIL) { go = k; return; }
+        draw();
+        if (through.n && through.n != was) say("Email comes through " + through.called() + " now");
     }
     bool ready() {
-        if (server.empty() || pass.id.empty()) {
-            const int a = ask("Email comes by way of a computer", "Join it with Link, on the home screen, or pair with a web server.", "Go to Link", "Web server", 0);
+        if (!through.ready()) {
+            const int a = ask("Email comes by way of a computer", "Join it with Link, on the home screen, or add a web server.", "Go to Link", "Add one", 0);
             if (a == 0) { go = GO_LINK; return false; }
-            if (a == 1) { watch = nullptr; const int k = web(card, true); watch = heard; if (k && k != GO_HOME && k != GO_MAIL) { go = k; return false; } findServer(); }
-            draw();
-            if (server.empty() || pass.id.empty()) return false;
+            if (a == 1) another();
+            else draw();
+            if (go || !through.ready()) return false;
         }
         if (!secrets(card)) { draw(); return false; }
         return true;
     }
-    void ask_(const std::string& what) { line.ask(server, pass, "POCKET1\n" + me + "\nd\n" + what); }
+    void ask_(const std::string& what) { line.ask(through.server(), through.pass, "POCKET1\n" + me + "\nd\n" + what); }
     void request(const std::string& what, Job j) {
         if (automatic && job != NOTHING) stopped();
         if (line.busy() || job != NOTHING) { say("It's busy with something. Wait a moment"); return; }
         if (!ready()) return;
-        status = "Calling the computer"; trouble.clear();
+        status = "Calling " + through.called(); trouble.clear();
         job = j;
         ask_(what);
         draw();
@@ -900,7 +919,7 @@ private:
         const uint32_t t = hw::clock();
         if (!post.every || view != LIST || job != NOTHING || line.busy() || (t >= touched_ && t - touched_ < 3)) return;
         if (looked && t >= looked && t - looked < uint32_t(post.every) * 60) return;
-        if (server.empty() || pass.id.empty() || !secretsReady(card)) return;
+        if (!through.ready() || !secretsReady(card)) return;
         note.clear();
         receive(true);
     }
@@ -971,6 +990,7 @@ private:
     void keepSafe() { if (view == WRITING) keepDraft(); post.save(); }
 
     void arrived() {
+        if (!line.paired.id.empty()) { Linked::met(through.n, line.paired); line.paired = {}; keepSecrets(card); findServer(); }
         Link::Message m;
         while (line.take(m)) {
             if (job == NOTHING) continue;
@@ -978,7 +998,7 @@ private:
             size_t i = 0;
             switch (m.kind) {
                 case 'S': if (!m.data.empty()) { status = m.data; working(); foot(); } break;
-                case 'E': file.stop(); finished(m.data.find("doesn't understand") != std::string::npos ? "The web server needs bringing up to date before it can do email: spot its installer again" : m.data); break;
+                case 'E': file.stop(); finished(m.data.find("doesn't understand") != std::string::npos ? "The web server needs bringing up to date before it can do email: spot its installer again" : m.data + (others && !line.on() ? ". Ctrl+U goes through another" : "")); break;
                 case 'A': if (job == ACCOUNTS) { Post::Account a; a.id = word(i); a.address = word(i); a.name = word(i); a.sign = word(i); told.push_back(a); } break;
                 case 'O': { const std::string id = word(i), w = word(i); if (const auto k = going.find(id); k != going.end() && !w.empty()) { if (w[0] == '1') { went++; post.move(Post::WAITING, k->second, Post::SENT); if (w.size() > 1) trouble = w.substr(1); } else { post.wrong(k->second, w.substr(1)); trouble = "Not sent: " + w.substr(1); } } break; }
                 case 'U': post.updated(m.data, asked); fillList(); if (view == LIST) { sides(); rows(); } break;
@@ -1004,6 +1024,11 @@ private:
             case ACCOUNTS: {
                 if (told.empty()) { finished("There are no email accounts yet. Add one in Kilobyte Pocket Link, on the computer"); return; }
                 auto same = [](const Post::Account& a, const Post::Account& b) { return a.id == b.id && a.address == b.address && a.name == b.name && a.sign == b.sign; };
+                if (const std::string lost = post.without(told); !lost.empty()) {
+                    if (automatic) { finished(through.called() + " doesn't have " + lost + ", so nothing was changed"); return; }
+                    if (ask(fitted(through.called() + " doesn't have " + lost, 420, ::BOLD), "Its messages here would go. They stay on the mail server.", "Go on", "Not now") != 0) { line.close(); draw(); finished(""); return; }
+                    draw();
+                }
                 if (!std::equal(told.begin(), told.end(), post.accounts.begin(), post.accounts.end(), same)) { gone = reading = {-1, 0}; list.clear(); post.nowHas(told); places(); fillList(); if (view == LIST) draw(); }
                 upload();
                 return;

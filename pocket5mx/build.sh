@@ -9,7 +9,7 @@ python3 basic/makebasic.py "$1.basic.S" basic/calls.inc
 F="-march=armv4t -mtune=arm7tdmi -DI8088_FLAT -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffunction-sections -fdata-sections -std=c++20 -Wall -Wextra"
 # What isn't in a hurry is made small, in Thumb code, as there's 7 MB for everything. What is, is made fast.
 FAST="vdu.cpp hardware.cpp dos.cpp ui.cpp notes.cpp document.cpp bookfile.cpp graphfile.cpp editor.cpp calendar.cpp alarms.cpp work.cpp link.cpp stream.cpp call.cpp page.cpp zip.cpp words.cpp outlines.cpp spell.cpp picture.cpp pages.cpp preview.cpp lock.cpp book.cpp sheet.cpp graph.cpp sheetpages.cpp term.cpp screen.cpp ssh.cpp random.cpp tunnel.cpp monocypher/monocypher.c monocypher/monocypher-ed25519.c fat.cpp ../core/i8088.cpp ../core/lx200.cpp ../core/uart.cpp ../core/netcard.cpp ../core/pppline.cpp ../core/lx200_bios.cpp ../core/lx200_graphics.cpp"
-SMALL="main.cpp disks.cpp drives5mx.cpp programs.cpp share.cpp linked.cpp diary.cpp contacts.cpp vcard.cpp sums.cpp buttons.cpp files.cpp passwords.cpp forms.cpp download.cpp post.cpp mail.cpp web.cpp secrets.cpp telnet.cpp bbc.cpp"
+SMALL="main.cpp disks.cpp drives5mx.cpp programs.cpp share.cpp linked.cpp connections.cpp diary.cpp contacts.cpp vcard.cpp sums.cpp buttons.cpp files.cpp passwords.cpp forms.cpp download.cpp post.cpp mail.cpp web.cpp secrets.cpp telnet.cpp bbc.cpp"
 rm -rf "$1.o"; mkdir "$1.o"
 one() { arm-none-eabi-g++ $F $1 -c "$2" -o "$3"; }
 for f in $FAST; do one "-marm -O2" $f "$1.o/$(basename $f).o" & [ $(($(jobs -p | wc -l) % 2)) = 1 ] || wait; done; wait

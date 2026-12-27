@@ -136,6 +136,19 @@ int main(int, char** argv) {
         t.load();
         is("after a lot of rubbish", all(t), all(s));
         t.nowHas({{"cd", "me@b.example", "Me", ""}});
+        {                                            // the same account by way of another computer, which has its own word for it
+            size_t before = 0, after = 0;
+            for (auto& x : t.boxes) before += x.messages.size();
+            Post::Letter l; l.account = "cd"; l.to = "a@b.example"; std::string name, k;
+            t.put(Post::WAITING, l, name);
+            if (!t.without({{"ef", "ME@b.example", "Me", ""}}).empty() || (before && t.without({{"ef", "you@b.example", "Me", ""}}) != "me@b.example")) { puts("whether an account would go"); bad++; }
+            t.nowHas({{"ef", "ME@b.example", "Me", ""}});
+            for (auto& x : t.boxes) { after += x.messages.size(); if (x.account != "ef") bad++; }
+            Post::Letter m;
+            if (before != after || !t.take(Post::WAITING, name, m) || m.account != "ef") { printf("%zu messages came to %zu by way of another computer\n", before, after); bad++; }
+            t.nowHas({{"cd", "me@b.example", "Me", ""}});
+            t.bin(Post::WAITING, name);
+        }
         for (auto& x : t.boxes) if (x.account != "cd") { puts("an account's mail outlived it"); bad++; }
         t.save();
         std::vector<Fat::Entry> e;

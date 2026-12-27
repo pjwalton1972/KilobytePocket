@@ -13,7 +13,7 @@ try:
     from secure import PAIRING, Settings, Tunnel, Watch, at_home
     from fence import Fence
     from settings import Page
-    import mail
+    import mail, search
 except ImportError as e:
     sys.exit(f'Something is missing ({e}). Run the installer again:\n  wget -qO- https://raw.githubusercontent.com/pjwalton1972/KilobytePocket/main/server/install.sh | sh')
 
@@ -63,7 +63,7 @@ def thin(got):
     return not got['pics'] and not got['fields'] and len(got['links']) < 2 and len(re.sub(r'[\x00-\x20]', '', got['body'])) < 25
 
 
-def refused(got, search):
+def refused(got):
     """The page that a search site has for what it takes for robots, and a way to look for the same words elsewhere."""
     u = urllib.parse.urlsplit(got['url'])
     host, asked = u.hostname or '', urllib.parse.parse_qs(u.query)
@@ -75,9 +75,9 @@ def refused(got, search):
     else:
         return None
     words = asked.get('q', [''])[0]
-    return {'title': who + ' said no', 'url': got['url'], 'links': [search.replace('%s', urllib.parse.quote_plus(words)) if words else 'https://frogfind.com/'], 'fields': [], 'pics': [],
+    return {'title': who + ' said no', 'url': got['url'], 'links': [search.for_words('', words) if words else 'https://en.wikipedia.org/'], 'fields': [], 'pics': [],
             'body': '\x011' + who + ' said no\n\x01pIt has noticed that a program is opening its pages for you, and wants proof that you\u2019re a person. That can\u2019t be done from here.'
-                    '\n\x01p\x02000' + ('Look for \u201c' + re.sub(r'[\x00-\x1f]', ' ', words)[:80] + '\u201d with something friendlier' if words else 'Search with something friendlier') + '\x03'}
+                    '\n\x01p\x02000' + ('Look for \u201c' + re.sub(r'[\x00-\x1f]', ' ', words)[:80] + '\u201d with something friendlier' if words else 'Try Wikipedia') + '\x03'}
 
 
 def hopeless(url, settings):
@@ -226,6 +226,7 @@ class Tab:
         self.c, self.session, self.page, self.used = chromium, None, 0, time.time()
         self.jar, self.home = jar, home     # the file with this Psion's cookies, which no other's pages see; and whether it may open what's at home
         self.got = None
+        self.found = None               # the last page of what was looked for
         self.coming = self.file = None  # a download that has begun, and the last that finished
         self.seen = {}                  # the last few pages' numbers, to open them again for someone who's gone back
         self.loads = self.moves = 0
@@ -342,6 +343,21 @@ class Tab:
                 continue
             if same >= (8 if now in ('complete0', 'interactive0') else 2 if self.loads > loads or now.startswith('complete') else 6):
                 return
+
+    async def look_at(self, url, frog, whole):
+        """A website's own page of what it's found and '', or None and what's wrong with it."""
+        try:
+            await self.open()
+            await self.go(url)
+            await self.read(whole)
+        except (Trouble, RuntimeError, OSError):
+            return None, "isn't answering"
+        if refused(self.got):
+            return None, 'takes this for a robot'
+        at = [urllib.parse.urlsplit(l) for l in self.got['links']]
+        if frog and not any(u.path == '/read.php' for u in at):
+            return None, "can't find anything just now"
+        return (None, 'has nothing to say') if thin(self.got) else (self.got, '')
 
     async def read(self, whole):
         if self.coming:
@@ -911,18 +927,28 @@ class Psion:
                         await asyncio.sleep(0)
                     self.add(ord('D'), b'')
                     return
+                ours = None             # what was found, if that's what it was
                 if what.startswith('O '):
                     url, part = self.server.address(what[2:])
-                    if joke := hopeless(url, self.server.settings):
+                    if words := search.words_in(url):
+                        if not (part and tab.found and tab.found['url'] == url):
+                            tab.found = await self.server.finder.find(*words, lambda u, frog: tab.look_at(u, frog, 'w' in wants), say)
+                            if not tab.found:
+                                raise Trouble("There's no such place to look")
+                        ours = tab.found
+                        if not ours['url'].startswith(search.FINDING):
+                            tab.found = None
+                    elif joke := hopeless(url, self.server.settings):
                         self.add(ord('P'), deflate(pack(joke, 0, 1)[0]))
                         self.add(ord('D'), b'')
                         return
-                    await tab.open()
-                    if not (part and tab.got and tab.got['url'].split('#')[0] == url.split('#')[0]):
-                        say('Opening ' + urllib.parse.urlsplit(url).netloc)
-                        await tab.go(url, not what[2:].strip().lower().startswith('http') or urllib.parse.urlsplit(url).hostname in OLD_ONLY)
-                        say('Reading it')
-                        await tab.read('w' in wants)
+                    else:
+                        await tab.open()
+                        if not (part and tab.got and tab.got['url'].split('#')[0] == url.split('#')[0]):
+                            say('Opening ' + urllib.parse.urlsplit(url).netloc)
+                            await tab.go(url, not what[2:].strip().lower().startswith('http') or urllib.parse.urlsplit(url).hostname in OLD_ONLY)
+                            say('Reading it')
+                            await tab.read('w' in wants)
                 elif what.startswith('F '):
                     page, press = map(int, what[2:].split())
                     await tab.open()
@@ -943,8 +969,10 @@ class Psion:
                 else:
                     raise Trouble("The web server doesn't understand that")
                 # Nothing but a program that draws for itself, with not a word to send.
-                g = tab.got
-                if r := refused(g, settings['search']):
+                g = ours or tab.got
+                if ours:
+                    pass
+                elif r := refused(g):
                     g = r
                 elif thin(g) and not g['url'].endswith('#pocketanyway'):
                     g = wish(g['url'], g['title'] or 'That', 'There\u2019s nothing on that page but moving parts: no words that I could find to send you.')
@@ -980,6 +1008,7 @@ class Server:
     def __init__(self, options):
         self.options = options
         self.settings, self.watch = Settings(options.data), Watch()
+        self.finder = search.Finder(self.settings)
         self.fence = Fence((options.port, options.settings_port))
         self.chromium = Chromium(options.browser, os.path.join(options.data, 'chromium'), options.browser_option, self.fence)
         self.tabs, self.on_line, self.calls = {}, {}, {}
@@ -1028,12 +1057,14 @@ class Server:
         part = int(part) if part.isdigit() else None
         if not s:
             raise Trouble("There's nothing to open")
+        if s.startswith(search.FINDING):
+            return s, part
         if not re.match(r'https?://', s, re.I):
             if re.match(r'[a-z][a-z0-9+.-]*:(?!\d)', s, re.I):
                 raise Trouble('Only web pages can be opened')
             host = re.split(r'[/?#]', s)[0]
             if ' ' in s or not re.fullmatch(r'([^\s.]+\.)+[^\s.:]{2,}(:\d+)?|\d+\.\d+\.\d+\.\d+(:\d+)?', host):
-                return self.settings['search'].replace('%s', urllib.parse.quote_plus(s)), part
+                return search.for_words('', s), part
             # Things at home seldom have the secure kind.
             s = ('http://' if re.match(r'(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.', host) or host.split(':')[0].endswith(('.local', '.lan', '.home.arpa')) else 'https://') + s
         # What FrogFind has found, itself: we can show more of it than FrogFind's own version would.
@@ -1069,6 +1100,14 @@ class Server:
                 r = await asyncio.get_running_loop().run_in_executor(None, self.settings.new_password)
             elif what == 'state':
                 r = f"{len(self.settings['psions'])} {1 if self.settings['password'] else 0}"
+            elif what == 'searxng':     # where it's been put, or nothing if it's been taken off
+                try:
+                    self.settings.all['searxng'] = await asyncio.to_thread(search.try_searxng, more) if more else ''
+                    self.settings.save()
+                    self.finder.rests.clear()
+                    r = 'The web server looks there first now' if more else 'The web server knows'
+                except search.Wrong as x:
+                    r = f'! SearXNG {x}'
             elif what == 'try':
                 tab = Tab(self.chromium, self.jar('try'), lambda: True)
                 try:
@@ -1148,7 +1187,7 @@ def main():
     p.add_argument('--browser', default=shutil.which('chromium') or 'chromium')
     p.add_argument('--browser-option', action='append', default=[], help='something more to start it with')
     p.add_argument('--data', default=os.environ.get('STATE_DIRECTORY') or os.path.expanduser('~/.local/share/pocketweb'))
-    p.add_argument('--ask', nargs='+', metavar='WHAT', help='have the one that is running here do something: pair [NAME], password, state, or try ADDRESS')
+    p.add_argument('--ask', nargs='+', metavar='WHAT', help='have the one that is running here do something: pair [NAME], password, state, searxng ADDRESS, or try ADDRESS')
     o = p.parse_args()
     if o.ask:
         sys.exit(asyncio.run(ask(o, ' '.join(o.ask))))

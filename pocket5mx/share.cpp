@@ -41,9 +41,7 @@ uint32_t number(const std::string& s) { return uint32_t(strtoul(s.c_str(), nullp
 class Share {
 public:
     Share(Fat& o, Fat& f) : own(o), files(f) {
-        Linked l;
-        l.load();
-        wifi = l.wifi; address = l.address; pass = l.pass; computer = l.computer;
+        load();
     }
     ~Share() { watch = nullptr; stop(); stream.close(); }
 
@@ -51,27 +49,30 @@ public:
         self = this;
         draw();
         watch = [] { return self->pump(); };
-        if (!wifi || (!address.empty() && !pass.id.empty())) begin();
+        if (!wifi || at.ready()) begin();
         for (;;) {
             const Event e = wait();
             if (e.kind == Event::TICK || e.kind == Event::DATA) { show(); continue; }
             if (e.kind == Event::PEN) {
                 if (e.y >= 34 && e.y < 62 && e.x >= 24 && e.x < 264) choose(e.x >= 144);
-                else if (e.y >= FOOT && e.x > W - 140 && !stream.on()) begin();
+                else if (e.y >= FOOT && e.x > W - 140 && !stream.on()) again();
+                else if (e.y >= 34 && e.y < 62 && e.x >= 300) leave = settings(false);
+                if (leave) return leave;
                 continue;
             }
             if (e.kind != Event::KEY) continue;
             int k = e.key;
             if (k == DO_MENU) {
-                static const Item I[] = {{"The computer's address\u2026", 1}, {"Pair with a code\u2026", 2}, {"Connect again", 3}, {"Home", GO_HOME}};
+                static const Item I[] = {{"Connections\u2026", 1, false}, {"Add another\u2026", 2, false}, {"Connect again", 3, false}, {"Home", GO_HOME, false}};
                 k = menu(I, 4).key;
-                if (k == 1 || k == 2) { settings(k == 2); continue; }
+                if (k == 1 || k == 2) { if ((k = settings(k == 2))) return k; continue; }
                 if (k == 3) { begin(); continue; }
             }
             if (k == ESC) return GO_HOME;
             if (isGo(k)) return k;
             if (k == LEFT || k == RIGHT || k == TAB) choose(!wifi);
-            else if (k == ENTER && !stream.on()) begin();
+            else if (k == ENTER && !stream.on()) again();
+            if (leave) return leave;
         }
     }
 
@@ -79,8 +80,9 @@ private:
     static Share* self;
     Fat &own, &files;
     Stream stream;
-    Pass pass, code;
-    std::string address, computer, state = "", about;
+    Computer at;                                     // the one that's chosen, or it has no number
+    int leave = 0;
+    std::string state = "", about;
     bool wifi = false, changed = true, met = false;
     // What's being sent or put, and how much of it has been.
     enum { NOTHING, SENDING, PUTTING, IGNORING } busy = NOTHING;
@@ -89,9 +91,33 @@ private:
     uint32_t done = 0, sum = 0;
     int sent = 0, put = 0, shown = -1;
 
-    void keep() {
+    void load() {
         Linked l;
-        l.wifi = wifi; l.address = address; l.pass = pass; l.computer = computer;
+        l.load();
+        const Computer* c = l.use(Linked::ALL);
+        at = c ? *c : Computer();
+        wifi = c && c->wifi;
+    }
+    // It's joined to one: which of those that are known, or a new one. It's the one that's chosen from now on.
+    void joined(const std::vector<std::string>& p) {
+        auto word = [&](size_t i) { return i < p.size() ? p[i] : std::string(); };
+        const bool isNew = word(2) == "new" || at.fresh;
+        Linked l;
+        l.load();
+        Computer* c = nullptr;
+        if (!isNew) for (auto& x : l.all) if (!word(3).empty() && hex(x.pass.id) == word(3)) c = &x;
+        if (!c && (wifi || !isNew)) c = l.find(at.n);
+        // One that we knew and has forgotten us, on the cable.
+        if (!c) for (auto& x : l.all) if (x.link && x.itself == word(0) && x.address == word(1)) c = &x;
+        if (!c) c = &l.add({});
+        if (isNew) { c->pass = stream.own(); c->fresh = false; }
+        c->link = true; c->wifi = wifi; c->itself = word(0);
+        if (!wifi && !word(1).empty()) c->address = word(1);
+        at = *c;
+        // If it was here already, by another code, that's no use now.
+        for (auto& x : l.all) if (x.n != at.n && x.link && x.itself == at.itself && x.address == at.address) for (int& k : l.chosen) if (k == x.n) k = at.n;
+        std::erase_if(l.all, [&](const Computer& x) { return x.n != at.n && x.link && x.itself == at.itself && x.address == at.address; });
+        l.chosen[Linked::ALL] = at.n;
         l.keep();
     }
     void say(const std::string& s, const std::string& more = "") { state = s; about = more; changed = true; }
@@ -100,30 +126,30 @@ private:
         if (w == wifi) return;
         stop(); stream.close();
         wifi = w; met = false;
-        keep(); draw();
+        draw();
         begin();
     }
+    void again() { if (wifi && !at.n) leave = settings(true); else begin(); }
     void begin() {
         stop();
         met = false;
-        if (wifi && (address.empty() || (pass.id.empty() && code.id.empty()))) { settings(pass.id.empty()); return; }
-        if (wifi) { stream.wifi(address, code.id.empty() ? pass : code); say("Calling " + (computer.empty() ? address : computer)); }
+        if (wifi && !(!at.address.empty() && !at.pass.id.empty())) { say("Not connected", "Enter adds a computer, by its address and a pairing code."); return; }
+        if (wifi) { stream.wifi(at.address, at.pass); say("Calling " + at.called()); }
         else { stream.cable(); say("Waiting for the computer", "Start Kilobyte Pocket Link there, and choose the cable that this is on."); }
     }
-    void settings(bool pair) {
+    // The list of them, or a new one. Gives somewhere to go, or 0.
+    int settings(bool add) {
         watch = nullptr;
         stop(); stream.close();
-        std::string a = address, c;
-        bool good = askWords("Link by WiFi", "The computer's address", a, false, "Kilobyte Pocket Link shows it, such as 192.168.1.20");
-        if (good && (pair || pass.id.empty())) {
-            good = askWords("Link by WiFi", "The pairing code", c, false, "Kilobyte Pocket Link has one under Pair by WiFi. Connecting by the cable once does it too.");
-            if (good) { code = pairing(c); if (code.id.empty()) { ask("That isn't a code", "It's twelve letters and numbers.", "OK"); good = false; } }
-        }
-        if (good) { address = a; wifi = true; keep(); }
-        settle(); draw();
-        say(good ? "" : "Not connected", good ? "" : wifi ? "Enter tries again." : "");
+        int k = 0, n = 0;
+        if (add) { if (editComputer(n, k)) { Linked l; l.load(); l.chosen[Linked::ALL] = n; l.keep(); } } else k = connections(Linked::ALL);
+        if (k == GO_LINK) k = 0;
         watch = [] { return self->pump(); };
-        if (good) begin();
+        if (k) return k;
+        load();
+        settle(); draw();
+        begin();
+        return 0;
     }
 
     // ---- what's asked for
@@ -150,13 +176,10 @@ private:
         switch (m[0]) {
             case 'W': {                              // its name, its address, and whether we've met
                 const auto p = parts(s, '\n');
-                computer = p[0];
-                if (p.size() > 1 && !p[1].empty() && !wifi) address = p[1];
-                if ((p.size() > 2 && p[2] == "new") || !code.id.empty()) pass = stream.own();
-                code = {};
+                joined(p);
                 met = true;
-                keep();
-                say("Connected to " + computer, "Look after the files from there. Esc finishes.");
+                draw();
+                say("Connected to " + at.called(), "Look after the files from there. Esc finishes.");
                 return;
             }
             case 'I': {
@@ -254,12 +277,19 @@ private:
         if (done >= file.size) { answer('Z', std::to_string(uint32_t(~sum))); sent++; stop(); }
     }
 
+    // Which version of this it speaks, and what it's known by: on the cable, there's no telling yet which computer's there.
+    void greet() {
+        std::string id = at.pass.id.empty() || at.fresh ? "" : hex(at.pass.id), more;
+        if (!wifi) { Linked l; l.load(); for (auto& c : l.all) if (!c.fresh && c.n != at.n) more += (more.empty() ? "" : ",") + hex(c.pass.id); }
+        answer('H', "2\n" + id + "\n" + more);
+    }
+
     // Everything that happens. True if there's something new to show.
     bool pump() {
         switch (stream.poll()) {
             case Stream::SAID: say(stream.text); break;
-            case Stream::THROUGH: answer('H', "2\n" + (pass.id.empty() ? "" : hex(pass.id)) + "\n"); say("Connected"); break;
-            case Stream::LOST: stop(); code = {}; say(met ? "It's finished" : "Not connected", stream.text + ". Enter tries again."); met = false; break;
+            case Stream::THROUGH: greet(); say("Connected"); break;
+            case Stream::LOST: stop(); say(met ? "It's finished" : "Not connected", stream.text + (!met && wifi && !at.link ? ". A web server without Link only does Web and Email." : ". Enter tries again.")); met = false; break;
             default: break;
         }
         std::string m;
@@ -281,6 +311,9 @@ private:
             ui::text(24 + i * 120 + (121 - width(s, BOLD)) / 2, 36, s, BOLD);
             if (wifi == bool(i)) invert(25 + i * 120, 35, 119, 26);
         }
+        frame(300, 34, W - 324, 28, 2);
+        ui::text(312, 37, fitted(at.n ? at.called() : "No computer yet", W - 440));
+        ui::text(W - 34 - width("Connections", SMALL), 40, "Connections", SMALL, 2);
         fill(0, FOOT, W, 1, 2);
         changed = true;
         show();
@@ -304,7 +337,7 @@ private:
             ui::text(24, 188, s, SMALL);
         }
         fill(0, FOOT + 1, W, H - FOOT - 1, 0);
-        ui::text(10, FOOT + 1, "Tab: cable or WiFi    Menu: its address, and pairing    Esc: home", SMALL, 2);
+        ui::text(10, FOOT + 1, "Tab: cable or WiFi    Menu: connections    Esc: home", SMALL, 2);
         if (!stream.on()) ui::text(W - 14 - width("Connect", SMALL), FOOT + 1, "Connect", SMALL);
     }
 };

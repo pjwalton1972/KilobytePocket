@@ -55,8 +55,30 @@
     <label><input type="checkbox" id="downloads"> Let Psions download files</label>
     <label><input type="checkbox" id="heavy"> Turn away websites that a Psion can't use, such as YouTube</label>
     <label><input type="checkbox" id="homePages"> Open pages on your home network too</label>
-    <label for="search">Searching uses this address, with %s where the words go</label>
-    <input id="search" autocomplete="off" spellcheck="false">
+    <h3>Searching</h3>
+    <label for="searchWith">Look here first</label>
+    <select id="searchWith">
+      <option value="">Whichever's best</option>
+      <option value="searxng">SearXNG, if you have your own</option>
+      <option value="brave">Brave Search (needs a key)</option>
+      <option value="frog">FrogFind</option>
+      <option value="marginalia">Marginalia, for small and older websites (needs a key)</option>
+      <option value="wikipedia">Wikipedia</option>
+      <option value="wiby">Wiby, for old-fashioned websites</option>
+      <option value="own">Somewhere else…</option>
+    </select>
+    <div id="ownSearch" hidden><label for="search">Its address, with %s where the words go</label>
+    <input id="search" autocomplete="off" spellcheck="false" placeholder="https://example.com/?q=%s"></div>
+    <p class="note">If it doesn't answer, the others are tried in its place.</p>
+    <details id="keys"><summary>Your own, and keys</summary>
+      <label for="searxng">SearXNG, which asks many search engines at once: its address, such as http://192.168.1.50:8888</label>
+      <input id="searxng" autocomplete="off" spellcheck="false">
+      <p class="note">There's a one-line way to put it on a Debian machine, in <a href="https://github.com/pjwalton1972/KilobytePocket/blob/main/server/searxng.sh" target="_blank" rel="noopener">server/searxng.sh</a>. Anywhere else, json has to be among the formats in its settings.yml.</p>
+      <label for="brave">Brave Search: from <a href="https://brave.com/search/api/" target="_blank" rel="noopener">brave.com/search/api</a>. Choose the Search plan, and set a limit there, so that it can't cost you anything you don't expect</label>
+      <input id="brave" autocomplete="off" spellcheck="false">
+      <label for="marginalia">Marginalia: ask for one, as <a href="https://about.marginalia-search.com/article/api" target="_blank" rel="noopener">its own page</a> says</label>
+      <input id="marginalia" autocomplete="off" spellcheck="false">
+    </details>
     <label for="blocked">Other websites to turn away, one on each line</label>
     <textarea id="blocked" rows="4" spellcheck="false" placeholder="example.com"></textarea>
     <p><button id="webSave">Save</button></p>

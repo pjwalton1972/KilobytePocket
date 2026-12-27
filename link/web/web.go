@@ -20,21 +20,24 @@ var heavyList string
 const (
 	quiet = 10 * time.Minute // before a Psion's page is closed
 	most  = 6                // how many have pages open at once
-	// Frog is what's searched with, unless something else is chosen.
+	// Frog is one of the places to look for words. It used to be the only one, so older settings have it.
 	Frog = "https://frogfind.com/?q=%s"
 )
 
 // Settings are the person's own choices.
 type Settings struct {
-	Search   string `json:"search"`
-	Pictures bool   `json:"pictures"`
-	Files    bool   `json:"files"`
-	Heavy    bool   `json:"heavy"` // use the list of websites that there's no point sending
-	Blocked  string `json:"blocked"`
-	Home     bool   `json:"home"` // let Psions open pages on the home network
+	Search     string `json:"search"` // where to look first: one of engines, or an address with %s in it. Empty is for whichever's best
+	Brave      string `json:"brave"`  // the person's own keys
+	Marginalia string `json:"marginalia"`
+	Searxng    string `json:"searxng"` // where the person's own is
+	Pictures   bool   `json:"pictures"`
+	Files      bool   `json:"files"`
+	Heavy      bool   `json:"heavy"` // use the list of websites that there's no point sending
+	Blocked    string `json:"blocked"`
+	Home       bool   `json:"home"` // let Psions open pages on the home network
 }
 
-func Usual() Settings { return Settings{Search: Frog, Pictures: true, Files: true, Heavy: true} }
+func Usual() Settings { return Settings{Pictures: true, Files: true, Heavy: true} }
 
 // Server opens pages for Psions, each of which has its own cookies.
 type Server struct {
@@ -45,6 +48,7 @@ type Server struct {
 	most     int // pages at once
 	mu       sync.Mutex
 	tabs     map[string]*Tab
+	rests    map[string]rest // places to look that aren't to be tried again until then
 	Opened   int
 }
 
@@ -65,7 +69,7 @@ func newServer(folder string, settings func() Settings, ports func() []int, most
 	if err := f.start(); err != nil {
 		return nil, err
 	}
-	s := &Server{Settings: settings, folder: folder, fence: f, browser: find(f), most: most, tabs: map[string]*Tab{}}
+	s := &Server{Settings: settings, folder: folder, fence: f, browser: find(f), most: most, tabs: map[string]*Tab{}, rests: map[string]rest{}}
 	go func() {
 		for range time.Tick(30 * time.Second) {
 			s.mu.Lock()
@@ -203,7 +207,7 @@ func hopeless(to string, s Settings) *Got {
 }
 
 // robots: the page that a search site has for what it takes for robots becomes a way to look for the same words elsewhere.
-func robots(g *Got, search string) *Got {
+func robots(g *Got) *Got {
 	u, err := url.Parse(g.URL)
 	if err != nil {
 		return nil
@@ -219,11 +223,14 @@ func robots(g *Got, search string) *Got {
 	} else {
 		return nil
 	}
-	words, to, say := asked.Get("q"), "https://frogfind.com/", "Search with something friendlier"
+	words, to, say := asked.Get("q"), "", ""
 	if words != "" {
-		to = strings.ReplaceAll(search, "%s", url.QueryEscape(words))
+		to = forWords("", words)
 		w := []rune(control.ReplaceAllString(words, " "))
 		say = "Look for \u201c" + string(w[:min(80, len(w))]) + "\u201d with something friendlier"
+	}
+	if to == "" {
+		to, say = "https://en.wikipedia.org/", "Try Wikipedia"
 	}
 	return &Got{Title: who + " said no", URL: g.URL, Links: []string{to},
 		Body: "\x011" + who + " said no\n\x01pIt has noticed that a program is opening its pages for you, and wants proof that you\u2019re a person. That can\u2019t be done from here.\n\x01p\x02000" + say + "\x03"}
@@ -236,6 +243,9 @@ func (s Settings) address(a string) (string, int, error) {
 	if a == "" {
 		return "", 0, Trouble("There's nothing to open")
 	}
+	if strings.HasPrefix(a, finding) {
+		return a, n, nil
+	}
 	if !http_.MatchString(a) {
 		if scheme.MatchString(a) {
 			return "", 0, Trouble("Only web pages can be opened")
@@ -245,7 +255,7 @@ func (s Settings) address(a string) (string, int, error) {
 			host = a[:i]
 		}
 		if strings.Contains(a, " ") || !website.MatchString(host) {
-			return strings.ReplaceAll(s.Search, "%s", url.QueryEscape(a)), n, nil
+			return forWords("", a), n, nil
 		}
 		// Things at home seldom have the secure kind.
 		name, _, _ := strings.Cut(host, ":")
@@ -297,6 +307,7 @@ func (s *Server) Answer(ctx context.Context, id, wants, what string, more []stri
 		add('D', nil)
 		return nil
 	}
+	var ours *Got // what was found, if that's what it was
 	switch {
 	case strings.HasPrefix(what, "O "):
 		to, p, err := set.address(what[2:])
@@ -304,6 +315,17 @@ func (s *Server) Answer(ctx context.Context, id, wants, what string, more []stri
 			return err
 		}
 		n = p
+		if with, words, ok := wordsIn(to); ok {
+			if ours = t.found; p == 0 || ours == nil || ours.URL != to {
+				if ours, err = s.find(ctx, t, with, words, whole, say); err != nil {
+					return err
+				}
+			}
+			if t.found = ours; !strings.HasPrefix(ours.URL, finding) {
+				t.found = nil
+			}
+			break
+		}
 		if joke := hopeless(to, set); joke != nil {
 			b, _ := Pack(joke, 0, 1)
 			add('P', Deflate(b))
@@ -373,7 +395,9 @@ func (s *Server) Answer(ctx context.Context, id, wants, what string, more []stri
 	}
 	// Nothing but a program that draws for itself, with not a word to send.
 	g := t.got
-	if r := robots(g, set.Search); r != nil {
+	if ours != nil {
+		g = ours
+	} else if r := robots(g); r != nil {
 		g = r
 	} else if thin(g) && !strings.HasSuffix(g.URL, "#pocketanyway") {
 		title := g.Title

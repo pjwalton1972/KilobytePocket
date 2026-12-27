@@ -125,9 +125,10 @@ let webLoaded = false;                               // what's being typed isn't
 function loadWeb() {
   const w = state.web;
   webLoaded = true;
-  $('pictures').checked = w.pictures; $('downloads').checked = w.files; $('heavy').checked = w.heavy; $('homePages').checked = w.home; $('search').value = w.search; $('blocked').value = w.blocked;
+  $('pictures').checked = w.pictures; $('downloads').checked = w.files; $('heavy').checked = w.heavy; $('homePages').checked = w.home; const own = (w.search || '').includes('%s') && !w.search.includes('frogfind.com'); $('search').value = own ? w.search : ''; $('searchWith').value = own ? 'own' : (w.search || '').includes('%s') ? '' : w.search || ''; $('ownSearch').hidden = !own; $('brave').value = w.brave || ''; $('marginalia').value = w.marginalia || ''; $('searxng').value = w.searxng || ''; $('keys').open = !!(w.brave || w.marginalia || w.searxng); $('blocked').value = w.blocked;
 }
-const saveWeb = trying(async () => { await api('web', { Web: { search: $('search').value, pictures: $('pictures').checked, files: $('downloads').checked, heavy: $('heavy').checked, home: $('homePages').checked, blocked: $('blocked').value } }); return true; });
+const saveWeb = trying(async () => { await api('web', { Web: { search: $('searchWith').value === 'own' ? $('search').value : $('searchWith').value, brave: $('brave').value, marginalia: $('marginalia').value, searxng: $('searxng').value, pictures: $('pictures').checked, files: $('downloads').checked, heavy: $('heavy').checked, home: $('homePages').checked, blocked: $('blocked').value } }); return true; });
+$('searchWith').onchange = () => { const v = $('searchWith').value; $('ownSearch').hidden = v !== 'own'; if ((v === 'searxng' || v === 'brave' || v === 'marginalia') && !$(v).value) { $('keys').open = true; $(v).focus(); } };
 $('webSave').onclick = async () => { if (await saveWeb()) say('Saved'); };
 for (const n of ['pictures', 'downloads', 'heavy', 'homePages']) $(n).onchange = saveWeb;
 

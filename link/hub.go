@@ -584,15 +584,19 @@ func (h *Hub) address() string {
 
 func (h *Hub) found(s *wire.Stream, way string) {
 	p := &psion.Psion{S: s}
-	speaks, id, err := p.Hello()
+	speaks, ids, err := p.Hello()
 	if err != nil {
 		s.Close()
 		return
 	}
 	h.mu.Lock()
-	b, _ := hex.DecodeString(id)
-	is := s.ID != tunnel.Pairing && h.keyOf(string(b)) != nil
-	if s.Who = strings.ToLower(id); !is {
+	known := ""
+	for _, id := range ids {
+		if b, _ := hex.DecodeString(id); known == "" && s.ID != tunnel.Pairing && h.keyOf(string(b)) != nil {
+			known = strings.ToLower(id)
+		}
+	}
+	if s.Who = known; known == "" {
 		s.Who = h.add(s.T.Own)
 	}
 	h.saw(s.Who, way)
@@ -612,7 +616,7 @@ func (h *Hub) found(s *wire.Stream, way string) {
 	if old != nil {
 		old.S.Close()
 	}
-	if p.Greet(name, address, is) != nil {
+	if p.Greet(name, address, known) != nil {
 		return
 	}
 	info, err := p.Info()

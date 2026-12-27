@@ -57,6 +57,7 @@ struct Post {
     void dropBox(size_t n);
     // The accounts there are now. Those that have gone take their mail with them.
     void nowHas(const std::vector<Account>& l);
+    std::string without(const std::vector<Account>& l) const;                 // one with mail here that isn't among those: its address, or ""
     const Account* account(const std::string& id) const;
 
     bool read(const Box& b, uint32_t uid, Whole& w);

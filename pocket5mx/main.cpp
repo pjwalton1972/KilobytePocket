@@ -84,6 +84,7 @@ void findCard() {
     if (k >= 10240) snprintf(freeText, sizeof freeText, "%lu MB free on the card", k / 1024);
     else snprintf(freeText, sizeof freeText, "%lu KB free on the card", k);
     Linked::own = card.ready() ? &own() : nullptr;
+    Linked::files = &card;
     dates.load();
     alarms::plan(dates.diary);
     Drives d;
@@ -398,7 +399,7 @@ void open(int n) {
             case TERM: then = terminal(card); break;
             case BASIC: then = basic(nullptr); break;
             case SET_UP: {
-                static const Item I[] = {{"What the printed buttons do", BUTTONS + 1}, {"Clock", CLOCK_PAGE + 1}, {"Pen, if taps miss", PEN_PAGE + 1}, {"Web server", SERVER_PAGE + 1}, {"The card's free space", SPACE_PAGE + 1}};
+                static const Item I[] = {{"What the printed buttons do", BUTTONS + 1}, {"Clock", CLOCK_PAGE + 1}, {"Pen, if taps miss", PEN_PAGE + 1}, {"Connections", SERVER_PAGE + 1}, {"The card's free space", SPACE_PAGE + 1}};
                 const int k = menu(I, 5).key;
                 if (isGo(k)) then = k; else if (k) { n = k - 1; continue; }
                 break;
@@ -407,7 +408,7 @@ void open(int n) {
             case PEN_PAGE: setUpPen(); break;
             case LINK: diaryChanged = [] { dates.load(); alarms::plan(dates.diary); }; then = share(own(), card); break;
             case SPACE_PAGE: useSpace(true); break;
-            default: then = web(card, true);
+            default: then = connections(Linked::ALL); if (!then) then = GO_HOME;
         }
         keepSettings();
         settle();

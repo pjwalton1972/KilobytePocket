@@ -60,6 +60,7 @@ type Tab struct {
 	home  func() bool
 	mu    sync.Mutex // held for as long as something's being done with it
 	used  time.Time
+	found *Got // the last page of what was looked for
 	got   *Got
 	page  uint32
 	file  *File

@@ -39,7 +39,7 @@ main() {
     new=$(mktemp -d)
     trap 'rm -rf "$new"' EXIT
     here=$(dirname "$0")
-    for f in pocketweb.py secure.py fence.py settings.py mail.py page.js heavy.txt install.sh; do
+    for f in pocketweb.py secure.py fence.py settings.py mail.py search.py page.js heavy.txt install.sh searxng.sh; do
         if [ -f "$here/pocketweb.py" ] && [ "$here" != "$TO" ]; then cp "$here/$f" "$new/$f"; else wget -q -O "$new/$f" "$FROM/$f"; fi
     done
     for f in "$new"/*.py; do python3 -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$f"; done
@@ -87,7 +87,7 @@ EOF
     [ "$2" = 1 ] || echo "The password is          $(ask password)   (which you can change there)"
     if [ "$1" = 0 ]; then
         echo
-        echo "To pair your Psion:      on it, choose Web, Menu, The web server. Then put"
+        echo "To pair your Psion:      on it, choose Connections in the set-up menu, and Add another. Then put"
         echo "  its address            $where"
         echo "  pairing code           $(ask pair)   (for 15 minutes, once. The settings page gives more)"
     fi
