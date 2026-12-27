@@ -845,7 +845,7 @@ private:
     std::vector<size_t> asked;
     std::vector<Post::Account> told;
     std::map<std::string, std::string> going;        // which file each letter's in, by its id
-    int fresh = 0, went = 0, unsaved = 0; bool untouched = false;                // no one's moved since it began, so it can stay at the top
+    int fresh = 0, went = 0, unsaved = 0; bool untouched = false;                // no one's moved since it began, so it can go to what's new
     std::string trouble;
 
     void findServer() {
@@ -876,7 +876,7 @@ private:
         ask_(what);
         draw();
     }
-    void receive() { if (line.busy() || job != NOTHING) { say("It's busy with something. Wait a moment"); return; } untouched = !chosen; told.clear(); fresh = went = 0; going.clear(); up.clear(); request("ML", ACCOUNTS); }
+    void receive() { if (line.busy() || job != NOTHING) { say("It's busy with something. Wait a moment"); return; } untouched = true; told.clear(); fresh = went = 0; going.clear(); up.clear(); request("ML", ACCOUNTS); }
 
     void upload() {                                  // what's waiting to go, and then what there is here
         std::string w;
@@ -947,7 +947,7 @@ private:
                 case 'A': if (job == ACCOUNTS) { Post::Account a; a.id = word(i); a.address = word(i); a.name = word(i); a.sign = word(i); told.push_back(a); } break;
                 case 'O': { const std::string id = word(i), w = word(i); if (const auto k = going.find(id); k != going.end() && !w.empty()) { if (w[0] == '1') { went++; post.move(Post::WAITING, k->second, Post::SENT); if (w.size() > 1) trouble = w.substr(1); } else { post.wrong(k->second, w.substr(1)); trouble = "Not sent: " + w.substr(1); } } break; }
                 case 'U': post.updated(m.data, asked); fillList(); if (view == LIST) { sides(); rows(); } break;
-                case 'M': { bool f = false; if (post.arrived(m.data, asked, f)) fresh += f; else if (post.failed) { line.close(); finished("The card may be full, locked or out of its slot"); break; } active(); if (++unsaved >= 25) { unsaved = 0; post.save(); } fillList(); if (untouched && view == LIST) chosen = first = 0; if (view == LIST) { sides(); rows(); } break; }
+                case 'M': { bool f = false; if (post.arrived(m.data, asked, f)) fresh += f; else if (post.failed) { line.close(); finished("The card may be full, locked or out of its slot"); break; } active(); if (++unsaved >= 25) { unsaved = 0; post.save(); } fillList(); if (untouched && f && view == LIST && !shelved()) chosen = first = 0; if (view == LIST) { sides(); rows(); } break; }
                 case 'T': { const std::string id = word(i); const auto* a = post.account(id); trouble = (a ? a->address + ": " : "") + word(i); break; }
                 case 'L': { auto& l = folders[foldersOf]; l.clear(); for (size_t k = 0; k < m.data.size();) { const size_t e = std::min(m.data.find('\n', k), m.data.size()); if (e > k) l.push_back(m.data.substr(k, e - k)); k = e + 1; } break; }
                 case 'F': if (!file.begin(m.data)) { line.close(); finished(file.why); } else { status = file.progress(); foot(); } break;
