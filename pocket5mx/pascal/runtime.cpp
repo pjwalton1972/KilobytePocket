@@ -15,6 +15,7 @@ int pascalEnter(uint32_t code, uint32_t data, uint32_t stack);
 [[noreturn]] void pascalLeave(uint32_t where);
 extern uint32_t pascalOurs, pascalWhere;
 void pascalFlush();                                  // some instructions have just been written
+void pascalBetween(uint32_t from, uint32_t to);      // while they're running, this is where they are
 [[noreturn]] void x_stop(int n, uint32_t where);
 #define FAR(x) void x_##x();
 FAR(checkIO) FAR(realDivide) FAR(realTrunc) FAR(realRound) FAR(writeString) FAR(writeInt) FAR(writeChar) FAR(writeBool) FAR(writeReal) FAR(writeLine) FAR(writeRecord)
@@ -385,6 +386,9 @@ const char* meaning(int n) {
 
 // ------------------------------------------------ what the program calls
 
+// It's been asked to stop, in the middle of something of its own.
+extern "C" [[noreturn]] void pascalStopped() { m->end.left = true; m->leave(); }
+
 extern "C" {
 static int p_divide(int a, int b) { return b == -1 ? int(0u - unsigned(a)) : a / b; }
 static int p_modulo(int a, int b) { return b == -1 ? 0 : a % b; }
@@ -732,7 +736,9 @@ Ending run(const Program& p, const std::vector<string>& words, const string& fol
     k->assign(k->known("INPUT"), ""); k->open(k->known("INPUT"), 1, 0, 'r');
     k->assign(k->known("OUTPUT"), ""); k->open(k->known("OUTPUT"), 1, 0, 'w');
     pascalFlush();
+    pascalBetween(code, uint32_t(code + p.code.size() * 4));
     pascalEnter(code + p.entry * 4, uint32_t(uintptr_t(k->data)), k->stackTop());
+    pascalBetween(0, 0);
     k->closeAll();
     h.sound(0);
     Ending e = std::move(k->end);

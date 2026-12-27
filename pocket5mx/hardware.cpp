@@ -24,7 +24,7 @@ volatile uint8_t& attribute(uint32_t a) { return *reinterpret_cast<volatile uint
 
 void pause(uint32_t ms) { const uint32_t t = ticks(); while (ticks() - t < ms * (TIMER / 1000)) {} }
 uint32_t sectors = 0;
-bool serial = false;
+bool serial = false, beating = false;
 uint32_t serialOut = 0;
 enum { SERIALINT = 1 << 13 };
 
@@ -69,7 +69,7 @@ uint32_t ticks() {
 
 void rest() { reg(0x408) = 0; asm volatile("nop\nnop\nnop"); }
 bool tick() {
-    if (serial) { if (!serialTick) return false; serialTick = 0; return true; }
+    if (serial || beating) { if (!serialTick) return false; serialTick = 0; return true; }
     if (!(reg(INTRSR) & TINT)) return false;
     reg(0x418) = 0;
     return true;
@@ -118,8 +118,10 @@ void keys(uint8_t columns[8]) {
 }
 
 bool off(uint32_t until) {
+    const bool beaten = beating;
     beep(0);
     serialOff();
+    beats(false);
     cardRest();
     uint8_t k[8];
     auto any = [&] { keys(k); for (uint8_t c : k) if (c) return true; return false; };
@@ -147,6 +149,7 @@ bool off(uint32_t until) {
     last = reg(0xC24) & 0xFFFF;
     while (any()) rest(), tick();                // the key that woke it isn't for DOS
     if (sectors) cardStart();
+    beats(beaten);
     return byClock;
 }
 
@@ -178,16 +181,18 @@ void serialOn(uint32_t baud) {
     reg(0x714) = 0;
     reg(0x70C) = 1;
     serialIn = serialOut = 0;
-    serialTick = 0;
+    if (!beating) serialTick = 0;
     serial = true;
     reg(0x718) = 1;
     reg(INTENS) = SERIALINT;
     letIn(true);
 }
 
+void beats(bool on) { if (on == beating) return; beating = on; serialTick = 0; letIn(on || serial); }
+
 void serialOff() {
     if (!serial) return;
-    letIn(false);
+    letIn(beating);
     reg(INTENC) = SERIALINT;
     reg(0x718) = 0;
     reg(0x70C) = 0;

@@ -283,7 +283,9 @@ std::string Screen::text() const {
 
 // ------------------------------------------------------------ on the 5mx's screen
 
-void Screen::drawCell(int px, int py, Cell c, bool cursor) {
+void Screen::letterSize(int n, int& w, int& h) { w = MONOS[n].w; h = MONOS[n].h; }
+
+void Screen::drawCell(int kind, int px, int py, Cell c, bool cursor) {
     const Mono& m = MONOS[kind];
     const int wide = m.w, high = m.h;
     // Letters are black on nothing. Any colour behind them is a light grey, and what's reversed is nothing on black.
@@ -363,7 +365,7 @@ void Screen::draw(bool cursor) {
             if (!fresh && from[i] == was[i] && on == wasOn) continue;
             if (fresh && from[i] == Cell() && !on) { was[i] = from[i]; continue; }
             was[i] = from[i];
-            drawCell(left + i * m.w, above + j * m.h, from[i], on);
+            drawCell(kind, left + i * m.w, above + j * m.h, from[i], on);
         }
     }
     drawnX = cx; drawnY = cy;

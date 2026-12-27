@@ -41,6 +41,7 @@ int _write(int, char*, int) { return -1; } int _read(int, char*, int) { return -
 extern char end[];
 void* _sbrk(int n) { static char* at = end; char* p = at; at += n; return p; }
 void pascalFlush() {}
+void pascalBetween(uint32_t, uint32_t) {}
 }
 int main() {
     static Host h;

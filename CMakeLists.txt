@@ -100,8 +100,10 @@ add_test(NAME sheet COMMAND sheet)
 add_test(NAME server COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/server.py $<TARGET_FILE:tunnel>)
 add_test(NAME mail COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/mail.py)
 add_test(NAME search COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/search.py)
-add_executable(apps tests/apps.cpp pocket5mx/telnet.cpp pocket5mx/mail.cpp pocket5mx/post.cpp pocket5mx/editor.cpp pocket5mx/download.cpp pocket5mx/sheetpages.cpp pocket5mx/graph.cpp pocket5mx/lock.cpp pocket5mx/passwords.cpp pocket5mx/outlines.cpp pocket5mx/spell.cpp pocket5mx/picture.cpp pocket5mx/pages.cpp pocket5mx/preview.cpp pocket5mx/forms.cpp pocket5mx/sheet.cpp pocket5mx/book.cpp pocket5mx/bookfile.cpp pocket5mx/graphfile.cpp pocket5mx/words.cpp pocket5mx/files.cpp pocket5mx/document.cpp pocket5mx/secrets.cpp pocket5mx/tunnel.cpp pocket5mx/term.cpp pocket5mx/screen.cpp ${SSH} pocket5mx/linked.cpp pocket5mx/connections.cpp pocket5mx/web.cpp pocket5mx/link.cpp pocket5mx/zip.cpp pocket5mx/call.cpp pocket5mx/page.cpp pocket5mx/notes.cpp pocket5mx/diary.cpp pocket5mx/contacts.cpp pocket5mx/vcard.cpp pocket5mx/sums.cpp pocket5mx/work.cpp pocket5mx/buttons.cpp pocket5mx/ui.cpp pocket5mx/fat.cpp pocket5mx/calendar.cpp pocket5mx/alarms.cpp)
+add_executable(apps tests/apps.cpp pocket5mx/pascal.cpp pocket5mx/pascal/compiler.cpp pocket5mx/code.cpp pocket5mx/menus.cpp pocket5mx/telnet.cpp pocket5mx/mail.cpp pocket5mx/post.cpp pocket5mx/editor.cpp pocket5mx/download.cpp pocket5mx/sheetpages.cpp pocket5mx/graph.cpp pocket5mx/lock.cpp pocket5mx/passwords.cpp pocket5mx/outlines.cpp pocket5mx/spell.cpp pocket5mx/picture.cpp pocket5mx/pages.cpp pocket5mx/preview.cpp pocket5mx/forms.cpp pocket5mx/sheet.cpp pocket5mx/book.cpp pocket5mx/bookfile.cpp pocket5mx/graphfile.cpp pocket5mx/words.cpp pocket5mx/files.cpp pocket5mx/document.cpp pocket5mx/secrets.cpp pocket5mx/tunnel.cpp pocket5mx/term.cpp pocket5mx/screen.cpp ${SSH} pocket5mx/linked.cpp pocket5mx/connections.cpp pocket5mx/web.cpp pocket5mx/link.cpp pocket5mx/zip.cpp pocket5mx/call.cpp pocket5mx/page.cpp pocket5mx/notes.cpp pocket5mx/diary.cpp pocket5mx/contacts.cpp pocket5mx/vcard.cpp pocket5mx/sums.cpp pocket5mx/work.cpp pocket5mx/buttons.cpp pocket5mx/ui.cpp pocket5mx/fat.cpp pocket5mx/calendar.cpp pocket5mx/alarms.cpp)
 add_test(NAME apps COMMAND apps card16.img 40000)
+add_executable(code tests/code.cpp pocket5mx/code.cpp pocket5mx/screen.cpp pocket5mx/ui.cpp pocket5mx/calendar.cpp pocket5mx/alarms.cpp)
+add_test(NAME code COMMAND code)
 set_tests_properties(apps PROPERTIES ENVIRONMENT PAGES=pages.bin)
 add_test(NAME makecard COMMAND makecard ${CMAKE_SOURCE_DIR}/assets/freedos.img ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE 16 card16.img)
 add_test(NAME fat COMMAND fat card16.img card16.out)
@@ -114,8 +116,12 @@ add_test(NAME dos5mx COMMAND psion - image cards.img run 100 clock 1798222000 st
 set_tests_properties(dos5mx PROPERTIES PASS_REGULAR_EXPRESSION "HERE/A.TXT")
 add_executable(vdu tests/vdu.cpp pocket5mx/vdu.cpp)
 add_test(NAME vdu COMMAND vdu)
-add_test(NAME basic COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 210 210 run 100
+add_test(NAME basic COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 210 190 run 100
     type "REC. FILL SIN(PI/6)*200,300,99,99\n" run 200 colour 60 160 101410 colour 40 160 99AA88 colour 110 160 99AA88 type "CALL 0\n" run 60 type "GCOL 0:REC. FILL 100,300,99,99\n" run 200 colour 60 160 99AA88)
+# A Pascal program, typed in and run.
+add_test(NAME pascalapp COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 210 225 run 60 type "\n" run 60 chord 0x46 0x44 run 5
+    type "program Six; var t: Text; i: Integer; begin i := 6; Assign(t, 'R.TXT'); Rewrite(t); WriteLn(t, 'It is number ', i * 7); Close(t) end." run 400 chord 0x46 0x22 run 200 files)
+set_tests_properties(pascalapp PROPERTIES PASS_REGULAR_EXPRESSION "17  PASCAL/R.TXT")
 add_executable(telnet tests/telnet.cpp pocket5mx/telnet.cpp)
 add_test(NAME telnet COMMAND telnet)
 add_executable(post tests/post.cpp pocket5mx/post.cpp pocket5mx/ui.cpp pocket5mx/fat.cpp pocket5mx/calendar.cpp pocket5mx/alarms.cpp)
@@ -129,7 +135,7 @@ add_executable(work tests/work.cpp pocket5mx/work.cpp)
 add_test(NAME sums COMMAND work)
 add_test(NAME pocket COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 colour 330 5 101410 colour 470 100 99AA88 key 0x30 run 30 type "Hello" run 300 colour 2 30 101410 eject)
 set_tests_properties(makecard makecards PROPERTIES FIXTURES_SETUP card16)
-set_tests_properties(fat disks dos5mx post pocket basic PROPERTIES FIXTURES_REQUIRED card16)
+set_tests_properties(fat disks dos5mx post pocket basic pascalapp PROPERTIES FIXTURES_REQUIRED card16)
 set_tests_properties(apps PROPERTIES FIXTURES_REQUIRED "card16;pages")
 
 # The 5mx's pretend WiFi modem.

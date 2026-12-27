@@ -96,6 +96,21 @@ x_stop: ldr     r2, =pascalWhere
         bx      ip
         .ltorg
 
+@ void pascalOn(void (*f)(void*), void* what, void* stack): f(what), with that for a stack.
+        .global pascalOn
+        .type   pascalOn, %function
+pascalOn:
+        stmfd   sp!, {r4, lr}
+        mov     r4, sp
+        mov     sp, r2
+        mov     r3, r0
+        mov     r0, r1
+        mov     lr, pc
+        bx      r3
+        mov     sp, r4
+        ldmfd   sp!, {r4, lr}
+        bx      lr
+
         .bss
         .balign 4
         .global pascalOurs, pascalWhere

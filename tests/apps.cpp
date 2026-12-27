@@ -11,6 +11,8 @@
 #include "../pocket5mx/linked.h"
 #include "../pocket5mx/mail.h"
 #include "../pocket5mx/notes.h"
+#include "../pocket5mx/pascal.h"
+#include "../pocket5mx/pascal/runtime.h"
 #include "../pocket5mx/sheet.h"
 #include "../pocket5mx/sums.h"
 #include "../pocket5mx/term.h"
@@ -58,10 +60,28 @@ void keys(uint8_t c[8]) {
 }
 bool off(uint32_t) { return false; }
 void beep(uint32_t) {}
+void beats(bool) {}
 uint32_t ticks() { return uint32_t(gone) * 8000; }
 bool charging() { return true; }
 bool penDown() { if (rnd() % 12 == 0) penIs = !penIs && rnd() % 3 == 0; return penIs; }
 bool pen(int& x, int& y) { x = int(rnd() % 4096); y = int(rnd() % 4096); return true; }
+}
+
+// There's no ARM here to run them, so what a Pascal program does is anything at all.
+extern "C" { void pascalOn(void (*f)(void*), void* what, void*) { f(what); } void basicFlush() {} }
+namespace pascal {
+Ending run(const Program&, const std::vector<std::string>&, const std::string&, Host& h, uint32_t) {
+    Ending e;
+    for (int i = 0; i < 200 && !h.leaving(); i++) switch (rnd() % 6) {
+        case 0: if (h.key() < 0) i = 200; break;
+        case 1: h.pressed(); break;
+        case 2: h.pause(rnd() % 300); break;
+        case 3: h.screen.attr = uint8_t(rnd()); break;
+        default: for (int k = 0; k < 60; k++) h.screen.put(uint8_t(rnd())); h.breathe();
+    }
+    if (h.leaving()) e.left = true; else if (rnd() & 1) { e.why = "It divided by nothing"; e.line = int(rnd() % 30); }
+    return e;
+}
 }
 
 int main(int argc, char** argv) {
@@ -79,6 +99,9 @@ int main(int argc, char** argv) {
     card.write("SSH", "SSH.TXT", std::string("letters\t1\r\nserver\ttester\t10.0.0.1:22\tkey\r\nserver\tx\t10.0.0.2:23\r\ntelnet\t10.0.0.3:23\r\nserial\t9600\r\nserial\t115200\r\n") + (getenv("KNOWN") ? std::string("known\t10.0.0.1:22\t") + getenv("KNOWN") + "\r\n" : ""), 0);
     card.write("SSH", "SEED.DAT", std::string(32, 's'), 0);
     card.write("SSH", "KEY.DAT", "KPK1" + std::string(32, 5), 0);
+    card.makeFolder("PASCAL", 0);
+    card.write("PASCAL", "one.pas", "program One;\r\nuses Two;\r\n{ a comment\r\n  that goes on }\r\nvar i: Integer;\r\nbegin\r\n  for i := 1 to 10 do\r\n    WriteLn(Twice(i), '\x9C')\r\nend.\r\n", 0);
+    card.write("PASCAL", "two.pas", "unit Two;\ninterface\nfunction Twice(n: Integer): Integer;\nimplementation\nfunction Twice;\nbegin Twice := n * 2 end;\nend.\n", 0);
     Linked::own = Linked::files = &card;
     if (argc < 4 || atoi(argv[3]) & 1) { Linked l; l.load(); if (l.all.size() != 1 || !l.use(Linked::WEB) || l.use(Linked::MAIL)->server() != "10.0.0.1" || l.use(Linked::WEB)->pass.key != pretend::knows.key) { puts("the web server that there was isn't among the connections"); return 1; } }
     DiaryFile dates(card);
@@ -92,7 +115,7 @@ int main(int argc, char** argv) {
             alarms::plan(dates.diary);
             (void)dates.coming();
             int go = 0;
-            switch (visits % 12) { case 11: if (!(go = connections(Linked::For(visits / 12 % 3)))) go = ui::GO_HOME; break; case 8: case 9: go = mail(card); break; case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; case 6: go = words(card); break; case 7: go = sheet(card); break; case 5: go = terminal(card); break; default: go = buttons(); }
+            switch (visits % 13) { case 12: go = pascalHere(card); break; case 11: if (!(go = connections(Linked::For(visits / 13 % 3)))) go = ui::GO_HOME; break; case 8: case 9: go = mail(card); break; case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; case 6: go = words(card); break; case 7: go = sheet(card); break; case 5: go = terminal(card); break; default: go = buttons(); }
             if (!ui::isGo(go)) { puts("it doesn't say where to go"); return 1; }
         }
     } catch (Over) {}

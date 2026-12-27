@@ -643,4 +643,14 @@ bool compile(const std::string& name, const std::string& source, Program& p, Mis
     auto c = std::make_unique<Compiler>(p, m, read, who);
     return c->run(name, source);
 }
+
+uint32_t version() {
+    uint32_t h = 2166136261u;
+    for (const char* t : {SYSTEM_UNIT, CRT_UNIT, DOS_UNIT,
+#define R(x) #x,
+#include "calls.inc"
+#undef R
+         }) for (; *t; t++) h = (h ^ uint8_t(*t)) * 16777619u;
+    return h;
+}
 }

@@ -25,10 +25,13 @@ public:
     void now() { if (back) { back = 0; } }
     bool looking() const { return back != 0; }
     std::string text() const;
+    // One letter on its own, in one of the four sizes, for anything else that needs them all the same width.
+    enum { BOLD = 1, DIM = 2, UNDER = 4, REVERSE = 8, TINT = 16, HIDDEN = 32, BLACK = 64 };
+    static void letterSize(int size, int& w, int& h);
+    static void drawLetter(int size, int px, int py, uint16_t c, uint8_t a, bool cursor = false) { drawCell(size, px, py, {c, a}, cursor); }
 
 private:
     struct Cell { uint16_t c = ' '; uint8_t a = 0; bool operator==(const Cell& o) const { return c == o.c && a == o.a; } };
-    enum { BOLD = 1, DIM = 2, UNDER = 4, REVERSE = 8, TINT = 16, HIDDEN = 32, BLACK = 64 };
     int kind = 0, cols = 80, lines = 24;
     std::vector<Cell> cells, other, shown, gone;     // now; the one that full-screen programs leave be; what's drawn; what went off the top
     size_t goneAt = 0, goneRows = 0;
@@ -56,5 +59,5 @@ private:
     void clear(int from, int to);
     void swap(bool alternate);
     int arg(size_t n, int usual) const { return n < args.size() && args[n] ? args[n] : usual; }
-    void drawCell(int px, int py, Cell c, bool cursor);
+    static void drawCell(int kind, int px, int py, Cell c, bool cursor);
 };

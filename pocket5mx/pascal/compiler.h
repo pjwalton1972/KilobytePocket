@@ -30,6 +30,8 @@ struct Mistake { std::string why, file; int line = 0, column = 0; size_t at = 0;
 
 // Gets a file that's been asked for by {$I} or by uses. False if it isn't there.
 using Reader = bool (*)(void* who, const std::string& name, std::string& text);
+// Something that's different if what a program asks for isn't what it was.
+uint32_t version();
 // False if there's a mistake in it.
 bool compile(const std::string& name, const std::string& source, Program& p, Mistake& m, Reader read = nullptr, void* who = nullptr);
 }

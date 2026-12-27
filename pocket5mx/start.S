@@ -117,9 +117,18 @@ serial: sub     lr, lr, #4
         bic     r2, r2, #0x10000
         b       1b
 2:      str     r2, [r3]
+        ldr     r1, =serialHook                 @ see pascal/tick.S
+        ldr     r1, [r1]
+        cmp     r1, #0
+        bxne    r1
+        .global serialDone
+serialDone:
         ldmfd   sp!, {r0-r3, ip, pc}^
         .ltorg
         .bss
+        .balign 4
+        .global serialHook
+serialHook: .space 4
         .balign 16384
 pages:  .space  16384
         .space  256

@@ -1,6 +1,6 @@
 Pocket for the 5mx - notes, a diary, contacts, a calculator, a word
-processor, a spreadsheet, email, the web, a terminal, BBC BASIC and DOS,
-for a Psion Series 5mx
+processor, a spreadsheet, email, the web, a terminal, BBC BASIC, Pascal
+and DOS, for a Psion Series 5mx
 A test version: it hasn't been tried on a real one yet.
 
 1. Copy anything you want to keep from the Psion's C: to a different card.
@@ -58,6 +58,9 @@ BBC BASIC   Acorn's BASIC V, with an ARM assembler. Type at the > as ever
             listings can go there too. HELP PRINT is about PRINT
             Fn and Tab is Caps Lock, and BASIC remembers it
             Esc is Escape. The Menu has running, opening and saving
+Pascal      Turbo Pascal's language, made into ARM code. Ctrl+R runs it, and
+            Ctrl+C or Menu stops it. The menus along the top have the rest.
+            Programs are plain text in the card's PASCAL folder
 Web         Gets its pages from Kilobyte Pocket Link, once Link below has joined
             them, by cable or WiFi. Or from the web server: see the address below
             and its pairing code. Ctrl+U chooses which computer pages come through
@@ -93,8 +96,8 @@ Link        Joins this to Kilobyte Pocket Link on a Windows, Mac or Linux
             has the list: Enter uses one, for Web and Email too unless they have
             one of their own (Ctrl+U in either)
             It can also back the card up, and bring Pocket up to date
-Programs    Your own shortcuts to DOS and BASIC programs. Menu adds one from the
-            card, then a tap or Enter starts it. Esc goes back
+Programs    Your own shortcuts to DOS, BASIC and Pascal programs. Menu adds
+            one from the card, then a tap or Enter starts it
 To go back to EPOC: press the reset button.
 
 To update Pocket: join it to Kilobyte Pocket Link, which says when there's a

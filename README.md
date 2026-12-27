@@ -89,7 +89,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, **BBC BASIC**, the **web**, a **terminal** for SSH, telnet and serial, and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, **BBC BASIC**, **Pascal**, the **web**, a **terminal** for SSH, telnet and serial, and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
 
@@ -158,6 +158,19 @@ and procedures, `CASE`, `WHILE` and the rest. It has about 3 MB for a program.
 * `*CAT`, `*DELETE`, `*RENAME`, `*COPY`, `*TYPE`, `*SPOOL`, `*EXEC`, `*LOAD`, `*SAVE`, `*KEY`, `*FX` and `*TIME` work.
 
 Programs that are all BASIC should run. Those with 6502 machine code, or that write straight to a BBC's or an Archimedes' screen memory, won't, and neither will ones for RISC OS's desktop.
+
+### Pascal
+
+*Pascal* has the language of Turbo Pascal 5.5, objects and all, with somewhere to write programs and menus along the top. It's written afresh, with nothing of Borland's in it. A program is made
+into ARM code on the Psion itself, in under half a second for a few hundred lines, and runs at the processor's full speed: ten rounds of the usual sieve, to 8,190, take it less than half a second.
+
+* **Ctrl+R** makes it and runs it. If there's a mistake, the cursor goes to it and the line at the bottom says what it is. The same goes for something that goes wrong while it's running, such as a number
+  that's outside an array. **Ctrl+K** only looks for mistakes. **Ctrl+C**, or the Menu key, stops a program, even one that's going round and round.
+* **Programs** are plain text in the card's `PASCAL` folder, saved as you leave or run them, so those from a PC can be copied there. *Compile, Make a program file* makes a `.KPP`, which starts straight away and has
+  none of the text in it. *Programs* on the home screen can have shortcuts to either.
+* **Units**: `Crt`, on a screen of 80 by 25 with its colours as greys, `Dos`, and your own, which are looked for beside the program and then in `PASCAL`. `Graph` is still to come.
+* **What's different**: a `Real` is 8 bytes and so is a `Double`, so files of records from a PC may not match. Sums are done in 32 bits, though an `Integer` is still 16. Pointers are 4 bytes and there's no 64 KB limit on
+  anything. Arrays are checked unless there's a `{$R-}`. What's only for a PC (`asm`, `inline`, `Mem`, `Port`, `Intr`) isn't there. `POCKET` is defined, for `{$IFDEF POCKET}`.
 
 ### The web
 
@@ -303,7 +316,7 @@ when EPOC sets it up. In the emulator that works with every Series 5mx, 5mx PRO 
 | Calculator | Type a sum and press Enter: `12.50*3+20%`, `sqrt(2)`, `2 pi`, `sin 30`. Up brings one back, and `ans` is the last answer |
 | Diary | *Agenda*, printed under the screen, opens it. Type to add something: `10:30 Dentist` and `10:30-11:15 Dentist` both work. Enter opens a day or changes an entry, Ctrl+D deletes, Ctrl+T is today, and Fn with up and down is a week or a month |
 | Link | Beside *Set up*. Joins it to [Kilobyte Pocket Link](#kilobyte-pocket-link) on a computer, by the cable or by WiFi. Tab changes which |
-| Programs | Shortcuts to DOS programs, and to ones that you've written in BASIC. Menu adds one, and a tap or Enter runs it |
+| Programs | Shortcuts to DOS programs, and to ones that you've written in BASIC or Pascal. Menu adds one, and a tap or Enter runs it |
 | DOS | Menu and a number: F1 to F10. Menu and Enter: disks, floppies and other kinds of DOS. Menu and Esc: home |
 
 `pocket5mx/build.sh OUT` makes it all (with `arm-none-eabi-g++`), in `OUT.files`; add `app` to put it in the app as well. `build/psion - image CARD.img run 100
