@@ -5,7 +5,7 @@ name: Link
 on:
   push:
     branches: [main]
-    paths: ['link/**', 'tests/link.py', 'pocket5mx/stream.*', 'pocket5mx/share.*', '.github/workflows/link.yml']
+    paths: ['link/**', 'tests/link.py', 'pocket5mx/stream.*', 'pocket5mx/share.*', 'pocket5mx/link.*', 'pocket5mx/linked.*', '.github/workflows/link.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -13,6 +13,7 @@ concurrency:
   group: link
   cancel-in-progress: true
 env:
+  POCKET_BROWSER: must         # these machines all have one
   VERSION: 0.1.${{ github.run_number }}
 jobs:
   build:
@@ -23,7 +24,7 @@ jobs:
         with: { go-version: stable, cache: false }
       - name: Tests
         run: |
-          (cd link && go vet . ./psion ./tunnel ./wire && go test ./... && go build -o /tmp/pocketlink .)
+          (cd link && go vet . ./psion ./tunnel ./wire ./web ./mail && go test ./... && go build -o /tmp/pocketlink .)
           cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4 --target psion makecard
           python3 tests/link.py build/psion build/makecard /tmp/pocketlink
       - run: sh link/packaging/package.sh "$VERSION" out
@@ -59,4 +60,4 @@ jobs:
         run: |
           gh release view link >/dev/null 2>&1 || gh release create link --prerelease --latest=false --target "$GITHUB_SHA" --title "Kilobyte Pocket Link" --notes "."
           gh release upload link out/* --clobber
-          gh release edit link --title "Kilobyte Pocket Link $VERSION" --notes "Looks after the files on a Psion Series 5mx that's running Kilobyte Pocket, by its cable or by WiFi. Choose the one for your computer: Windows (or Windows-ARM), Mac, or Linux for a PC, a 64-bit Raspberry Pi (ARM64) or a 32-bit one (ARM32). The README says how to open it the first time."
+          gh release edit link --title "Kilobyte Pocket Link $VERSION" --notes "For a Psion Series 5mx that's running Kilobyte Pocket, by its cable or by WiFi: moves files to and from it, and gets it web pages and email. Choose the one for your computer: Windows (or Windows-ARM), Mac, or Linux for a PC, a 64-bit Raspberry Pi (ARM64) or a 32-bit one (ARM32). The README says how to open it the first time."

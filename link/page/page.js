@@ -48,7 +48,9 @@ function show() {
   $('address').textContent = s.address || 'This computer isn\u2019t on a network';
   $('code').textContent = s.code; $('code').hidden = !s.code; $('pair').textContent = s.code ? 'Another code' : 'Pair by WiFi';
   $('wifi').checked = s.wifi; $('stay').checked = s.stay; $('saves').textContent = s.saves; $('version').textContent = s.version;
-  $('paired').textContent = s.paired === 1 ? 'One Psion is paired.' : s.paired ? s.paired + ' Psions are paired.' : 'No Psions are paired yet.'; $('forget').hidden = !s.paired;
+  $('internet').checked = s.internet; $('outside').hidden = !s.internet;
+  $('noBrowser').hidden = s.browser;
+  people(s);
   const j = s.job;
   $('job').hidden = !j;
   if (j) {
@@ -70,6 +72,65 @@ async function watch() {
     }
   }
 }
+
+// ---- Psions, the web and email
+
+let shown = '';                                      // these are only drawn again when they've changed
+function people(s) {
+  if (!webLoaded) loadWeb();
+  const now = JSON.stringify([s.psions, s.accounts, s.here]);
+  if (now === shown) return;
+  shown = now;
+  const name = id => (s.psions.find(p => p.ID === id) || { Name: 'A Psion that\u2019s gone' }).Name;
+  $('nobody').hidden = !!s.psions.length;
+  $('psions').replaceChildren(...s.psions.map(p => {
+    const how = p.ID === s.here ? 'Connected' : p.Busy ? 'Here now' : 'Last here ' + new Date(p.Seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    return el('div', 'thing', el('div', 'about', el('b', '', p.Name), el('span', 'note', how)), button('Rename', async () => { const n = await box('Rename ' + p.Name, '', 'Rename', p.Name); if (n) await api('name', { ID: p.ID, Name: n }); }, p.Name),
+      button('Remove', async () => { if (await box(`Remove ${p.Name}?`, 'Its email accounts and what websites know it by go from this computer too. Nothing on the Psion does. It\u2019ll need the cable or a code to come back.', 'Remove')) await api('remove', { ID: p.ID }); }, p.Name));
+  }));
+  $('accounts').replaceChildren(...s.accounts.map(a => el('div', 'thing', el('div', 'about', el('b', '', a.Address), el('span', 'note', (a.Name ? a.Name + ', ' : '') + 'on ' + name(a.Psion))),
+    button('Change', () => change(a), a.Address),
+    button('Remove', async () => { if (await box(`Remove ${a.Address}?`, 'The mailbox itself isn\u2019t touched.', 'Remove')) await api('maildel', { ID: a.ID }); }, a.Address))));
+  $('noPsion').hidden = !!s.psions.length; $('account').hidden = !s.psions.length;
+  const f = $('account').elements.Psion, was = f.value;
+  f.replaceChildren(...s.psions.map(p => new Option(p.Name, p.ID)));
+  f.value = s.psions.some(p => p.ID === was) ? was : (s.here || (s.psions[0] || {}).ID || '');
+  f.parentElement.hidden = s.psions.length < 2;
+}
+
+const appPassword = a => /@(gmail|googlemail)\.com$/i.test(a) ? 'Google needs an app password here, not your usual one. Make one at myaccount.google.com/apppasswords.' : /@(yahoo|ymail|rocketmail)\.[a-z.]+$|@(aol|aim)\.com$/i.test(a) ? 'Yahoo needs an app password here, not your usual one. Make one on its Account security page.' : /@(outlook|hotmail|live|msn)\.[a-z.]+$/i.test(a) ? 'Microsoft doesn\u2019t let programs like this one sign in with a password, so this may not work.' : '';
+$('account').elements.Address.oninput = e => { const s = appPassword(e.target.value.trim()); $('hintMail').textContent = s; $('hintMail').hidden = !s; };
+$('account').onsubmit = trying(async e => {
+  e.preventDefault();
+  const f = $('account'), v = {}, b = f.querySelector('p button');
+  for (const x of f.elements) if (x.name) v[x.name] = x.type === 'checkbox' ? x.checked : x.type === 'password' ? x.value : x.value.trim();
+  b.disabled = true; $('adding').textContent = 'Signing in\u2026';
+  try { say(await api('mailadd', v) + ' is ready. Send and receive on the Psion collects it'); const p = f.elements.Psion.value; f.reset(); f.elements.Psion.value = p; $('hintMail').hidden = true; }
+  finally { b.disabled = false; $('adding').textContent = ''; }
+});
+
+function change(a) {
+  const d = $('accountBox'), f = d.querySelector('form');
+  $('accountName').textContent = a.Address; f.elements.Name.value = a.Name; f.elements.Sign.value = a.Sign; f.elements.Password.value = '';
+  d.returnValue = '';
+  d.addEventListener('close', trying(async () => { if (d.returnValue) await api('mailset', { ID: a.ID, Name: f.elements.Name.value, Sign: f.elements.Sign.value, Password: f.elements.Password.value }); f.elements.Password.value = ''; }), { once: true });
+  d.showModal(); f.elements.Name.focus();
+}
+
+let webLoaded = false;                               // what's being typed isn't changed under anyone
+function loadWeb() {
+  const w = state.web;
+  webLoaded = true;
+  $('pictures').checked = w.pictures; $('downloads').checked = w.files; $('heavy').checked = w.heavy; $('homePages').checked = w.home; $('search').value = w.search; $('blocked').value = w.blocked;
+}
+const saveWeb = trying(async () => { await api('web', { Web: { search: $('search').value, pictures: $('pictures').checked, files: $('downloads').checked, heavy: $('heavy').checked, home: $('homePages').checked, blocked: $('blocked').value } }); return true; });
+$('webSave').onclick = async () => { if (await saveWeb()) say('Saved'); };
+for (const n of ['pictures', 'downloads', 'heavy', 'homePages']) $(n).onchange = saveWeb;
+
+function tab(n) {
+  for (const b of $('tabs').children) { const on = b.dataset.tab === n; $(b.dataset.tab).hidden = !on; if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+}
+for (const b of $('tabs').children) b.onclick = () => tab(b.dataset.tab);
 
 // ---- files
 
@@ -164,6 +225,7 @@ addEventListener('dragleave', e => { if (!e.relatedTarget) $('list').classList.r
 addEventListener('drop', trying(async e => {
   e.preventDefault(); $('list').classList.remove('over');
   if (!state.connected) return;
+  tab('filesTab');
   const l = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry()).filter(Boolean), out = [];
   for (const x of l) await walk(x, '', out);
   await send(out);
@@ -174,10 +236,9 @@ addEventListener('drop', trying(async e => {
 $('port').onchange = trying(() => api('serial', { port: $('port').value }));
 $('pair').onclick = trying(() => api('code'));
 $('clock').onclick = trying(async () => { await api('clock'); say('The Psion\u2019s clock is right now'); });
-$('settings').onclick = () => { $('options').hidden = !$('options').hidden; $('settings').setAttribute('aria-expanded', !$('options').hidden); if (!$('options').hidden) $('options').scrollIntoView({ behavior: 'smooth' }); };
+$('internet').onchange = trying(() => api('internet', { on: $('internet').checked }));
 $('wifi').onchange = trying(() => api('wifi', { on: $('wifi').checked }));
 $('stay').onchange = trying(() => api('stay', { on: $('stay').checked }));
 $('reveal').onclick = trying(() => api('saves'));
-$('forget').onclick = trying(async () => { if (await box('Forget every Psion?', 'Each one has to be connected by cable, or paired with a code, before it can use WiFi again.', 'Forget them')) await api('forget'); });
 $('quit').onclick = trying(async () => { await api('quit'); window.close(); });
 watch();

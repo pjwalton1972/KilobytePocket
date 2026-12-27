@@ -7,6 +7,7 @@ package wire
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"sync"
@@ -21,8 +22,15 @@ const (
 	biggest = 1 << 20
 )
 
-// Key finds the key that goes with who a Psion says it is, or nil.
-type Key func(id string) []byte
+// Handlers are what's done for the Psions that call.
+type Handlers struct {
+	Key   func(id string) []byte // that goes with who one says it is, or nil
+	Found func(*Stream)          // one that wants its files looked after
+	// Ask is for one that wants a page or its email. add sends some of the answer, which ends with a D or an E.
+	Ask  func(ctx context.Context, s *Stream, request []byte, add func(kind byte, b []byte))
+	Bad  func() // someone got it wrong
+	Once bool   // it's one call, and not a cable where another can follow
+}
 
 var ErrGone = errors.New("the Psion has gone")
 
@@ -30,6 +38,7 @@ var ErrGone = errors.New("the Psion has gone")
 type Stream struct {
 	T        *tunnel.Tunnel
 	ID       string // what it knocked as
+	Who      string // whose it is, for whoever answers it to keep
 	Messages chan []byte
 	send     chan []byte
 	closed   chan struct{}
@@ -77,8 +86,8 @@ func frame(b []byte) []byte {
 	return append(o, 0x7E)
 }
 
-// Serve looks after whoever knocks on c, one after another, until it closes. bad: someone got it wrong.
-func Serve(c io.ReadWriteCloser, key Key, found func(*Stream), bad func()) {
+// Serve looks after whoever knocks on c, one after another, until it closes.
+func Serve(c io.ReadWriteCloser, h Handlers) {
 	frames := make(chan []byte, 64)
 	quit := make(chan struct{})
 	defer close(quit)
@@ -86,15 +95,17 @@ func Serve(c io.ReadWriteCloser, key Key, found func(*Stream), bad func()) {
 	var s *line
 	defer func() {
 		if s != nil {
-			s.Close()
+			s.end()
 		}
 	}()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		var send chan []byte
-		var closed chan struct{}
-		if s != nil {
+		var closed, more chan struct{}
+		if s != nil && s.web != nil {
+			closed, more = s.closed, s.web.more
+		} else if s != nil {
 			closed = s.closed
 			if len(s.out) < window*2 {
 				send = s.send
@@ -112,27 +123,39 @@ func Serve(c io.ReadWriteCloser, key Key, found func(*Stream), bad func()) {
 					}
 					continue
 				}
-				k := key(string(f[4:12]))
+				k := h.Key(string(f[4:12]))
 				if k == nil {
-					bad()
+					h.Bad()
 					continue
 				}
 				t, err := tunnel.Answer(f[4:], k)
 				if err != nil {
-					bad()
+					h.Bad()
 					continue
 				}
 				if s != nil {
-					s.Close()
+					s.end()
 				}
 				now := time.Now()
 				s = &line{Stream: &Stream{T: t, ID: string(f[4:12]), Messages: make(chan []byte, 64), send: make(chan []byte), closed: make(chan struct{})},
 					c: c, knock: f, reply: frame(append([]byte{'n', 0, 0, 0}, t.Reply...)), heard: now, at: now, said: now}
 				c.Write(s.reply)
-				go found(s.Stream)
 			} else if s != nil && f[0] == 'C' {
 				if b, ok := s.T.Open(f[1:]); ok && len(b) >= 4 {
-					s.take(b)
+					switch {
+					case s.web != nil || !s.met && b[0] == 'Q':
+						if s.web == nil {
+							s.met, s.web = true, &asker{had: 0, request: -1, more: make(chan struct{}, 1)}
+						}
+						s.heard = time.Now()
+						s.asked(b, h.Ask)
+					case !s.met && (b[0] == 'm' || b[0] == 'M'):
+						s.met = true
+						go h.Found(s.Stream)
+						s.take(b)
+					case s.met:
+						s.take(b)
+					}
 				}
 			}
 		case m := <-send:
@@ -148,15 +171,25 @@ func Serve(c io.ReadWriteCloser, key Key, found func(*Stream), bad func()) {
 					break
 				}
 			}
+		case <-more:
 		case <-closed:
-			s.seal('x', 0, nil)
+			if s.web == nil {
+				s.seal('x', 0, nil)
+			}
+			s.end()
 			s = nil
+			if h.Once {
+				return
+			}
 			continue
 		case <-tick.C:
 		}
 		if s != nil && !s.push() {
-			s.Close()
+			s.end()
 			s = nil
+			if h.Once {
+				return
+			}
 		}
 	}
 }
@@ -201,6 +234,7 @@ type line struct {
 	c                      io.Writer
 	knock, reply           []byte
 	met                    bool // it's got the reply
+	web                    *asker
 	out                    [][]byte
 	going, tries           int
 	first, next            uint16
@@ -216,7 +250,7 @@ func (s *line) seal(kind byte, n uint16, b []byte) {
 
 func (s *line) take(b []byte) {
 	now := time.Now()
-	s.heard, s.met = now, true
+	s.heard = now
 	n := uint16(b[2]) | uint16(b[3])<<8
 	switch b[0] {
 	case 'x':
@@ -262,6 +296,10 @@ func (s *line) take(b []byte) {
 
 // push sends what there is to send. False if there's no one there.
 func (s *line) push() bool {
+	if s.web != nil {
+		s.pour()
+		return time.Since(s.heard) < 10*time.Minute
+	}
 	now := time.Now()
 	if now.Sub(s.heard) > 25*time.Second {
 		return false
@@ -296,4 +334,99 @@ func (s *line) push() bool {
 		s.seal('a', s.next, nil)
 	}
 	return true
+}
+
+// end is for when it's gone, one way or another.
+func (s *line) end() {
+	s.Close()
+	if s.web != nil && s.web.cancel != nil {
+		s.web.cancel()
+	}
+}
+
+// asker is how pages and email go: a Psion asks, and what's sent is in small numbered pieces, which it asks for again if they're damaged.
+type asker struct {
+	mu        sync.Mutex
+	request   int
+	pieces    [][]byte // each with its kind in front
+	sent, had int
+	more      chan struct{} // there's more to send
+	cancel    context.CancelFunc
+}
+
+const (
+	chunk = 512
+	ahead = 24
+)
+
+func (s *line) webSeal(kind byte, n int, b []byte) {
+	s.c.Write(frame(append([]byte{'C'}, s.T.Seal(append([]byte{kind, byte(s.web.request), byte(n), byte(n >> 8)}, b...))...)))
+}
+
+func (s *line) asked(b []byte, ask func(context.Context, *Stream, []byte, func(byte, []byte))) {
+	w := s.web
+	kind, request, index := b[0], int(b[1]), int(b[2])|int(b[3])<<8
+	switch {
+	case kind == 'X':
+		s.Close()
+	case kind == 'Q' && request == w.request: // it wasn't sure that we'd heard
+		w.sent = w.had
+		s.webSeal('H', 0, nil)
+	case kind == 'Q':
+		if w.cancel != nil {
+			w.cancel()
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		n := &asker{request: request, more: w.more, cancel: cancel}
+		s.web = n
+		go ask(ctx, s.Stream, append([]byte{}, b[4:]...), func(kind byte, b []byte) {
+			if ctx.Err() != nil {
+				return
+			}
+			n.mu.Lock()
+			for {
+				k := kind
+				c := b[:min(len(b), chunk)]
+				if b = b[len(c):]; len(b) > 0 {
+					k |= 0x80
+				}
+				n.pieces = append(n.pieces, append([]byte{k}, c...))
+				if len(b) == 0 {
+					break
+				}
+			}
+			n.mu.Unlock()
+			select {
+			case n.more <- struct{}{}:
+			default:
+			}
+		})
+	case request == w.request:
+		w.mu.Lock()
+		all := len(w.pieces)
+		w.mu.Unlock()
+		if index > all {
+			return
+		}
+		w.had = max(w.had, index)
+		if kind == 'R' {
+			w.sent = min(w.sent, index)
+			s.webSeal('H', 0, nil) // still here
+		}
+	}
+}
+
+func (s *line) pour() {
+	w := s.web
+	for w.request >= 0 && w.sent < w.had+ahead {
+		w.mu.Lock()
+		if w.sent >= len(w.pieces) {
+			w.mu.Unlock()
+			return
+		}
+		p := w.pieces[w.sent]
+		w.mu.Unlock()
+		s.webSeal(p[0], w.sent, p[1:])
+		w.sent++
+	}
 }

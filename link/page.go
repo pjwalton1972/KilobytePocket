@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -17,7 +18,9 @@ import (
 	"strings"
 	"time"
 
+	"kilobyte.uk/pocketlink/mail"
 	"kilobyte.uk/pocketlink/psion"
+	"kilobyte.uk/pocketlink/web"
 )
 
 //go:embed page
@@ -85,12 +88,28 @@ func (p *Page) handler() http.Handler {
 			p.Hub.save()
 			return true, nil
 		},
-		"forget": func(a ask) (any, error) {
+		"remove": func(a ask) (any, error) { p.remove(a.ID); return true, nil },
+		"name":   func(a ask) (any, error) { return true, p.rename(a.ID, a.Name) },
+		"internet": func(a ask) (any, error) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
-			p.set.Psions = nil
+			p.set.Internet = a.On
 			p.Hub.save()
 			return true, nil
+		},
+		"web":     func(a ask) (any, error) { return true, p.changeWeb(a.Web) },
+		"mailadd": func(a ask) (any, error) { return p.addMail(a) },
+		"mailset": func(a ask) (any, error) {
+			return true, p.mail.Change(a.ID, func(x *mail.Account) bool {
+				x.Name, x.Sign = oneLine(a.Name, 80), web.Short(strings.TrimSpace(strings.NewReplacer("\r", "", "\x00", "").Replace(a.Sign)), 1000)
+				if a.Password != "" {
+					x.Password = mail.Password(x.Address, a.Password)
+				}
+				return true
+			})
+		},
+		"maildel": func(a ask) (any, error) {
+			return true, p.mail.Change(a.ID, func(*mail.Account) bool { return false })
 		},
 		"saves": func(a ask) (any, error) { os.MkdirAll(p.saves, 0o755); return true, reveal(p.saves) },
 		"show":  func(a ask) (any, error) { go p.show(); return true, nil },
@@ -133,6 +152,11 @@ func (p *Page) file(w http.ResponseWriter, name string) {
 type ask struct {
 	Path, To, Port string
 	Folder, On     bool
+
+	ID, Name, Sign, Psion               string
+	Address, Password, User, IMAP, SMTP string
+	Homemade                            bool
+	Web                                 web.Settings
 }
 
 func asked(w http.ResponseWriter, r *http.Request) (a ask, ok bool) {
@@ -163,6 +187,64 @@ func (p *Page) with(w http.ResponseWriter, f func(*psion.Psion) (any, error)) {
 	give(w, v, err)
 }
 
+func oneLine(s string, most int) string {
+	return web.Short(strings.TrimSpace(strings.Map(func(c rune) rune {
+		if c < 32 {
+			return ' '
+		}
+		return c
+	}, s)), most)
+}
+
+func (h *Hub) rename(id, name string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if name = oneLine(name, 40); name == "" {
+		return errors.New("It needs a name")
+	}
+	for i := range h.set.Psions {
+		if h.set.Psions[i].ID == id {
+			h.set.Psions[i].Name = name
+		}
+	}
+	h.save()
+	return nil
+}
+
+func (h *Hub) changeWeb(s web.Settings) error {
+	if s.Search = strings.TrimSpace(s.Search); !strings.HasPrefix(s.Search, "http") || !strings.Contains(s.Search, "%s") || strings.ContainsAny(s.Search, " <>\"") {
+		return errors.New("That search address needs to start with https:// and have %s in it, where the words go")
+	}
+	s.Blocked = web.Short(s.Blocked, 50000)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.set.Web = s
+	h.save()
+	return nil
+}
+
+func (p *Page) addMail(a ask) (any, error) {
+	p.mu.Lock()
+	ok := false
+	for _, k := range p.set.Psions {
+		ok = ok || k.ID == a.Psion
+	}
+	p.mu.Unlock()
+	if !ok {
+		return nil, errors.New("Connect a Psion first, as each account belongs to one")
+	}
+	x, err := mail.Find(mail.New{Address: a.Address, Password: a.Password, Name: oneLine(a.Name, 80), User: a.User, IMAP: a.IMAP, SMTP: a.SMTP, Homemade: a.Homemade})
+	if err != nil {
+		return nil, err
+	}
+	x.Psion = a.Psion
+	p.mail.Add(x)
+	p.mu.Lock()
+	p.changed()
+	p.mu.Unlock()
+	return x.Address, nil
+}
+
 // state answers when there's something that the page hasn't seen, or after a while.
 func (p *Page) state(w http.ResponseWriter, r *http.Request) {
 	seen, _ := strconv.Atoi(r.FormValue("seen"))
@@ -182,12 +264,34 @@ func (p *Page) state(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	code := p.code
+	type account struct {
+		ID, Address, Name, Sign, Psion, IMAP, SMTP string
+		Homemade                                   bool
+	}
+	accounts := []account{}
+	for _, a := range p.mail.Accounts("") {
+		accounts = append(accounts, account{a.ID, a.Address, a.Name, a.Sign, a.Psion, a.IMAP.Host, a.SMTP.Host, a.IMAPPin+a.SMTPPin != ""})
+	}
+	type one struct {
+		ID, Name, From string
+		Seen           time.Time
+		Busy           bool
+	}
+	psions := []one{}
+	for _, k := range p.set.Psions {
+		psions = append(psions, one{k.ID, k.Name, k.From, k.Seen, p.busy[k.ID] > 0})
+	}
+	here := ""
+	if p.psion != nil {
+		here = p.psion.S.Who
+	}
+	program, _ := browser("", "")
 	if time.Now().After(p.codeEnds) {
 		code = ""
 	}
 	give(w, map[string]any{"seen": p.version, "connected": p.psion != nil, "way": p.way, "info": p.info, "job": p.job,
 		"port": p.set.Serial, "ports": ports(), "cable": p.cable, "wifi": p.set.WiFi, "air": p.air, "address": p.address(), "code": code,
-		"paired": len(p.set.Psions), "stay": p.set.Stay, "saves": p.saves, "version": version}, nil)
+		"psions": psions, "here": here, "accounts": accounts, "web": p.set.Web, "internet": p.set.Internet, "browser": program != "", "stay": p.set.Stay, "saves": p.saves, "version": version}, nil)
 }
 
 func (p *Page) put(w http.ResponseWriter, r *http.Request) {

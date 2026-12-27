@@ -61,3 +61,11 @@ func TestListens(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 	ports()
 }
+
+func TestAtHome(t *testing.T) {
+	for a, want := range map[string]bool{"192.168.1.9": true, "::ffff:10.0.0.4": true, "127.0.0.1": true, "fe80::1%eth0": true, "100.70.1.1": true, "8.8.8.8": false, "2001:4860:4860::8888": false, "": false} {
+		if atHome(a) != want {
+			t.Errorf("%q at home isn't %v", a, want)
+		}
+	}
+}

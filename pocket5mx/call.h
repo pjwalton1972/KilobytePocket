@@ -22,11 +22,13 @@ public:
     const std::string& number() const { return called; }
     // Looks for what the modem says when the other end goes, in what comes from it. True if that's it.
     bool gone(uint8_t b);
+    bool cable() const { return wired; }
 
 private:
     enum State { OFF, WAKING, HELLO, SPEEDS, CHANGING, PLAIN, DIALLING, JOINING, ONLINE } state = OFF;
     std::string called, who, heard;
     std::string network, password;                   // when it's to join one
+    bool wired = false;                              // "cable" was the number, so there is no modem
     bool asked = false, faster = false, quoted = false, joined = false;
     int tries = 0, part = 0;
     uint32_t at = 0;

@@ -12,6 +12,7 @@
 #include "drives5mx.h"
 #include "fat.h"
 #include "hardware.h"
+#include "linked.h"
 #include "mail.h"
 #include "notes.h"
 #include "programs.h"
@@ -82,6 +83,7 @@ void findCard() {
     const unsigned long k = card.freeKB();
     if (k >= 10240) snprintf(freeText, sizeof freeText, "%lu MB free on the card", k / 1024);
     else snprintf(freeText, sizeof freeText, "%lu KB free on the card", k);
+    Linked::own = card.ready() ? &own() : nullptr;
     dates.load();
     alarms::plan(dates.diary);
     Drives d;
@@ -214,7 +216,7 @@ void item(int n) {
             fill(x + 3, y + 38, 32, 7, 3); for (int k = 0; k < 7; k++) fill(x + 6 + k * 4, y + 40, 2, 3, 0);
             break;
         case WEB:
-            about = card.ready() ? "With a WiFi modem" : "Needs a card";
+            about = card.ready() ? "By cable or WiFi" : "Needs a card";
             for (int j = -18; j <= 18; j++) for (int i = -18; i <= 18; i++) {
                 const int r = i * i + j * j, wide = i * i * 5 + j * j;
                 if (r > 324) continue;

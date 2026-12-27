@@ -9,9 +9,12 @@
   <img src="icon.svg" alt="">
   <div class="who"><h1>Kilobyte Pocket Link</h1><p id="status" role="status">Looking…</p></div>
   <button id="clock" hidden>Set its clock</button>
-  <button id="settings" class="plain" aria-expanded="false">Settings</button>
 </header>
+<nav id="tabs" aria-label="Pages">
+  <button data-tab="filesTab" aria-current="page">Files</button><button data-tab="webTab">Web</button><button data-tab="mailTab">Email</button><button data-tab="options">Settings</button>
+</nav>
 <main>
+<div id="filesTab">
   <section id="connect" hidden>
     <article>
       <h2>By cable</h2>
@@ -42,12 +45,53 @@
     <div id="list" tabindex="-1"></div>
     <p id="hint" class="note">Drop files or folders here to send them to the Psion.</p>
   </section>
-  <section id="options" hidden>
+</div>
+  <section id="webTab" class="sheet" hidden>
+    <h2>Web pages</h2>
+    <p>While this is running, Web on the Psion gets its pages from here, by cable or WiFi, and they're made small enough for it.</p>
+    <p id="noBrowser" class="warn">It needs Chrome, Edge or Chromium on this computer, and there doesn't seem to be one.</p>
+    <label><input type="checkbox" id="pictures"> Send pictures, in greys</label>
+    <label><input type="checkbox" id="downloads"> Let Psions download files</label>
+    <label><input type="checkbox" id="heavy"> Turn away websites that a Psion can't use, such as YouTube</label>
+    <label><input type="checkbox" id="homePages"> Open pages on your home network too</label>
+    <label for="search">Searching uses this address, with %s where the words go</label>
+    <input id="search" autocomplete="off" spellcheck="false">
+    <label for="blocked">Other websites to turn away, one on each line</label>
+    <textarea id="blocked" rows="4" spellcheck="false" placeholder="example.com"></textarea>
+    <p><button id="webSave">Save</button></p>
+  </section>
+  <section id="mailTab" class="sheet" hidden>
+    <h2>Email</h2>
+    <p>Email on the Psion collects and sends by way of this computer. The passwords stay here: the Psion never has them.</p>
+    <div id="accounts"></div>
+    <p id="noPsion" class="note">Connect a Psion first, as each account belongs to one.</p>
+    <form id="account">
+      <h3>Add an account</h3>
+      <label>For<select name="Psion"></select></label>
+      <label>Email address<input name="Address" type="email" required autocomplete="off"></label>
+      <label>Password<input name="Password" type="password" required autocomplete="new-password"></label>
+      <p id="hintMail" class="warn" hidden></p>
+      <label>Your name, as others see it<input name="Name" autocomplete="off"></label>
+      <details><summary>Your own mail server</summary>
+        <p class="note">These are found from the address if they can be. Put a port after a colon if it isn't the usual one.</p>
+        <label>User name, if it isn't the address<input name="User" autocomplete="off"></label>
+        <label>Incoming (IMAP)<input name="IMAP" placeholder="imap.example.com" autocomplete="off" spellcheck="false"></label>
+        <label>Outgoing (SMTP)<input name="SMTP" placeholder="smtp.example.com" autocomplete="off" spellcheck="false"></label>
+        <label><input name="Homemade" type="checkbox"> It has a home-made certificate. Trust the one that it has now</label>
+      </details>
+      <p><button>Add it</button> <span id="adding" class="note" role="status"></span></p>
+    </form>
+  </section>
+  <section id="options" class="sheet" hidden>
+    <h2>Psions</h2>
+    <p id="nobody" class="note">None yet. Each one that you connect is listed here.</p>
+    <div id="psions"></div>
     <h2>Settings</h2>
     <label><input type="checkbox" id="wifi"> Let Psions connect by WiFi</label>
+    <label><input type="checkbox" id="internet"> Answer Psions that call from outside your home network too</label>
+    <p id="outside" class="note" hidden>Your router has to send port 7755 to this computer as well. Only Psions that are listed above get an answer.</p>
     <label><input type="checkbox" id="stay"> Keep running when this window's closed</label>
     <p>Files from the Psion go in <span id="saves"></span>. <button id="reveal" class="plain">Show it</button></p>
-    <p><span id="paired"></span> <button id="forget" class="plain">Forget them</button></p>
     <p class="note">Version <span id="version"></span>. © 2026 Pete Walton, GPL-3.0. <a href="licences.txt">Licences</a> <button id="quit" class="plain">Quit</button></p>
   </section>
 </main>
@@ -58,5 +102,6 @@
 </footer>
 <div id="said" role="alert" hidden></div>
 <dialog id="box"><form method="dialog"><h2 id="boxTitle"></h2><p id="boxText"></p><input id="boxIn" hidden autocomplete="off"><div class="row"><button value="" class="plain" id="boxNo">Cancel</button><button value="yes" id="boxYes">OK</button></div></form></dialog>
+<dialog id="accountBox"><form method="dialog"><h2 id="accountName"></h2><label>Your name, as others see it<input name="Name" autocomplete="off"></label><label>Signature<textarea name="Sign" rows="3"></textarea></label><label>New password, if it's changed<input name="Password" type="password" autocomplete="new-password"></label><div class="row"><button value="" class="plain" formnovalidate>Cancel</button><button value="yes">Save</button></div></form></dialog>
 <script src="page.js"></script>
 </html>

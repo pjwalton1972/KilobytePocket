@@ -10,6 +10,7 @@
 #include "forms.h"
 #include "hardware.h"
 #include "link.h"
+#include "linked.h"
 #include "page.h"
 #include "post.h"
 #include "random.h"
@@ -226,7 +227,7 @@ private:
         fill(SIDE + 1, TOP + ROWS * ROW, W - SIDE - 1, FOOT - TOP - ROWS * ROW, 0);
         if (count()) return;
         std::string a, b;
-        if (post.accounts.empty() && post.shelf[Post::DRAFTS].empty() && post.shelf[Post::WAITING].empty()) { a = "No email here yet"; b = "Send and receive, at the bottom, calls the web server"; }
+        if (post.accounts.empty() && post.shelf[Post::DRAFTS].empty() && post.shelf[Post::WAITING].empty()) { a = "No email here yet"; b = "Send and receive, at the bottom, gets it"; }
         else if (!sought.empty()) a = "Nothing with that in it";
         else if (shelved()) a = side[size_t(place)].n == Post::DRAFTS ? "No drafts" : side[size_t(place)].n == Post::WAITING ? "Nothing waiting to go" : "Nothing sent yet";
         else a = "Nothing here";
@@ -412,7 +413,7 @@ private:
         if (view != LIST) return;
         std::vector<std::string> l{"How many messages to keep of each: " + std::to_string(post.keep)};
         for (auto& a : post.accounts) l.push_back("Folders of " + a.address + "\u2026");
-        l.push_back("Accounts are added on the web server's settings page");
+        l.push_back("Accounts are added in Kilobyte Pocket Link");
         const int k = pick("Folders and settings", l);
         draw();
         if (k == 0) {
@@ -853,11 +854,13 @@ private:
         card.read("WEB", "WEB.TXT", s, 200000);
         for (size_t i = 0; i < s.size();) { const size_t e = std::min(s.find('\n', i), s.size()); std::string l = s.substr(i, e - i); while (!l.empty() && l.back() == '\r') l.pop_back(); if (l.compare(0, 7, "server\t") == 0) server = l.substr(7); else if (l.compare(0, 3, "me\t") == 0) me = l.substr(3); i = e + 1; }
         if (card.read("WEB", "KEY.DAT", s, 44) && s.size() == 44 && s.compare(0, 4, "KPW1") == 0) pass = {s.substr(4, 8), s.substr(12)};
+        if (server.empty()) { Linked l; l.load(); server = l.server(); pass = l.pass; }       // whatever Link's joined to
     }
     bool ready() {
         if (server.empty() || pass.id.empty()) {
-            const int a = ask("Email comes by way of the web server", "This Psion needs pairing with it first.", "Do that now", "Not now", 0);
-            if (a == 0) { watch = nullptr; const int k = web(card, true); watch = heard; if (k && k != GO_HOME && k != GO_MAIL) { go = k; return false; } findServer(); }
+            const int a = ask("Email comes by way of a computer", "Join it with Link, on the home screen, or pair with a web server.", "Go to Link", "Web server", 0);
+            if (a == 0) { go = GO_LINK; return false; }
+            if (a == 1) { watch = nullptr; const int k = web(card, true); watch = heard; if (k && k != GO_HOME && k != GO_MAIL) { go = k; return false; } findServer(); }
             draw();
             if (server.empty() || pass.id.empty()) return false;
         }
@@ -868,7 +871,7 @@ private:
     void request(const std::string& what, Job j) {
         if (line.busy() || job != NOTHING) { say("It's busy with something. Wait a moment"); return; }
         if (!ready()) return;
-        status = "Calling the web server"; trouble.clear();
+        status = "Calling the computer"; trouble.clear();
         job = j;
         ask_(what);
         draw();
@@ -964,7 +967,7 @@ private:
     void done() {
         switch (job) {
             case ACCOUNTS: {
-                if (told.empty()) { finished("The web server has no email accounts yet. Add one on its settings page, at port 7756"); return; }
+                if (told.empty()) { finished("There are no email accounts yet. Add one in Kilobyte Pocket Link, on the computer"); return; }
                 auto same = [](const Post::Account& a, const Post::Account& b) { return a.id == b.id && a.address == b.address && a.name == b.name && a.sign == b.sign; };
                 if (!std::equal(told.begin(), told.end(), post.accounts.begin(), post.accounts.end(), same)) { gone = reading = {-1, 0}; list.clear(); post.nowHas(told); places(); fillList(); if (view == LIST) draw(); }
                 upload();

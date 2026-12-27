@@ -3,11 +3,15 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,8 +20,10 @@ import (
 
 	"go.bug.st/serial"
 
+	"kilobyte.uk/pocketlink/mail"
 	"kilobyte.uk/pocketlink/psion"
 	"kilobyte.uk/pocketlink/tunnel"
+	"kilobyte.uk/pocketlink/web"
 	"kilobyte.uk/pocketlink/wire"
 )
 
@@ -32,6 +38,8 @@ type known struct {
 	ID   string    `json:"id"`
 	Key  string    `json:"key"`
 	Seen time.Time `json:"seen"`
+	Name string    `json:"name"`
+	From string    `json:"from"`
 }
 
 type settings struct {
@@ -39,6 +47,9 @@ type settings struct {
 	WiFi   bool    `json:"wifi"`
 	Stay   bool    `json:"stay"` // when the window's closed
 	Psions []known `json:"psions"`
+	// Internet: answer those that call from outside, too.
+	Internet bool         `json:"internet"`
+	Web      web.Settings `json:"web"`
 }
 
 // Hub is everything that goes on, whether or not anyone's looking.
@@ -60,6 +71,11 @@ type Hub struct {
 	air     string // and with this
 	port    int
 	job     *job
+	asking  []*wire.Stream // those that are
+	web     *web.Server
+	mail    *mail.Mail
+	busy    map[string]int // how many are asking for something, by Psion
+	calls   map[string]int // from each address
 }
 
 type job struct {
@@ -72,10 +88,16 @@ type job struct {
 }
 
 func newHub(folder string, port int) *Hub {
-	h := &Hub{folder: folder, set: settings{WiFi: true}, wrong: map[string][]time.Time{}, port: port}
+	h := &Hub{folder: folder, set: settings{WiFi: true, Web: web.Usual()}, wrong: map[string][]time.Time{}, port: port, busy: map[string]int{}, calls: map[string]int{}}
 	if b, err := os.ReadFile(filepath.Join(folder, "settings.json")); err == nil {
 		json.Unmarshal(b, &h.set)
 	}
+	for i := range h.set.Psions {
+		if h.set.Psions[i].Name == "" {
+			h.set.Psions[i].Name = h.called()
+		}
+	}
+	h.mail = mail.Open(folder)
 	return h
 }
 
@@ -101,13 +123,165 @@ func (h *Hub) keyOf(id string) []byte {
 	return nil
 }
 
-func (h *Hub) add(p tunnel.Pass) {
-	h.set.Psions = append(h.set.Psions, known{hex.EncodeToString(p.ID), hex.EncodeToString(p.Key), time.Now()})
-	if n := len(h.set.Psions); n > 20 {
-		h.set.Psions = h.set.Psions[n-20:]
+// called is a name for one that has none.
+func (h *Hub) called() string {
+	for n := 1; ; n++ {
+		s := "Psion"
+		if n > 1 {
+			s = fmt.Sprintf("Psion %d", n)
+		}
+		used := false
+		for _, k := range h.set.Psions {
+			used = used || k.Name == s
+		}
+		if !used {
+			return s
+		}
 	}
-	h.save()
 }
+
+func (h *Hub) add(p tunnel.Pass) string {
+	id := hex.EncodeToString(p.ID)
+	h.set.Psions = append(h.set.Psions, known{ID: id, Key: hex.EncodeToString(p.Key), Seen: time.Now(), Name: h.called()})
+	h.save()
+	return id
+}
+
+// saw notes that one's been here, and has what it's called.
+func (h *Hub) saw(id, from string) (name string) {
+	for i := range h.set.Psions {
+		if k := &h.set.Psions[i]; k.ID == id {
+			if name = k.Name; time.Since(k.Seen) > time.Minute || k.From != from {
+				k.Seen, k.From = time.Now(), from
+				h.save()
+			}
+		}
+	}
+	return name
+}
+
+// remove is for one that isn't wanted any more: everything of its goes too.
+func (h *Hub) remove(id string) {
+	h.mu.Lock()
+	l := []known{}
+	for _, k := range h.set.Psions {
+		if k.ID != id {
+			l = append(l, k)
+		}
+	}
+	h.set.Psions = l
+	h.save()
+	p, ps := h.psion, h.asking
+	h.mu.Unlock()
+	if p != nil && p.S.Who == id {
+		p.S.Close()
+	}
+	for _, s := range ps {
+		if s.Who == id {
+			s.Close()
+		}
+	}
+	h.mail.Forget(id)
+	h.web.Forget(id)
+}
+
+// atHome is whether someone's on this network, or one like it.
+func atHome(who string) bool {
+	a, err := netip.ParseAddr(who)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap().WithZone("")
+	if l, err := net.InterfaceAddrs(); err == nil {
+		for _, x := range l {
+			if n, ok := x.(*net.IPNet); ok && n.Contains(a.AsSlice()) {
+				return true
+			}
+		}
+	}
+	return a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(a)
+}
+
+// ask is a Psion wanting a page, or its email.
+func (h *Hub) ask(from string) func(context.Context, *wire.Stream, []byte, func(byte, []byte)) {
+	return func(ctx context.Context, s *wire.Stream, request []byte, add func(byte, []byte)) {
+		h.mu.Lock()
+		if s.Who == "" {
+			switch s.ID {
+			case tunnel.Cable:
+				h.mu.Unlock()
+				add('E', []byte("Connect with Link first, so that the computer knows this Psion"))
+				return
+			case tunnel.Pairing:
+				if h.code == "" {
+					h.mu.Unlock()
+					s.Close()
+					return
+				}
+				h.code = "" // it's for one
+				s.Who = h.add(s.T.Own)
+			default:
+				s.Who = hex.EncodeToString([]byte(s.ID))
+			}
+			delete(h.wrong, from)
+			var l []*wire.Stream
+			for _, x := range h.asking {
+				select {
+				case <-x.Gone():
+				default:
+					l = append(l, x)
+				}
+			}
+			h.asking = append(l, s)
+		}
+		who := s.Who
+		h.saw(who, from)
+		h.busy[who]++
+		h.changed()
+		h.mu.Unlock()
+		defer func() {
+			h.mu.Lock()
+			if h.busy[who]--; h.busy[who] == 0 {
+				delete(h.busy, who)
+			}
+			h.changed()
+			h.mu.Unlock()
+		}()
+		if err := h.answer(ctx, who, request, add); err != nil && ctx.Err() == nil {
+			var t web.Trouble
+			if !errors.As(err, &t) {
+				log.Print("Trouble: ", err)
+				t = "Something went wrong on the computer"
+			}
+			add('E', []byte(web.Short(web.Letters(string(t)), 200)))
+		}
+	}
+}
+
+func (h *Hub) answer(ctx context.Context, who string, request []byte, add func(byte, []byte)) error {
+	l := bytes.SplitN(request, []byte("\n"), 5)
+	if len(l) < 4 || string(l[0]) != "POCKET1" {
+		return web.Trouble("The Psion and the computer have different versions")
+	}
+	wants, what := string(l[2]), string(l[3])
+	var more []byte
+	if len(l) > 4 {
+		more = l[4]
+	}
+	if !strings.HasPrefix(what, "MU ") {
+		add('S', nil)
+	}
+	switch {
+	case what == "H": // just to see that it's all right
+		add('D', nil)
+		return nil
+	case len(what) > 1 && what[0] == 'M' && what[1] >= 'A' && what[1] <= 'Z':
+		return h.mail.Answer(ctx, who, what, more, add)
+	}
+	return h.web.Answer(ctx, who, strings.ToValidUTF8(wants, ""), strings.ToValidUTF8(what, ""), strings.Split(strings.ToValidUTF8(string(more), ""), "\n"), add)
+}
+
+func (h *Hub) webSettings() web.Settings { h.mu.Lock(); defer h.mu.Unlock(); return h.set.Web }
 
 // ------------------------------------------------ the cable
 
@@ -166,12 +340,14 @@ func (h *Hub) watchSerial() {
 		h.mu.Unlock()
 		p.SetDTR(true)
 		p.SetRTS(true)
-		wire.Serve(p, func(id string) []byte {
+		wire.Serve(p, wire.Handlers{Key: func(id string) []byte {
 			if id == tunnel.Cable {
 				return tunnel.CableKey()
 			}
-			return nil
-		}, func(s *wire.Stream) { h.found(s, "cable") }, func() {})
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.keyOf(id)
+		}, Found: func(s *wire.Stream) { h.found(s, "cable") }, Ask: h.ask("the cable"), Bad: func() {}})
 		p.Close()
 		h.mu.Lock()
 		if h.open == p {
@@ -246,8 +422,18 @@ func (h *Hub) call(c net.Conn) {
 			n++
 		}
 	}
+	h.calls[who]++
+	many := h.calls[who]
+	out := n >= mostWrong || many > 6 || !h.set.Internet && !atHome(who)
 	h.mu.Unlock()
-	if n >= mostWrong {
+	defer func() {
+		h.mu.Lock()
+		if h.calls[who]--; h.calls[who] <= 0 {
+			delete(h.calls, who)
+		}
+		h.mu.Unlock()
+	}()
+	if out {
 		return
 	}
 	// Someone who's only looking doesn't get to stay.
@@ -261,7 +447,8 @@ func (h *Hub) call(c net.Conn) {
 		}
 	}()
 	defer once.Do(func() { close(in) })
-	wire.Serve(c, func(id string) []byte {
+	ask := h.ask(who)
+	wire.Serve(c, wire.Handlers{Once: true, Key: func(id string) []byte {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if id == tunnel.Pairing {
@@ -271,10 +458,13 @@ func (h *Hub) call(c net.Conn) {
 			return nil
 		}
 		return h.keyOf(id)
-	}, func(s *wire.Stream) {
+	}, Found: func(s *wire.Stream) {
 		once.Do(func() { close(in) })
 		h.found(s, "WiFi")
-	}, func() {
+	}, Ask: func(ctx context.Context, s *wire.Stream, request []byte, add func(byte, []byte)) {
+		once.Do(func() { close(in) })
+		ask(ctx, s, request, add)
+	}, Bad: func() {
 		h.mu.Lock()
 		if len(h.wrong) > 1000 {
 			h.wrong = map[string][]time.Time{}
@@ -282,7 +472,7 @@ func (h *Hub) call(c net.Conn) {
 		h.wrong[who] = append(h.wrong[who], time.Now())
 		h.mu.Unlock()
 		c.Close()
-	})
+	}})
 }
 
 func (h *Hub) newCode() string {
@@ -336,9 +526,10 @@ func (h *Hub) found(s *wire.Stream, way string) {
 	h.mu.Lock()
 	b, _ := hex.DecodeString(id)
 	is := s.ID != tunnel.Pairing && h.keyOf(string(b)) != nil
-	if !is {
-		h.add(s.T.Own)
+	if s.Who = strings.ToLower(id); !is {
+		s.Who = h.add(s.T.Own)
 	}
+	h.saw(s.Who, way)
 	if s.ID == tunnel.Pairing { // a code's for one
 		h.code = ""
 	}

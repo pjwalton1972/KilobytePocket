@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
     join(2, "Net", "abc", "is joining Net", "Net|abc", Call::DONE);
     pretend::family = 0;
     pretend::speed = 115200;
-    { const Pass was = pass; pass.key[3] ^= 1; go("EThe web server doesn't know this Psion"); pass = pairing("ABCDEFGHJKM2"); go("EThe web server doesn't know this Psion"); pass = was; }
+    { const Pass was = pass; pass.key[3] ^= 1; go("EThe computer doesn't know this Psion"); pass = pairing("ABCDEFGHJKM2"); go("EThe computer doesn't know this Psion"); pass = was; }
     go("D");
     for (int i = 0; i < 3000; i++) link.poll();
     need(!link.on(), "the port should have gone off");

@@ -48,7 +48,7 @@ void Link::ask(const std::string& to, const Pass& who, const std::string& what) 
     std::vector<std::string> all{""};
     for (char c : to) if (c == ',' || c == ' ') { if (!all.back().empty()) all.push_back(""); } else all.back() += c;
     if (all.back().empty() && all.size() > 1) all.pop_back();
-    for (auto& s : all) if (s.find(':') == std::string::npos) s += ":7755";
+    for (auto& s : all) if (s.find(':') == std::string::npos && s != "cable") s += ":7755";
     const bool same = all == servers && who.id == pass.id && who.key == pass.key;
     if (!same) { servers = all; which = 0; }
     want = true; asked = false;
@@ -60,7 +60,7 @@ void Link::ask(const std::string& to, const Pass& who, const std::string& what) 
     left = int(servers.size()); unknown = false;
     dial();
 }
-void Link::dial() { left--; tunnel.forget(); call.to(servers[which], "the web server"); }
+void Link::dial() { left--; tunnel.forget(); call.to(servers[which], "the computer"); }
 
 // On to the next address, if there's one that hasn't been tried.
 bool Link::another() {
@@ -150,7 +150,7 @@ bool Link::poll() {
         case Call::SAID: messages.push_back({'S', call.text}); break;
         case Call::FAILED:
             if (call.text.compare(0, 11, "Can't reach") == 0 && another()) break;
-            if (want) trouble(unknown ? "The web server doesn't know this Psion: it needs pairing" : servers.size() > 1 && call.text[0] == 'C' ? "Can't reach the web server at any of its addresses" : call.text);
+            if (want) trouble(unknown ? "The computer doesn't know this Psion: it needs pairing" : servers.size() > 1 && call.text[0] == 'C' ? "Can't reach the computer at any of its addresses" : call.text);
             break;
         case Call::THROUGH: {
             uint8_t fresh[32];
@@ -172,15 +172,16 @@ bool Link::poll() {
         unknown |= !in;
         if (!in && another()) return !messages.empty();
         want = false;
-        if (w && !in) messages.push_back({'E', "The web server doesn't know this Psion: it needs pairing"});
-        else if (w) messages.push_back({'E', "The web server hung up"});
+        if (w && !in) messages.push_back({'E', "The computer doesn't know this Psion: it needs pairing"});
+        else if (w) messages.push_back({'E', "The computer hung up"});
     }
     else if (!want) { if (since > SECOND * 20) close(); }
     else if (!tunnel.ready()) {
         if (asked && since < SECOND * 3) return !messages.empty();
         if (asked && ++tries > 4) {
+            const bool cable = call.cable();
             call.hangUp();
-            if (!another()) trouble("That isn't the web server, or it needs updating");
+            if (!another()) trouble(cable ? "Nothing's answering on the cable. Is Link running there, and has it met this Psion?" : "That isn't Link or the web server, or it needs updating");
             return !messages.empty();
         }
         asked = true; at = hw::ticks();
@@ -190,7 +191,7 @@ bool Link::poll() {
     else if (since > SECOND * 3) {
         at = hw::ticks();
         if (!held) {
-            if (++tries > 5) { trouble("The web server has stopped answering"); close(); }
+            if (++tries > 5) { trouble("The computer has stopped answering"); close(); }
             else if (next) frame('R', next, "");
             else frame('Q', 0, request);
         }

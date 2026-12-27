@@ -8,6 +8,7 @@
 #include "fat.h"
 #include "forms.h"
 #include "hardware.h"
+#include "linked.h"
 #include "secrets.h"
 #include "stream.h"
 #include <algorithm>
@@ -18,7 +19,7 @@
 namespace {
 using namespace ui;
 constexpr int TOP = 24, FOOT = 220;
-constexpr const char *KEPT = "POCKET.LNK", *HALF = "LINK$$$.TMP";
+constexpr const char *HALF = "LINK$$$.TMP";
 
 uint32_t check(uint32_t c, const char* p, size_t n) {
     static uint32_t t[256];
@@ -27,7 +28,6 @@ uint32_t check(uint32_t c, const char* p, size_t n) {
     return c;
 }
 std::string hex(const std::string& s) { std::string o; for (char c : s) { o += "0123456789ABCDEF"[uint8_t(c) >> 4]; o += "0123456789ABCDEF"[c & 15]; } return o; }
-std::string unhex(const std::string& s) { std::string o; for (size_t i = 0; i + 1 < s.size(); i += 2) o += char(strtoul(s.substr(i, 2).c_str(), nullptr, 16)); return o; }
 std::vector<std::string> parts(const std::string& s, char between) {
     std::vector<std::string> o{""};
     for (char c : s) if (c == between) o.push_back(""); else o.back() += c;
@@ -38,9 +38,9 @@ uint32_t number(const std::string& s) { return uint32_t(strtoul(s.c_str(), nullp
 class Share {
 public:
     Share(Fat& o, Fat& f) : own(o), files(f) {
-        std::string s;
-        if (own.read("", KEPT, s, 2000)) if (const auto l = parts(s, '\n'); l.size() > 4) { wifi = l[0] == "wifi"; address = l[1]; pass = {unhex(l[2]), unhex(l[3])}; computer = l[4]; }
-        if (pass.id.size() != 8 || pass.key.size() != 32) pass = {};
+        Linked l;
+        l.load();
+        wifi = l.wifi; address = l.address; pass = l.pass; computer = l.computer;
     }
     ~Share() { watch = nullptr; stop(); stream.close(); }
 
@@ -86,7 +86,11 @@ private:
     uint32_t done = 0, sum = 0;
     int sent = 0, put = 0, shown = -1;
 
-    void keep() { own.write("", KEPT, std::string(wifi ? "wifi" : "cable") + "\n" + address + "\n" + hex(pass.id) + "\n" + hex(pass.key) + "\n" + computer + "\n", now().dos); }
+    void keep() {
+        Linked l;
+        l.wifi = wifi; l.address = address; l.pass = pass; l.computer = computer;
+        l.keep();
+    }
     void say(const std::string& s, const std::string& more = "") { state = s; about = more; changed = true; }
 
     void choose(bool w) {

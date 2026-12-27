@@ -165,12 +165,15 @@ Programs that are all BASIC should run. Those with 6502 machine code, or that wr
 It opens the page in Chromium and sends the Psion only what it can use, usually a few KB, down the serial cable by way of a WiFi modem. In the
 app the modem is a pretend one, so there's nothing to buy.
 
-**The server** is for Debian 12 or later: a small virtual machine will do, with 2 GB of memory or more. As root:
+**The easy way** is [Kilobyte Pocket Link](#kilobyte-pocket-link), on a computer that you use anyway. Join the Psion to it once, with *Link* on the home screen, and Web and Email
+work whenever it's running, by the cable or by WiFi. It needs Chrome, Edge or Chromium.
+
+**The server** does the same without a computer being left on for it, and is for Debian 12 or later: a small virtual machine will do, with 2 GB of memory or more. As root:
 
     wget -qO- https://raw.githubusercontent.com/pjwalton1972/KilobytePocket/main/server/install.sh | sh
 
 It installs Debian's Chromium and starts by itself from then on. It ends by saying where its settings page is and the password for that, and gives you a
-**pairing code**. On the Psion, choose *Web*, *Menu*, *The web server*, and put the server's address and the code. That's only needed once. Run it again to bring
+**pairing code**. On the Psion, choose *Web*, *Menu*, *The web server*, and put the server's address and the code. (If that's left empty, Link is used.) That's only needed once. Run it again to bring
 the server up to date. As root, `sh /opt/pocketweb/install.sh pair` gives another code, `password` instead makes a new password for the settings page, and `remove` takes it all off.
 
 * **Who can use it:** only Psions that have been paired. Each has a key of its own, and the settings page can pause one or take it off. Anyone else is hung up on, and kept out
@@ -197,10 +200,10 @@ to set it. None of this has been tried with a real one yet.
 
 ### Email
 
-*Email* has mail from as many accounts as you like, in one inbox or each on its own. The web server above does the talking to the mail servers, over IMAP and SMTP,
+*Email* has mail from as many accounts as you like, in one inbox or each on its own. Link or the web server above does the talking to the mail servers, over IMAP and SMTP,
 so the Psion never has the passwords, and it's all over in one short call: 45 messages took about 4 seconds here.
 
-**Accounts** are added on the server's settings page, under *Email*. An address and a password are usually enough.
+**Accounts** are added in Link, or on the server's settings page, under *Email*. An address and a password are usually enough.
 
 * **Gmail** needs an app password, from [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), which Google only offers with 2-Step Verification on.
 * **Yahoo** needs an app password too, made on its account security page.
@@ -287,13 +290,15 @@ start OUT 0x20000 run 60 ppm OUT.ppm` runs it with no window. `build/core86` com
 
 ## Kilobyte Pocket Link
 
-For Windows, Mac and Linux (and Raspberry Pi): it looks after the files on a Psion that's running Pocket, by the serial cable or by WiFi.
+For Windows, Mac and Linux (and Raspberry Pi): it joins a Psion that's running Pocket to your computer, by the serial cable or by WiFi. It looks after the files on it, and gets it web pages and email.
 [Download it here](https://github.com/pjwalton1972/KilobytePocket/releases/tag/link). Drag files and folders in, save what's on the Psion to *Downloads*, rename, delete, and set its clock.
 
 - **By cable:** choose the port in Link, then *Link* and *Cable* on the Psion. There's nothing to set up, and it pairs them for WiFi too.
 - **By WiFi:** with a WiFi modem on the Psion, choose *Link* and *WiFi* there, and type the address that Link shows. The first time it needs a code, unless they've been joined by cable.
+- **Web and Email** on the Psion need nothing more while Link's running: *Keep running when this window's closed* in its settings helps. Each has a page in Link for its settings, and email accounts are added there. The passwords stay on the computer, in a file that isn't encrypted but is only for you, and the Psion never has them.
+- **From outside your home**, turn that on in its settings and have your router forward port 7755 to the computer. On the Psion, put your home's address in Link's menu.
 - What passes between them is encrypted, and only Psions that are paired can connect. A file on the card is only replaced once all of the new one has arrived and been checked.
-- It uses Chrome, Edge or Chromium for its window, or a page in whatever browser there is.
+- It uses Chrome, Edge or Chromium for its window, or a page in whatever browser there is. Web pages for the Psion do need one of those three.
 - On a Mac, the first time, it has to be allowed in *System Settings, Privacy & Security*, as it isn't signed yet. Windows may ask too: *More info*, then *Run anyway*.
 - On Linux, if the port isn't allowed: `sudo usermod -aG dialout $USER`, then log out and in.
 

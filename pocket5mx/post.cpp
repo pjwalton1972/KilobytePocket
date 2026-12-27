@@ -127,7 +127,7 @@ bool Post::save() {
 }
 std::string Post::summary(Fat& card) {
     std::string s;
-    if (!card.read(FOLDER, LIST, s, 60000)) return "With a WiFi modem";
+    if (!card.read(FOLDER, LIST, s, 60000)) return "By cable or WiFi";
     const size_t i = s.rfind("unread\t");
     const int n = i == std::string::npos ? 0 : atoi(s.c_str() + i + 7);
     return n ? std::to_string(n) + " not read yet" : "Nothing new";

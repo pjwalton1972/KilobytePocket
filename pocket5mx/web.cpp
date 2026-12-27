@@ -7,6 +7,7 @@
 #include "fat.h"
 #include "hardware.h"
 #include "link.h"
+#include "linked.h"
 #include "mail.h"
 #include "page.h"
 #include "secrets.h"
@@ -88,10 +89,10 @@ bool askServer(Book& book, Fat& card, const Pass& pass, std::string& code, int& 
         ui::text(10, 0, "The web server", BOLD);
         invert(0, 0, W, TOP - 1);
         ui::text(24, 30, "Its address", BOLD);
-        ui::text(24, 79, "It's the computer that gets pages ready for this one. If it has another for when you're away", SMALL, 2);
-        ui::text(24, 93, "from home, put both, with a comma between.", SMALL, 2);
+        ui::text(24, 79, "It's the computer that gets pages ready for this one, and Kilobyte Pocket Link shows it there.", SMALL, 2);
+        ui::text(24, 93, "Leave it empty to use whatever Link, on the home screen, is joined to.", SMALL, 2);
         ui::text(24, 111, "Pairing code", BOLD);
-        ui::text(24, 162, "Its settings page and its installer give you one. Dashes and capitals don't matter.", SMALL, 2);
+        ui::text(24, 162, "It gives you one there, under Pair by WiFi. Dashes and capitals don't matter.", SMALL, 2);
         ui::text(24, 184, "No one else can read what passes between them, or use it without a code of their own.", SMALL, 2);
         fill(0, FOOT, W, 1, 2);
         ui::text(10, FOOT + 1, "Enter saves    Tab goes to the other box    Esc leaves it as it was", SMALL, 2);
@@ -117,7 +118,14 @@ bool askServer(Book& book, Fat& card, const Pass& pass, std::string& code, int& 
         for (size_t i; (i = s.find("http://")) != std::string::npos;) s.erase(i, 7);
         for (size_t i; (i = s.find('/')) != std::string::npos;) s.erase(i, 1);
         while (!s.empty() && s.back() == ',') s.pop_back();
-        if (s.empty()) { on = 0; fields(); continue; }
+        if (s.empty()) {
+            Linked l;
+            l.load();
+            if (l.server().empty()) { ask("Link isn't joined to anything yet", "Choose Link on the home screen first, or put an address and a code here.", "OK"); on = 0; draw(); continue; }
+            book.server.clear(); code.clear();
+            if (!book.save(card)) ask("That couldn't be saved", "The card may be full, locked or out of its slot.", "OK");
+            return true;
+        }
         if (!f[1].text.empty() && pairing(f[1].text).id.empty()) { wrong = "A code is twelve letters and numbers"; on = 1; fields(); continue; }
         if (f[1].text.empty() && pass.id.empty()) { wrong = "It needs one, the first time"; on = 1; fields(); continue; }
         book.server = s;
@@ -354,11 +362,20 @@ private:
 
     void request(const std::string& what) {
         if (keepGetting()) return;
-        if ((book.server.empty() || (pass.id.empty() && code.empty())) && !askServer(book, card, pass, code, go)) { if (!go) draw(); return; }
+        Linked l;                                    // with no web server of its own, it's whatever Link's joined to
+        if (book.server.empty()) l.load();
+        if (l.server().empty() && (book.server.empty() || (pass.id.empty() && code.empty()))) {
+            const int k = book.server.empty() ? ui::ask("Web pages come by way of a computer", "Join it with Link, on the home screen, or pair with a web server.", "Go to Link", "Web server", 0) : 1;
+            if (k == 0) { go = GO_LINK; return; }
+            if (k < 0) { draw(); return; }
+            if (!askServer(book, card, pass, code, go)) { if (!go) draw(); return; }
+            if (book.server.empty()) l.load();
+        }
         if (!secrets(card)) { draw(); return; }
         taking = false; note.clear();
-        status = "Calling the web server";
-        link.ask(book.server, code.empty() ? pass : pairing(code), "POCKET1\n" + book.me + "\n" + (book.pictures ? "p" : "") + (book.whole ? "w" : "") + "d\n" + what);
+        const bool linked = book.server.empty();
+        status = linked ? "Calling " + (l.computer.empty() ? "the computer" : l.computer) : "Calling the web server";
+        link.ask(linked ? l.server() : book.server, linked ? l.pass : code.empty() ? pass : pairing(code), "POCKET1\n" + book.me + "\n" + (book.pictures ? "p" : "") + (book.whole ? "w" : "") + "d\n" + what);
         draw();
     }
     void open(const std::string& what, bool onwards) {

@@ -24,6 +24,8 @@ void Call::hangUp() { if (state != OFF) hw::serialOff(); state = OFF; heard.clea
 void Call::to(const std::string& number, const std::string& name) {
     hangUp();
     called = number; who = name;
+    wired = number.compare(0, 5, "cable") == 0;
+    if (wired) { text.clear(); hw::serialOn(115200); enter(DIALLING); return; }
     start();
 }
 void Call::start() {
@@ -34,6 +36,7 @@ void Call::start() {
 }
 void Call::join(const std::string& n, const std::string& p) {
     hangUp();
+    wired = false;
     network = n; password = p;
     start();
 }
@@ -84,6 +87,7 @@ Call::Step Call::joining() {
 
 bool Call::gone(uint8_t b) {
     static const char* const S = "NO CARRIER";
+    if (wired) return false;
     if (heard.size() < 10 && b == uint8_t(S[heard.size()])) { heard += char(b); return heard.size() == 10; }
     heard.assign(b == 'N' ? 1 : 0, 'N');
     return false;
@@ -93,6 +97,7 @@ Call::Step Call::poll() {
     if (state == OFF) return NOTHING;
     if (!hw::serialLive()) return failed("It was switched off");
     if (state == ONLINE) return NOTHING;
+    if (wired) { text = "Looking for the computer on the cable"; enter(ONLINE); return THROUGH; }
     if (text.empty()) { text = "Finding the WiFi modem"; return SAID; }
     for (int b; (b = hw::serialRead()) >= 0;) {
         if (b == '\r' || b == '\n' || (b >= 32 && b < 127)) heard += char(b);
