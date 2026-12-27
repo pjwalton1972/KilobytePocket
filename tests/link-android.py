@@ -71,7 +71,12 @@ try:
     run = lambda *steps: subprocess.Popen([psion, '-', 'modem', 'image', 'card.img', 'run', '100', 'clock', str(int(time.time())), 'start', assets + '/pocket5mx.img', '0x20000', 'run', '100', *steps, 'eject'])
     p = run('tap', '132', '175', 'run', '40', *scribble, 'run', '30', 'tap', '200', '48', 'run', '60', 'type', '127.0.0.1\n', 'run', '60', 'type', re.sub('[- ]', '', code).lower() + '\n', 'run', '9000', 'ppm', 'a.ppm', 'key', '0x26', 'run', '200')
     find('Connected by WiFi', 60); shot('6-files')
-    tap('^Save'); find('is in ', 40); shot('7-saved')
+    tap('^Save'); shot('7-saved')
+    for _ in range(40):                                                      # (what it says about it is gone again in a few seconds)
+        if b'SSH' in adb('shell', 'ls', '-R', '/sdcard/Download'): break           # the first in the list
+        time.sleep(1)
+    else: raise AssertionError('nothing was saved')
+    time.sleep(5)
     print(adb('shell', 'ls', '-R', '/sdcard/Download').decode())
     assert adb('shell', 'ls', '/sdcard/Download/Kilobyte\\ Pocket').strip(), 'nothing was saved'
     assert p.wait(400) == 0
