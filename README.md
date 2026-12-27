@@ -88,7 +88,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 
 ## Pocket for the 5mx: our own system for a real one
 
-`pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen,
+`pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen of two pages (tap the arrow, or go off the edge with the arrow keys),
 **notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, **BBC BASIC**, **Pascal**, the **web**, a **terminal** for SSH, telnet and serial, and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.

@@ -113,15 +113,15 @@ add_executable(disks tests/disks.cpp pocket5mx/disks.cpp pocket5mx/fat.cpp)
 add_test(NAME makecards COMMAND makecard ${CMAKE_SOURCE_DIR}/assets/freedos.img ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE 10+22 cards.img)
 add_test(NAME disks COMMAND disks card16.img)
 # DOS starts from Pocket's part of the card, and sees only the other.
-add_test(NAME dos5mx COMMAND psion - image cards.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 360 210 run 900
+add_test(NAME dos5mx COMMAND psion - image cards.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 500 230 run 20 tap 500 40 run 900
     type "MD HERE\nECHO IT WORKS>C:\\HERE\\A.TXT\n" run 300 files)
 set_tests_properties(dos5mx PROPERTIES PASS_REGULAR_EXPRESSION "HERE/A.TXT")
 add_executable(vdu tests/vdu.cpp pocket5mx/vdu.cpp)
 add_test(NAME vdu COMMAND vdu)
-add_test(NAME basic COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 210 190 run 100
+add_test(NAME basic COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 500 230 run 20 tap 210 40 run 100
     type "REC. FILL SIN(PI/6)*200,300,99,99\n" run 200 colour 60 160 101410 colour 40 160 99AA88 colour 110 160 99AA88 type "CALL 0\n" run 60 type "GCOL 0:REC. FILL 100,300,99,99\n" run 200 colour 60 160 99AA88)
 # A Pascal program, typed in and run.
-add_test(NAME pascalapp COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 210 225 run 60 type "\n" run 60 chord 0x46 0x44 run 5
+add_test(NAME pascalapp COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 500 230 run 20 tap 360 40 run 60 type "\n" run 60 chord 0x46 0x44 run 5
     type "program Six; var t: Text; i: Integer; begin i := 6; Assign(t, 'R.TXT'); Rewrite(t); WriteLn(t, 'It is number ', i * 7); Close(t) end." run 400 chord 0x46 0x22 run 200 files)
 set_tests_properties(pascalapp PROPERTIES PASS_REGULAR_EXPRESSION "17  PASCAL/R.TXT")
 add_executable(telnet tests/telnet.cpp pocket5mx/telnet.cpp)

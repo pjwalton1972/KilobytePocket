@@ -52,6 +52,8 @@ Sheet       A spreadsheet. Its files are Excel's (.xlsx), OpenOffice's (.ods) or
             Menu: numbers, looks, rows and columns, sorting, copying down
             Graphs: put the cursor in some numbers and tap the graph at the top
             Menu, File: see the pages, paper, and PDFs
+(BBC BASIC, Pascal, DOS and Programs are on the home screen's second page:
+tap More at the bottom, or press Page Down.)
 BBC BASIC   Acorn's BASIC V, with an ARM assembler. Type at the > as ever
             EDIT changes the program with no line numbers, Ctrl+R runs it
             SAVE, LOAD and *CAT use the card's BASIC folder. Plain text

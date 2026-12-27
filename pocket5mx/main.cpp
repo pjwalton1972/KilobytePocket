@@ -53,12 +53,12 @@ using namespace ui;
 Fat card, pocketPart;                            // the part for files, and Pocket's own if it has one
 Fat& own() { return pocketPart.ready() ? pocketPart : card; }
 DiaryFile dates(card);
-enum { NOTES, DIARY, PEOPLE, MAIL, WORDS, SHEET, WEB, TERM, SUMS, BASIC, PC, MINE, ITEMS, SET_UP = ITEMS, LINK, PASCAL, ALL, CLOCK_PAGE = ALL, PEN_PAGE, SERVER_PAGE, BUTTONS, SPACE_PAGE, PLACES };
-const char* const NAMES[ALL] = {"Notes", "Diary", "Contacts", "Email", "Words", "Sheet", "Web", "Terminal", "Calculator", "BBC BASIC", "DOS", "Programs", "Set up", "Link", "Pascal"};
-constexpr int GOES[PLACES] = {GO_NOTES, GO_DIARY, GO_CONTACTS, GO_MAIL, GO_WORDS, GO_SHEET, GO_WEB, GO_TERM, GO_SUMS, GO_BASIC, GO_DOS, GO_PROGRAMS, -1, GO_LINK, GO_PASCAL, GO_CLOCK, -1, -1, GO_BUTTONS, -1};
-constexpr int SIDE = 184, COLUMNS = 3, ROW = 59, FIRST = 2, ACROSS = (W - SIDE - 6) / COLUMNS;
+enum { NOTES, DIARY, PEOPLE, MAIL, WORDS, SHEET, WEB, TERM, SUMS, BASIC, PASCAL, PC, MINE, ITEMS, SET_UP = ITEMS, LINK, ALL, CLOCK_PAGE = ALL, PEN_PAGE, SERVER_PAGE, BUTTONS, SPACE_PAGE, PLACES };
+const char* const NAMES[ALL] = {"Notes", "Diary", "Contacts", "Email", "Words", "Sheet", "Web", "Terminal", "Calculator", "BBC BASIC", "Pascal", "DOS", "Programs", "Set up", "Link"};
+constexpr int GOES[PLACES] = {GO_NOTES, GO_DIARY, GO_CONTACTS, GO_MAIL, GO_WORDS, GO_SHEET, GO_WEB, GO_TERM, GO_SUMS, GO_BASIC, GO_PASCAL, GO_DOS, GO_PROGRAMS, -1, GO_LINK, GO_CLOCK, -1, -1, GO_BUTTONS, -1};
+constexpr int SIDE = 184, COLUMNS = 3, ROWS = 3, PAGE = COLUMNS * ROWS, ROW = 70, FIRST = 2, STRIP = FIRST + ROWS * ROW + 1, ACROSS = (W - SIDE - 6) / COLUMNS;
 constexpr int FIRST_YEAR = 2026, LAST_YEAR = 2079;
-int chosen = 0;
+int chosen = 0, page = 0;                            // of the home screen's two: everyday things, and then programming and programs
 char freeText[48] = "";
 std::string itsDos;                                  // what DOS starts from, if it isn't FreeDOS
 
@@ -144,9 +144,9 @@ void side() {
 }
 
 void item(int n) {
-    if (n == PASCAL) n = BASIC;                      // they share a place
     if (n >= ITEMS) { side(); return; }
-    const int left = SIDE + 4 + n % COLUMNS * ACROSS, top = FIRST + n / COLUMNS * ROW, y = top + 1, x = left + 7, w = ACROSS - 2, h = ROW - 1;       // y: the pictures were drawn for taller ones
+    if (n / PAGE != page) return;
+    const int left = SIDE + 4 + n % COLUMNS * ACROSS, top = FIRST + n % PAGE / COLUMNS * ROW, y = top + 7, x = left + 7, w = ACROSS - 2, h = ROW - 1;       // y: the pictures were drawn for taller ones
     fill(left, top, w, h, 0);
     std::string about;
     switch (n) {
@@ -205,17 +205,12 @@ void item(int n) {
             for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) { frame(x + 1 + i * 19, y + 9 + j * 19, 17, 17, 3); frame(x + 2 + i * 19, y + 10 + j * 19, 15, 15, 3); fill(x + 6 + i * 19, y + 14 + j * 19, 7, 7, i == j ? 3 : 2); }
             break;
         }
-        case BASIC: {
-            static const char* const IN[] = {"10", "{ }"};
-            for (int i = 0; i < 2; i++) {
-                const int t = top + i * (h / 2), tall = h / 2;
-                frame(x + 1, t + 4, 36, tall - 7, 3); frame(x + 2, t + 5, 34, tall - 9, 3);
-                ui::text(x + 1 + (36 - width(IN[i], SMALL)) / 2, t + (tall - 23) / 2 + 1, IN[i], SMALL);
-                ui::text(x + 45, t + (tall - 24) / 2, NAMES[i ? PASCAL : BASIC], BOLD);
-                if (chosen == (i ? PASCAL : BASIC)) invert(left, t, w, tall);
-            }
-            return;
-        }
+        case BASIC: case PASCAL:
+            about = !card.ready() ? "Needs a card" : n == BASIC ? "Acorn's own, for ARM" : "Made into ARM code";
+            frame(x + 1, y + 8, 36, 37, 3); frame(x + 2, y + 9, 34, 35, 3);
+            if (n == BASIC) { ui::text(x + 9, y + 7, "10", SMALL); ui::text(x + 9, y + 24, "20", SMALL); fill(x + 26, y + 16, 7, 2, 2); fill(x + 26, y + 33, 5, 2, 2); }
+            else ui::text(x + 1 + (36 - width("{ }", BOLD)) / 2, y + 14, "{ }", BOLD);
+            break;
         case TERM:
             about = card.ready() ? "SSH, telnet, serial" : "Needs a card";
             fill(x, y + 8, 38, 27, 3); fill(x + 3, y + 11, 32, 21, 0);        // a screen with something in it, and a keyboard
@@ -247,8 +242,16 @@ void item(int n) {
 
 void draw() {
     fill(0, 0, W, H, 0);
+    if (chosen < ITEMS) page = chosen / PAGE;
     side();
     for (int i = 0; i < ITEMS; i++) item(i);
+    // Which page this is, and an arrow to the other.
+    fill(SIDE + 8, STRIP, W - SIDE - 16, 1, 2);
+    for (int i = 0; i < 2; i++) { const int x = SIDE + (W - SIDE) / 2 - 11 + i * 14; frame(x, STRIP + 9, 8, 8, 3); if (i == page) fill(x, STRIP + 9, 8, 8, 3); }
+    const char* to = page ? "Everyday" : "More";
+    const int x = page ? SIDE + 14 : W - 22;
+    for (int k = 0; k < 7; k++) fill(page ? x + k : x + 6 - k, STRIP + 13 - k, 1, k * 2 + 1, 3);
+    ui::text(page ? x + 14 : x - 8 - width(to, SMALL), STRIP + 3, to, SMALL);
 }
 
 void setUpPen() {
@@ -456,20 +459,18 @@ int main() {
             }
             if (const int n = int(std::find(GOES, GOES + PLACES, k) - GOES); k && n < PLACES) { open(n); continue; }
             switch (k) {
-                case UP: if (chosen == PASCAL) chosen = BASIC; else if (chosen < ITEMS && chosen >= COLUMNS) chosen -= COLUMNS; break;
-                case DOWN: if (chosen == BASIC) chosen = PASCAL; else if (chosen < ITEMS) chosen = std::min(chosen + COLUMNS, ITEMS - 1); break;
-                case LEFT: case RIGHT: case TAB: {
-                    // Pascal's under BASIC, but it's last in the list of them.
-                    static const uint8_t ORDER[ALL] = {NOTES, DIARY, PEOPLE, MAIL, WORDS, SHEET, WEB, TERM, SUMS, BASIC, PASCAL, PC, MINE, SET_UP, LINK};
-                    const int i = int(std::find(ORDER, ORDER + ALL, chosen) - ORDER);
-                    chosen = ORDER[(i + (k == LEFT ? ALL - 1 : 1)) % ALL];
-                    break;
-                }
+                case UP: if (chosen < ITEMS && chosen >= COLUMNS) chosen -= COLUMNS; break;
+                case DOWN: if (chosen < ITEMS) chosen = std::min(chosen + COLUMNS, ITEMS - 1); break;
+                case LEFT: chosen = (chosen + ALL - 1) % ALL; break;
+                case RIGHT: case TAB: chosen = (chosen + 1) % ALL; break;
+                case PAGEUP: chosen = 0; break;
+                case PAGEDOWN: chosen = PAGE; break;
                 case ENTER: case ' ': open(chosen); continue;
                 default: for (int i = 1; i <= ALL; i++) if (const int n = (chosen + i) % ALL; k < 128 && (NAMES[n][0] | 32) == (k | 32)) { chosen = n; break; }
             }
         } else if (e.kind == Event::PEN && e.x < SIDE && e.y >= 158 && e.y < 194) { open(e.x < SIDE / 2 ? SET_UP : LINK); continue; }
-        else if (e.kind == Event::PEN && e.x >= SIDE + 4 && e.x < SIDE + 4 + COLUMNS * ACROSS && e.y >= FIRST && e.y < FIRST + 4 * ROW) { if (const int n = (e.y - FIRST) / ROW * COLUMNS + (e.x - SIDE - 4) / ACROSS; n < ITEMS) open(n == BASIC && (e.y - FIRST) % ROW >= (ROW - 1) / 2 ? int(PASCAL) : n); continue; }
-        if (was != chosen) { item(was); item(chosen); }
+        else if (e.kind == Event::PEN && e.x >= SIDE && e.y >= STRIP) chosen = page ? 0 : PAGE;
+        else if (e.kind == Event::PEN && e.x >= SIDE + 4 && e.x < SIDE + 4 + COLUMNS * ACROSS && e.y >= FIRST) { if (const int n = page * PAGE + (e.y - FIRST) / ROW * COLUMNS + (e.x - SIDE - 4) / ACROSS; n < ITEMS) open(n); continue; }
+        if (chosen < ITEMS && chosen / PAGE != page) draw(); else if (was != chosen) { item(was); item(chosen); }
     }
 }
