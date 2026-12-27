@@ -278,11 +278,26 @@ when EPOC sets it up. In the emulator that works with every Series 5mx, 5mx PRO 
 | Contacts | Type to find someone, by name, company or number. Enter changes them, Ctrl+N adds someone |
 | Calculator | Type a sum and press Enter: `12.50*3+20%`, `sqrt(2)`, `2 pi`, `sin 30`. Up brings one back, and `ans` is the last answer |
 | Diary | *Agenda*, printed under the screen, opens it. Type to add something: `10:30 Dentist` and `10:30-11:15 Dentist` both work. Enter opens a day or changes an entry, Ctrl+D deletes, Ctrl+T is today, and Fn with up and down is a week or a month |
+| Link | Beside *Set up*. Joins it to [Kilobyte Pocket Link](#kilobyte-pocket-link) on a computer, by the cable or by WiFi. Tab changes which |
 | Programs | Shortcuts to DOS programs, and to ones that you've written in BASIC. Menu adds one, and a tap or Enter runs it |
 | DOS | Menu and a number: F1 to F10. Menu and Enter: disks, floppies and other kinds of DOS. Menu and Esc: home |
 
 `pocket5mx/build.sh OUT` makes it all (with `arm-none-eabi-g++`), in `OUT.files`; add `app` to put it in the app as well. `build/psion - image CARD.img run 100
 start OUT 0x20000 run 60 ppm OUT.ppm` runs it with no window. `build/core86` compares its processor with the one the 200LX uses, a random instruction at a time.
+
+## Kilobyte Pocket Link
+
+For Windows, Mac and Linux (and Raspberry Pi): it looks after the files on a Psion that's running Pocket, by the serial cable or by WiFi.
+[Download it here](https://github.com/pjwalton1972/KilobytePocket/releases/tag/link). Drag files and folders in, save what's on the Psion to *Downloads*, rename, delete, and set its clock.
+
+- **By cable:** choose the port in Link, then *Link* and *Cable* on the Psion. There's nothing to set up, and it pairs them for WiFi too.
+- **By WiFi:** with a WiFi modem on the Psion, choose *Link* and *WiFi* there, and type the address that Link shows. The first time it needs a code, unless they've been joined by cable.
+- What passes between them is encrypted, and only Psions that are paired can connect. A file on the card is only replaced once all of the new one has arrived and been checked.
+- It uses Chrome, Edge or Chromium for its window, or a page in whatever browser there is.
+- On a Mac, the first time, it has to be allowed in *System Settings, Privacy & Security*, as it isn't signed yet. Windows may ask too: *More info*, then *Run anyway*.
+- On Linux, if the port isn't allowed: `sudo usermod -aG dialout $USER`, then log out and in.
+
+It's in `link/`, in Go, with nothing to fetch: `cd link && go build`. It has been tried with the emulated 5mx, by an emulated cable and modem, and **not with real ones yet**.
 
 ## Computers to come
 

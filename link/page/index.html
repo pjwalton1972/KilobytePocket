@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kilobyte Pocket Link</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <img src="icon.svg" alt="">
+  <div class="who"><h1>Kilobyte Pocket Link</h1><p id="status" role="status">Looking…</p></div>
+  <button id="clock" hidden>Set its clock</button>
+  <button id="settings" class="plain" aria-expanded="false">Settings</button>
+</header>
+<main>
+  <section id="connect" hidden>
+    <article>
+      <h2>By cable</h2>
+      <p>Plug the Psion's cable in, and choose the port that it's on.</p>
+      <label for="port">Port</label>
+      <select id="port"></select>
+      <p id="cable" class="note"></p>
+      <p>Then on the Psion choose <b>Link</b>, on the left of the home screen, and <b>Cable</b>.</p>
+    </article>
+    <article>
+      <h2>By WiFi</h2>
+      <div id="air">
+        <p>On the Psion choose <b>Link</b> and then <b>WiFi</b>. It'll ask for this address:</p>
+        <p class="big" id="address"></p>
+        <p>The first time it needs a code as well. If it's ever been connected by cable, it doesn't.</p>
+        <p class="big" id="code" hidden></p>
+        <button id="pair">Pair by WiFi</button>
+      </div>
+      <p id="airNote" class="note"></p>
+    </article>
+  </section>
+  <section id="files" hidden>
+    <nav><ol id="where"></ol>
+      <button id="up">Send files…</button>
+      <button id="fresh" class="plain">New folder</button>
+    </nav>
+    <input type="file" id="pick" multiple hidden>
+    <div id="list" tabindex="-1"></div>
+    <p id="hint" class="note">Drop files or folders here to send them to the Psion.</p>
+  </section>
+  <section id="options" hidden>
+    <h2>Settings</h2>
+    <label><input type="checkbox" id="wifi"> Let Psions connect by WiFi</label>
+    <label><input type="checkbox" id="stay"> Keep running when this window's closed</label>
+    <p>Files from the Psion go in <span id="saves"></span>. <button id="reveal" class="plain">Show it</button></p>
+    <p><span id="paired"></span> <button id="forget" class="plain">Forget them</button></p>
+    <p class="note">Version <span id="version"></span>. © 2026 Pete Walton, GPL-3.0. <a href="licences.txt">Licences</a> <button id="quit" class="plain">Quit</button></p>
+  </section>
+</main>
+<footer id="job" hidden>
+  <div><b id="jobName"></b> <span id="jobHow"></span></div>
+  <progress id="jobBar" max="1" value="0"></progress>
+  <button id="stop" class="plain">Stop</button>
+</footer>
+<div id="said" role="alert" hidden></div>
+<dialog id="box"><form method="dialog"><h2 id="boxTitle"></h2><p id="boxText"></p><input id="boxIn" hidden autocomplete="off"><div class="row"><button value="" class="plain" id="boxNo">Cancel</button><button value="yes" id="boxYes">OK</button></div></form></dialog>
+<script src="page.js"></script>
+</html>

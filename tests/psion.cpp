@@ -25,6 +25,28 @@ struct Modem : WifiModem {
     uint8_t give() override { uint8_t b = WifiModem::give(); if (noise && rand() % noise == 0) { if (rand() & 1 && WifiModem::ready()) b = WifiModem::give(); else b ^= uint8_t(1 << rand() % 8); } say('<', b); return b; }
 };
 
+#ifdef __linux__
+#include <fcntl.h>
+#include <termios.h>
+#include <unistd.h>
+// The cable, with a computer's serial port at the other end: "cable LINK" makes LINK that port. As slow as the real thing.
+struct Cable : SerialPlug {
+    int fd = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK), noise = 0;
+    uint8_t held[4096]; int have = 0, at = 0;
+    explicit Cable(const char* where) {
+        grantpt(fd); unlockpt(fd);
+        termios t; const int other = open(ptsname(fd), O_RDWR | O_NOCTTY); tcgetattr(other, &t); cfmakeraw(&t); tcsetattr(other, TCSANOW, &t);        // (it's kept open, or there's no one there)
+        unlink(where); if (symlink(ptsname(fd), where)) perror(where);
+    }
+    void frame(uint64_t) override { if (at == have) { const auto n = read(fd, held, sizeof held); have = n > 0 ? int(n) : 0; at = 0; } }
+    void take(uint8_t b) override { if (noise && rand() % noise == 0) return; if (write(fd, &b, 1) != 1) {} }
+    bool ready() const override { return at < have; }
+    uint8_t give() override { uint8_t b = held[at++]; if (noise && rand() % noise == 0) b ^= 4; return b; }
+    int lines() const override { return CTS | DSR | DCD; }
+    void setLines(bool, bool) override {}
+};
+#endif
+
 static std::vector<uint8_t> slurp(const char* p) {
     std::ifstream f(p, std::ios::binary | std::ios::ate);
     std::vector<uint8_t> d(f ? size_t(f.tellg()) : 0);
@@ -38,6 +60,9 @@ int main(int argc, char** argv) {
     if (argc < 2 || (std::string(argv[1]) != "-" && !j->setRom(slurp(argv[1])))) { puts("That isn't a Series 5mx ROM"); return 1; }
     std::vector<int16_t> audio;
     Modem modem;
+#ifdef __linux__
+    std::unique_ptr<Cable> cable;
+#endif
     int frames = 0;
     bool real = false;                               // no faster than a real one, for the internet's sake
     std::vector<int16_t> heard;
@@ -46,6 +71,9 @@ int main(int argc, char** argv) {
         const std::string c = argv[i];
         auto next = [&] { return i + 1 < argc ? argv[++i] : "0"; };
         if (c == "modem") { j->plug(&modem); real = true; }
+#ifdef __linux__
+        else if (c == "cable") { cable = std::make_unique<Cable>(next()); cable->noise = modem.noise; j->plug(cable.get()); real = true; }
+#endif
         else if (c == "hear") modem.tell = true;
         else if (c == "noise") modem.noise = atoi(next());
         else if (c == "wires") printf("[%d] the serial port is %s\n", frames, j->serialOn() ? "on" : "off");

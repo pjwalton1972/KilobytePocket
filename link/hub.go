@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+package main
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"go.bug.st/serial"
+
+	"kilobyte.uk/pocketlink/psion"
+	"kilobyte.uk/pocketlink/tunnel"
+	"kilobyte.uk/pocketlink/wire"
+)
+
+const (
+	usualPort = 7755
+	codeLasts = 15 * time.Minute
+	mostWrong = 8
+	keptOut   = 15 * time.Minute
+)
+
+type known struct {
+	ID   string    `json:"id"`
+	Key  string    `json:"key"`
+	Seen time.Time `json:"seen"`
+}
+
+type settings struct {
+	Serial string  `json:"serial"` // the port with the cable
+	WiFi   bool    `json:"wifi"`
+	Stay   bool    `json:"stay"` // when the window's closed
+	Psions []known `json:"psions"`
+}
+
+// Hub is everything that goes on, whether or not anyone's looking.
+type Hub struct {
+	mu       sync.Mutex
+	folder   string // for the settings
+	set      settings
+	code     string // for pairing, till when
+	codeEnds time.Time
+	wrong    map[string][]time.Time
+
+	psion   *psion.Psion
+	way     string // how it's connected
+	info    psion.Info
+	version int // changes with anything worth seeing
+	open    serial.Port
+	cable   string // what's up with it
+	net     net.Listener
+	air     string // and with this
+	port    int
+	job     *job
+}
+
+type job struct {
+	Name string `json:"name"`
+	Out  bool   `json:"out"` // to the Psion
+	Done int64  `json:"done"`
+	Size int64  `json:"size"`
+	at   time.Time
+	Rate int64 `json:"rate"`
+}
+
+func newHub(folder string, port int) *Hub {
+	h := &Hub{folder: folder, set: settings{WiFi: true}, wrong: map[string][]time.Time{}, port: port}
+	if b, err := os.ReadFile(filepath.Join(folder, "settings.json")); err == nil {
+		json.Unmarshal(b, &h.set)
+	}
+	return h
+}
+
+func (h *Hub) changed() { h.version++ }
+
+// save is with the lock held. It has keys in it, so no one else may read it.
+func (h *Hub) save() {
+	h.changed()
+	b, _ := json.MarshalIndent(h.set, "", " ")
+	f := filepath.Join(h.folder, "settings.json")
+	if os.WriteFile(f+".new", b, 0o600) == nil {
+		os.Rename(f+".new", f)
+	}
+}
+
+func (h *Hub) keyOf(id string) []byte {
+	for _, k := range h.set.Psions {
+		if k.ID == hex.EncodeToString([]byte(id)) {
+			b, _ := hex.DecodeString(k.Key)
+			return b
+		}
+	}
+	return nil
+}
+
+func (h *Hub) add(p tunnel.Pass) {
+	h.set.Psions = append(h.set.Psions, known{hex.EncodeToString(p.ID), hex.EncodeToString(p.Key), time.Now()})
+	if n := len(h.set.Psions); n > 20 {
+		h.set.Psions = h.set.Psions[n-20:]
+	}
+	h.save()
+}
+
+// ------------------------------------------------ the cable
+
+func ports() []string {
+	all, _ := serial.GetPortsList()
+	l := []string{}
+	for _, n := range all {
+		if !strings.HasPrefix(n, "/dev/tty.") { // a Mac has two of each, and those are for answering a phone
+			l = append(l, n)
+		}
+	}
+	return l
+}
+
+func (h *Hub) useSerial(name string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.open != nil {
+		h.open.Close()
+		h.open = nil
+	}
+	h.set.Serial = name
+	h.cable = ""
+	h.save()
+}
+
+// Keeps the port open for as long as it's there, as one that plugs in can come and go.
+func (h *Hub) watchSerial() {
+	for ; ; time.Sleep(time.Second) {
+		h.mu.Lock()
+		name := h.set.Serial
+		h.mu.Unlock()
+		if name == "" {
+			continue
+		}
+		p, err := serial.Open(name, &serial.Mode{BaudRate: 115200})
+		h.mu.Lock()
+		if h.set.Serial != name {
+			h.mu.Unlock()
+			if err == nil {
+				p.Close()
+			}
+			continue
+		}
+		was := h.cable
+		if err != nil {
+			h.cable = trouble(err)
+			if h.cable != was {
+				h.changed()
+			}
+			h.mu.Unlock()
+			continue
+		}
+		h.open, h.cable = p, "ready"
+		h.changed()
+		h.mu.Unlock()
+		p.SetDTR(true)
+		p.SetRTS(true)
+		wire.Serve(p, func(id string) []byte {
+			if id == tunnel.Cable {
+				return tunnel.CableKey()
+			}
+			return nil
+		}, func(s *wire.Stream) { h.found(s, "cable") }, func() {})
+		p.Close()
+		h.mu.Lock()
+		if h.open == p {
+			h.open, h.cable = nil, "It's been unplugged"
+			h.changed()
+		}
+		h.mu.Unlock()
+	}
+}
+
+func trouble(err error) string {
+	var e *serial.PortError
+	if errors.As(err, &e) {
+		switch e.Code() {
+		case serial.PortBusy:
+			return "Something else is using it"
+		case serial.PortNotFound:
+			return "It isn't plugged in"
+		case serial.PermissionDenied:
+			return "This account isn't allowed to use it. On Linux, add yourself to the dialout group, then log out and in"
+		}
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return "It isn't plugged in"
+	}
+	return err.Error()
+}
+
+// ------------------------------------------------ WiFi
+
+func (h *Hub) useWiFi(on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.set.WiFi = on
+	h.save()
+	h.listen()
+}
+
+func (h *Hub) listen() {
+	if h.net != nil {
+		h.net.Close()
+		h.net = nil
+	}
+	h.air = ""
+	if !h.set.WiFi {
+		return
+	}
+	l, err := net.Listen("tcp", fmt.Sprintf(":%d", h.port))
+	if err != nil {
+		h.air = fmt.Sprintf("Something else is using port %d. If the web server runs on this computer, that's it", h.port)
+		return
+	}
+	h.net = l
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go h.call(c)
+		}
+	}()
+}
+
+func (h *Hub) call(c net.Conn) {
+	defer c.Close()
+	who, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+	h.mu.Lock()
+	n := 0
+	for _, t := range h.wrong[who] {
+		if time.Since(t) < keptOut {
+			n++
+		}
+	}
+	h.mu.Unlock()
+	if n >= mostWrong {
+		return
+	}
+	// Someone who's only looking doesn't get to stay.
+	in := make(chan struct{})
+	var once sync.Once
+	go func() {
+		select {
+		case <-in:
+		case <-time.After(20 * time.Second):
+			c.Close()
+		}
+	}()
+	defer once.Do(func() { close(in) })
+	wire.Serve(c, func(id string) []byte {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if id == tunnel.Pairing {
+			if h.code != "" && time.Now().Before(h.codeEnds) {
+				return tunnel.CodeKey(h.code)
+			}
+			return nil
+		}
+		return h.keyOf(id)
+	}, func(s *wire.Stream) {
+		once.Do(func() { close(in) })
+		h.found(s, "WiFi")
+	}, func() {
+		h.mu.Lock()
+		if len(h.wrong) > 1000 {
+			h.wrong = map[string][]time.Time{}
+		}
+		h.wrong[who] = append(h.wrong[who], time.Now())
+		h.mu.Unlock()
+		c.Close()
+	})
+}
+
+func (h *Hub) newCode() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.code, h.codeEnds = tunnel.NewCode(), time.Now().Add(codeLasts)
+	h.changed()
+	return h.code
+}
+
+// addresses are what this computer has on its networks, the likeliest first.
+func addresses() []string {
+	first := ""
+	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil { // which sends nothing
+		first = c.LocalAddr().(*net.UDPAddr).IP.String()
+		c.Close()
+	}
+	l := []string{}
+	if first != "" {
+		l = append(l, first)
+	}
+	a, _ := net.InterfaceAddrs()
+	for _, x := range a {
+		if n, ok := x.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsPrivate() && n.IP.String() != first {
+			l = append(l, n.IP.String())
+		}
+	}
+	return l
+}
+
+func (h *Hub) address() string {
+	a := addresses()
+	if len(a) == 0 {
+		return ""
+	}
+	if h.port != usualPort {
+		return fmt.Sprintf("%s:%d", a[0], h.port)
+	}
+	return a[0]
+}
+
+// ------------------------------------------------ the Psion that's here
+
+func (h *Hub) found(s *wire.Stream, way string) {
+	p := &psion.Psion{S: s}
+	_, id, err := p.Hello()
+	if err != nil {
+		s.Close()
+		return
+	}
+	h.mu.Lock()
+	b, _ := hex.DecodeString(id)
+	is := s.ID != tunnel.Pairing && h.keyOf(string(b)) != nil
+	if !is {
+		h.add(s.T.Own)
+	}
+	if s.ID == tunnel.Pairing { // a code's for one
+		h.code = ""
+	}
+	name, _ := os.Hostname()
+	if name == "" {
+		name = "the computer"
+	}
+	address := ""
+	if h.net != nil {
+		address = h.address()
+	}
+	old := h.psion
+	h.mu.Unlock()
+	if old != nil {
+		old.S.Close()
+	}
+	if p.Greet(name, address, is) != nil {
+		return
+	}
+	info, err := p.Info()
+	if err != nil {
+		s.Close()
+		return
+	}
+	h.mu.Lock()
+	h.psion, h.way, h.info = p, way, info
+	h.changed()
+	h.mu.Unlock()
+	<-s.Gone()
+	h.mu.Lock()
+	if h.psion == p {
+		h.psion, h.job = nil, nil
+		h.changed()
+	}
+	h.mu.Unlock()
+}
+
+func (h *Hub) here() (*psion.Psion, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.psion == nil {
+		return nil, errors.New("The Psion isn't connected")
+	}
+	return h.psion, nil
+}
+
+func (h *Hub) look(p *psion.Psion) {
+	if i, err := p.Info(); err == nil {
+		h.mu.Lock()
+		h.info = i
+		h.changed()
+		h.mu.Unlock()
+	}
+}
+
+// doing says how a file is getting on.
+func (h *Hub) doing(name string, out bool) (func(done, size int64), func()) {
+	j := &job{Name: name, Out: out, at: time.Now()}
+	h.mu.Lock()
+	h.job = j
+	h.changed()
+	h.mu.Unlock()
+	return func(done, size int64) {
+			h.mu.Lock()
+			j.Done, j.Size = done, size
+			if s := time.Since(j.at).Seconds(); s > 0.5 {
+				j.Rate = int64(float64(done) / s)
+			}
+			h.changed()
+			h.mu.Unlock()
+		}, func() {
+			h.mu.Lock()
+			if h.job == j {
+				h.job = nil
+			}
+			h.changed()
+			h.mu.Unlock()
+		}
+}

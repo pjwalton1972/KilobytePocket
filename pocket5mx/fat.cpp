@@ -441,6 +441,34 @@ bool Fat::removeFolder(const std::string& name) {
     return !any && forget(f, p) && noted(release(c));
 }
 
+bool Fat::move(const std::string& folder, const std::string& name, const std::string& toFolder, const std::string& toName) {
+    uint32_t f, t, old = 0; Place p, q; uint8_t e[32], o[32], want[11];
+    if (!folderStart(folder, f) || !folderStart(toFolder, t) || !find(f, name, p, e) || (e[11] & 1)) return false;
+    if ((e[11] & 0x10) && f != t) return false;      // (the way out of it would be wrong)
+    std::vector<uint16_t> whole;
+    std::vector<Place> places;
+    if (find(t, toName, q, o)) {
+        if (q.sector == p.sector && q.at == p.at) {  // the same name, with other capitals
+            if (!forget(f, p)) return false;
+        } else {
+            if ((o[11] & 0x11) || (e[11] & 0x10)) return false;
+            // It takes that one's place.
+            old = startOf(o);
+            memcpy(want, o, 11);
+            places = {q};
+        }
+    }
+    const bool fresh = places.empty();
+    if (fresh && (!named(t, toName, want, whole) || !room(t, (whole.size() + 12) / 13 + 1, places) || !enter(want, whole, places))) return false;
+    q = places.back();
+    if (!io(q.sector, buffer, false)) return false;
+    memcpy(buffer + q.at, e, 32); memcpy(buffer + q.at, want, 11);
+    if (!io(q.sector, buffer, true)) return false;
+    // Making room may have moved nothing, but the old name could have gone already.
+    if (find(f, name, p, o) && (p.sector != q.sector || p.at != q.at) && !forget(f, p)) return false;
+    return noted(!old || release(old));
+}
+
 bool Fat::makeFolder(const std::string& name, uint32_t when) {
     const size_t cut = name.rfind('/');
     const std::string in = cut == std::string::npos ? "" : name.substr(0, cut), own = name.substr(cut + 1);

@@ -1,0 +1,48 @@
+:root { color-scheme: light dark; --back: #e9ede3; --card: #f8faf4; --ink: #1d2b24; --soft: #55645a; --line: #c4ccb9; --go: #2f5d46; --on: #fff; --pick: #d9e3cd; }
+@media (prefers-color-scheme: dark) { :root { --back: #161d19; --card: #1f2923; --ink: #e4eadd; --soft: #9fae9f; --line: #37443b; --go: #9dc08b; --on: #14201a; --pick: #2d3b32; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--back); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--card); }
+header img { width: 44px; }
+.who { flex: 1; min-width: 0; }
+h1 { font-size: 1.1rem; margin: 0; }
+h2 { font-size: 1.05rem; margin: 0 0 8px; }
+.who p { margin: 0; color: var(--soft); }
+main { flex: 1; padding: 20px; width: 100%; max-width: 1000px; margin: 0 auto; }
+button, select, input { font: inherit; color: inherit; }
+button { background: var(--go); color: var(--on); border: 1px solid var(--go); border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+button.plain { background: none; color: var(--go); border-color: var(--line); }
+button:focus-visible, select:focus-visible, input:focus-visible, .file:focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+#connect { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 20px; }
+article, #options, #list { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+article p { margin: 0 0 12px; }
+label { display: block; margin: 6px 0; }
+select { width: 100%; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--back); margin-bottom: 8px; }
+.big { font: 600 1.5rem/1.3 ui-monospace, Consolas, monospace; user-select: all; overflow-wrap: anywhere; }
+.note { color: var(--soft); font-size: .92rem; }
+nav { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+nav ol { flex: 1; display: flex; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; min-width: 200px; }
+nav li + li::before { content: "›"; padding: 0 4px; color: var(--soft); }
+nav li button { background: none; border: 0; color: inherit; padding: 4px 6px; font-weight: 600; }
+#list { padding: 6px; min-height: 240px; }
+#list.over { outline: 3px dashed var(--go); outline-offset: -6px; }
+.file { display: grid; grid-template-columns: 26px 1fr 84px 172px auto; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; }
+.file:hover, .file:focus-within { background: var(--pick); }
+.file > .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file > .name button { background: none; border: 0; padding: 0; color: inherit; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.file svg { width: 22px; fill: var(--go); display: block; }
+.file.plainFile svg { fill: var(--soft); }
+.num, .when { white-space: nowrap; color: var(--soft); font-size: .9rem; text-align: right; font-variant-numeric: tabular-nums; }
+.does button { padding: 3px 9px; font-size: .88rem; margin-left: 4px; }
+.empty { padding: 60px 20px; text-align: center; color: var(--soft); }
+footer { position: sticky; bottom: 0; display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--card); border-top: 1px solid var(--line); }
+footer div { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+progress { flex: 1; accent-color: var(--go); height: 12px; }
+#said { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); max-width: 90vw; background: var(--ink); color: var(--back); padding: 10px 18px; border-radius: 10px; }
+dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); padding: 22px; width: min(420px, 92vw); }
+dialog::backdrop { background: #0007; }
+dialog input { width: 100%; padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--back); margin-bottom: 14px; }
+a { color: var(--go); }
+.row { display: flex; justify-content: flex-end; gap: 10px; }
+@media (max-width: 720px) { .file { grid-template-columns: 26px 1fr auto; } .when, .num { display: none; } header { flex-wrap: wrap; } }

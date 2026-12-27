@@ -31,7 +31,13 @@ int main(int, char** argv) {
         const int which = int(rnd() % 150);
         // Some have long names, which other computers have to be able to read as well.
         const std::string n = which % 3 ? "N" + std::to_string(which) + ".TXT" : "Letter to Zo\u00eb, number " + std::to_string(which) + (which % 2 ? ".docx" : " \U0001F600.odt");
-        if (rnd() % 4) {
+        if (!(rnd() % 6) && !want.empty()) {         // another name, that something else may have
+            auto a = want.begin(); std::advance(a, rnd() % want.size());
+            const std::string from = a->first, d = a->second;
+            if (!fat.move("NOTES", from, "NOTES", n)) { printf("couldn't call %s %s\n", from.c_str(), n.c_str()); return 1; }
+            want.erase(from); want[n] = d;
+            std::string s; if (!fat.read("NOTES", n, s) || s != d) { printf("%s isn't what %s was\n", n.c_str(), from.c_str()); return 1; }
+        } else if (rnd() % 4) {
             const std::string d = some(rnd() % 8 ? rnd() % 3000 : rnd() % 60000);
             const bool cut = !(rnd() % 20);
             if (cut) left = int(rnd() % 12);

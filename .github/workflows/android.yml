@@ -8,6 +8,7 @@ name: Android
 on:
   push:
     branches: [main]
+    paths-ignore: ['link/**', '.github/workflows/link.yml', '**.md']
   workflow_dispatch:
 permissions:
   contents: write

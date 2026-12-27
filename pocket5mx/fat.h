@@ -23,6 +23,7 @@ public:
     bool again() { return mountAt(io, began); }      // if something else may have written to it
     bool startsAt(uint32_t s) const { return ready() && began == s; }
     bool ready() const { return clusters != 0; }
+    bool raw(uint32_t sector, uint8_t* p, bool write) { return io(sector, p, write); }       // what Whole says
     uint32_t freeKB();
     // folder is "" for the top one.
     bool list(const std::string& folder, std::vector<Entry>& out);
@@ -31,6 +32,8 @@ public:
     bool remove(const std::string& folder, const std::string& name);
     bool makeFolder(const std::string& name, uint32_t when);
     bool removeFolder(const std::string& name);      // if there's nothing in it
+    // Gives something another name, and another folder if it's a file. If there's a file with that name already, it's gone once this is done.
+    bool move(const std::string& folder, const std::string& name, const std::string& toFolder, const std::string& toName);
     bool open(const std::string& folder, const std::string& name, Whole& w);
     bool create(const std::string& folder, const std::string& name, uint32_t size, uint32_t when, Whole& w);       // with whatever was there before in it
 
