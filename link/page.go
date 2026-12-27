@@ -111,8 +111,15 @@ func (p *Page) handler() http.Handler {
 		"maildel": func(a ask) (any, error) {
 			return true, p.mail.Change(a.ID, func(*mail.Account) bool { return false })
 		},
-		"saves": func(a ask) (any, error) { os.MkdirAll(p.saves, 0o755); return true, reveal(p.saves) },
-		"show":  func(a ask) (any, error) { go p.show(); return true, nil },
+		"saves": func(a ask) (any, error) {
+			os.MkdirAll(p.saves, 0o755)
+			if p.phone != nil {
+				p.phone.Tell("reveal", true)
+				return true, nil
+			}
+			return true, reveal(p.saves)
+		},
+		"show": func(a ask) (any, error) { go p.show(); return true, nil },
 		"quit": func(a ask) (any, error) {
 			go func() { time.Sleep(200 * time.Millisecond); p.quit() }()
 			return true, nil
@@ -285,13 +292,18 @@ func (p *Page) state(w http.ResponseWriter, r *http.Request) {
 	if p.psion != nil {
 		here = p.psion.S.Who
 	}
-	program, _ := browser("", "")
+	program, usb := "phone", ""
+	if p.phone == nil {
+		program, _ = browser("", "")
+	} else {
+		usb = p.phone.Now().USB
+	}
 	if time.Now().After(p.codeEnds) {
 		code = ""
 	}
 	give(w, map[string]any{"seen": p.version, "connected": p.psion != nil, "way": p.way, "info": p.info, "job": p.job,
-		"port": p.set.Serial, "ports": ports(), "cable": p.cable, "wifi": p.set.WiFi, "air": p.air, "address": p.address(), "code": code,
-		"psions": psions, "here": here, "accounts": accounts, "web": p.set.Web, "internet": p.set.Internet, "browser": program != "", "stay": p.set.Stay, "saves": p.saves, "version": version}, nil)
+		"port": p.set.Serial, "ports": p.ports(), "cable": p.cable, "wifi": p.set.WiFi, "air": p.air, "address": p.address(), "code": code,
+		"psions": psions, "here": here, "accounts": accounts, "web": p.set.Web, "internet": p.set.Internet, "browser": program != "", "phone": p.phone != nil, "usb": usb, "stay": p.set.Stay, "saves": p.saves, "version": version}, nil)
 }
 
 func (p *Page) put(w http.ResponseWriter, r *http.Request) {

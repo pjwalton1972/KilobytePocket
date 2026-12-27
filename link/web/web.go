@@ -7,8 +7,6 @@ import (
 	_ "embed"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -43,7 +41,8 @@ type Server struct {
 	Settings func() Settings
 	folder   string
 	fence    *Fence
-	chromium *Chromium
+	browser  browser
+	most     int // pages at once
 	mu       sync.Mutex
 	tabs     map[string]*Tab
 	Opened   int
@@ -51,11 +50,22 @@ type Server struct {
 
 // New has folder to keep cookies in. program finds the browser, and somewhere that it can keep things.
 func New(folder string, settings func() Settings, program func() (string, string), extra []string, ports func() []int) (*Server, error) {
+	return newServer(folder, settings, ports, most, func(f *Fence) browser { return &Chromium{Program: program, Extra: extra, fence: f, folder: folder} })
+}
+
+// browser is where pages come from.
+type browser interface {
+	page(id string) surface // one for a Psion, which isn't opened yet
+	forget(id string)       // its cookies
+	Stop()                  // for when there's no one to open pages for
+}
+
+func newServer(folder string, settings func() Settings, ports func() []int, most int, find func(*Fence) browser) (*Server, error) {
 	f := &Fence{Ports: ports}
 	if err := f.start(); err != nil {
 		return nil, err
 	}
-	s := &Server{Settings: settings, folder: folder, fence: f, chromium: &Chromium{Program: program, Extra: extra, fence: f}, tabs: map[string]*Tab{}}
+	s := &Server{Settings: settings, folder: folder, fence: f, browser: find(f), most: most, tabs: map[string]*Tab{}}
 	go func() {
 		for range time.Tick(30 * time.Second) {
 			s.mu.Lock()
@@ -71,14 +81,12 @@ func New(folder string, settings func() Settings, program func() (string, string
 			none := len(s.tabs) == 0
 			s.mu.Unlock()
 			if none {
-				s.chromium.Stop() // it needn't sit there
+				s.browser.Stop() // it needn't sit there
 			}
 		}
 	}()
 	return s, nil
 }
-
-func (s *Server) jar(id string) string { return filepath.Join(s.folder, "cookies-"+id+".json") }
 
 func (s *Server) tab(id string) (*Tab, error) {
 	s.mu.Lock()
@@ -86,7 +94,7 @@ func (s *Server) tab(id string) (*Tab, error) {
 	if t := s.tabs[id]; t != nil {
 		return t, nil
 	}
-	if len(s.tabs) >= most { // whoever's been quiet for longest makes way
+	if len(s.tabs) >= s.most { // whoever's been quiet for longest makes way
 		old := ""
 		for k, t := range s.tabs {
 			if t.mu.TryLock() {
@@ -105,7 +113,7 @@ func (s *Server) tab(id string) (*Tab, error) {
 		t.close()
 		t.mu.Unlock()
 	}
-	t := &Tab{c: s.chromium, jar: s.jar(id), home: func() bool { return s.Settings().Home }, seen: map[uint32]visit{}, frames: map[string]bool{}, used: time.Now()}
+	t := &Tab{surface: s.browser.page(id), fence: s.fence, home: func() bool { return s.Settings().Home }, seen: map[uint32]visit{}, used: time.Now()}
 	s.tabs[id] = t
 	return t, nil
 }
@@ -121,7 +129,7 @@ func (s *Server) Forget(id string) {
 		t.close()
 		t.mu.Unlock()
 	}
-	os.Remove(s.jar(id))
+	s.browser.forget(id)
 }
 
 // Close keeps everyone's cookies.
@@ -135,7 +143,7 @@ func (s *Server) Close() {
 		}
 	}
 	s.tabs = map[string]*Tab{}
-	s.chromium.Stop()
+	s.browser.Stop()
 }
 
 var (

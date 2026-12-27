@@ -43,9 +43,13 @@ function show() {
   if (document.activeElement !== $('port')) {
     $('port').replaceChildren(new Option(names.length ? 'Choose one' : 'There are no ports. Is it plugged in?', ''), ...names.map(n => new Option(n, n, false, n === s.port)));
   }
-  $('cable').textContent = !s.port ? '' : s.cable === 'ready' ? 'Ready. Waiting for the Psion.' : s.cable || 'Opening it…';
+  if (s.phone && !$('plug').hidden) {
+    $('plug').hidden = $('port').hidden = $('portName').hidden = $('staying').hidden = $('hint').hidden = true; $('plugPhone').hidden = false;
+    for (const e of document.querySelectorAll('.here')) e.textContent = 'phone';
+  }
+  $('cable').textContent = s.phone ? !s.usb ? 'No adapter is plugged in.' : s.cable === 'ready' ? `Ready, with the ${s.usb}. Waiting for the Psion.` : s.cable || `Opening the ${s.usb}\u2026` : !s.port ? '' : s.cable === 'ready' ? 'Ready. Waiting for the Psion.' : s.cable || 'Opening it…';
   $('air').hidden = !s.wifi || !!s.air; $('airNote').textContent = !s.wifi ? 'It\u2019s turned off in Settings.' : s.air;
-  $('address').textContent = s.address || 'This computer isn\u2019t on a network';
+  $('address').textContent = s.address || (s.phone ? 'This phone isn\u2019t on WiFi, and its hotspot is off' : 'This computer isn\u2019t on a network');
   $('code').textContent = s.code; $('code').hidden = !s.code; $('pair').textContent = s.code ? 'Another code' : 'Pair by WiFi';
   $('wifi').checked = s.wifi; $('stay').checked = s.stay; $('saves').textContent = s.saves; $('version').textContent = s.version;
   $('internet').checked = s.internet; $('outside').hidden = !s.internet;
@@ -86,7 +90,7 @@ function people(s) {
   $('psions').replaceChildren(...s.psions.map(p => {
     const how = p.ID === s.here ? 'Connected' : p.Busy ? 'Here now' : 'Last here ' + new Date(p.Seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
     return el('div', 'thing', el('div', 'about', el('b', '', p.Name), el('span', 'note', how)), button('Rename', async () => { const n = await box('Rename ' + p.Name, '', 'Rename', p.Name); if (n) await api('name', { ID: p.ID, Name: n }); }, p.Name),
-      button('Remove', async () => { if (await box(`Remove ${p.Name}?`, 'Its email accounts and what websites know it by go from this computer too. Nothing on the Psion does. It\u2019ll need the cable or a code to come back.', 'Remove')) await api('remove', { ID: p.ID }); }, p.Name));
+      button('Remove', async () => { if (await box(`Remove ${p.Name}?`, 'Its email accounts and what websites know it by go from here too. Nothing on the Psion does. It\u2019ll need the cable or a code to come back.', 'Remove')) await api('remove', { ID: p.ID }); }, p.Name));
   }));
   $('accounts').replaceChildren(...s.accounts.map(a => el('div', 'thing', el('div', 'about', el('b', '', a.Address), el('span', 'note', (a.Name ? a.Name + ', ' : '') + 'on ' + name(a.Psion))),
     button('Change', () => change(a), a.Address),

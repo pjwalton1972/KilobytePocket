@@ -37,6 +37,7 @@ type Chromium struct {
 	Program func() (program, folder string) // folder: somewhere that it can keep things
 	Extra   []string
 	fence   *Fence
+	folder  string // for cookies
 
 	starting sync.Mutex
 	mu       sync.Mutex
@@ -52,7 +53,7 @@ type run struct {
 	mu       sync.Mutex
 	next     int
 	asked    map[int]chan answer
-	listen   map[string]*Tab
+	listen   map[string]*chromiumPage
 	fetching map[string]*download
 	dead     chan struct{}
 }
@@ -93,7 +94,7 @@ func (c *Chromium) ready() (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &run{c: c, out: toBrowser, files: filepath.Join(folder, "pocket-files"), next: 1, asked: map[int]chan answer{}, listen: map[string]*Tab{}, fetching: map[string]*download{}, dead: make(chan struct{})}
+	r := &run{c: c, out: toBrowser, files: filepath.Join(folder, "pocket-files"), next: 1, asked: map[int]chan answer{}, listen: map[string]*chromiumPage{}, fetching: map[string]*download{}, dead: make(chan struct{})}
 	r.cmd = exec.Command(program, append([]string{"--headless=new", "--user-data-dir=" + folder, "--no-first-run", "--no-default-browser-check", "--mute-audio", "--disable-extensions", "--disable-sync",
 		"--disable-background-networking", "--disable-component-update", "--hide-scrollbars", "--window-size=800,1200", "--password-store=basic", "--use-mock-keychain",
 		"--proxy-server=http://" + c.fence.address(), "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"}, c.Extra...)...)
@@ -291,3 +292,9 @@ func (r *run) fetched(f *download) ([]byte, error) {
 }
 
 func isRefused(err error) bool { var r refused; return errors.As(err, &r) }
+
+func (c *Chromium) jar(id string) string { return filepath.Join(c.folder, "cookies-"+id+".json") }
+func (c *Chromium) page(id string) surface {
+	return &chromiumPage{c: c, jar: c.jar(id), frames: map[string]bool{}}
+}
+func (c *Chromium) forget(id string) { os.Remove(c.jar(id)) }

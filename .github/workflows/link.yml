@@ -5,7 +5,7 @@ name: Link
 on:
   push:
     branches: [main]
-    paths: ['link/**', 'tests/link.py', 'pocket5mx/stream.*', 'pocket5mx/share.*', 'pocket5mx/link.*', 'pocket5mx/linked.*', '.github/workflows/link.yml']
+    paths: ['link/**', 'tests/link.py', 'tests/link-android.py', 'pocket5mx/stream.*', 'pocket5mx/share.*', 'pocket5mx/link.*', 'pocket5mx/linked.*', '.github/workflows/link.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -24,12 +24,50 @@ jobs:
         with: { go-version: stable, cache: false }
       - name: Tests
         run: |
-          (cd link && go vet . ./psion ./tunnel ./wire ./web ./mail && go test ./... && go build -o /tmp/pocketlink .)
+          (cd link && go vet . ./psion ./tunnel ./wire ./web ./mail ./phone && go test ./... && go build -o /tmp/pocketlink .)
           cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4 --target psion makecard
           python3 tests/link.py build/psion build/makecard /tmp/pocketlink
       - run: sh link/packaging/package.sh "$VERSION" out
       - uses: actions/upload-artifact@v4
         with: { name: most, path: out }
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build
+        run: |
+          sh link/packaging/android.sh "$VERSION" "${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          ./gradlew :link:assembleRelease --no-daemon
+          mkdir -p out && cp link/android/build/outputs/apk/release/link-release.apk out/Kilobyte-Pocket-Link-Android.apk
+          cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4 --target psion makecard
+          which ffmpeg || sudo apt-get install -y -q ffmpeg
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Try it in an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: python3 tests/link-android.py out/Kilobyte-Pocket-Link-Android.apk build/psion build/makecard
+      - name: Screenshots to the ci-shots-link branch
+        if: always()
+        run: |
+          [ -d shots ] || exit 0
+          cd shots && git init -q -b ci-shots-link && git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "Run ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-shots-link
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: out }
   windows:
     runs-on: windows-latest
     steps:
@@ -51,7 +89,7 @@ jobs:
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: gh release upload link out/* --clobber
   publish:
-    needs: [build, windows]
+    needs: [build, windows, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -61,4 +99,4 @@ jobs:
         run: |
           gh release view link >/dev/null 2>&1 || gh release create link --prerelease --latest=false --target "$GITHUB_SHA" --title "Kilobyte Pocket Link" --notes "."
           gh release upload link out/* --clobber
-          gh release edit link --title "Kilobyte Pocket Link $VERSION" --notes "For a Psion Series 5mx that's running Kilobyte Pocket, by its cable or by WiFi: moves files to and from it, and gets it web pages and email. Choose the one for your computer: Windows (or Windows-ARM), Mac, or Linux for a PC, a 64-bit Raspberry Pi (ARM64) or a 32-bit one (ARM32). The README says how to open it the first time."
+          gh release edit link --title "Kilobyte Pocket Link $VERSION" --notes "For a Psion Series 5mx that's running Kilobyte Pocket, by its cable or by WiFi: moves files to and from it, and gets it web pages and email. Choose the one for your computer: Windows (or Windows-ARM), Mac, Android (a phone or tablet), or Linux for a PC, a 64-bit Raspberry Pi (ARM64) or a 32-bit one (ARM32). The README says how to open it the first time."

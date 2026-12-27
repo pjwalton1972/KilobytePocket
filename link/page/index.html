@@ -18,8 +18,9 @@
   <section id="connect" hidden>
     <article>
       <h2>By cable</h2>
-      <p>Plug the Psion's cable in, and choose the port that it's on.</p>
-      <label for="port">Port</label>
+      <p id="plug">Plug the Psion's cable in, and choose the port that it's on.</p>
+      <p id="plugPhone" hidden>It needs a USB serial adapter for the Psion's cable, and one that lets USB things be plugged into the phone (OTG) if the adapter doesn't fit. Say yes when it asks to use it.</p>
+      <label for="port" id="portName">Port</label>
       <select id="port"></select>
       <p id="cable" class="note"></p>
       <p>Then on the Psion choose <b>Link</b>, on the left of the home screen, and <b>Cable</b>.</p>
@@ -49,7 +50,7 @@
   <section id="webTab" class="sheet" hidden>
     <h2>Web pages</h2>
     <p>While this is running, Web on the Psion gets its pages from here, by cable or WiFi, and they're made small enough for it.</p>
-    <p id="noBrowser" class="warn">It needs Chrome, Edge or Chromium on this computer, and there doesn't seem to be one.</p>
+    <p id="noBrowser" class="warn">It needs Chrome, Edge or Chromium on this <span class="here">computer</span>, and there doesn't seem to be one.</p>
     <label><input type="checkbox" id="pictures"> Send pictures, in greys</label>
     <label><input type="checkbox" id="downloads"> Let Psions download files</label>
     <label><input type="checkbox" id="heavy"> Turn away websites that a Psion can't use, such as YouTube</label>
@@ -62,7 +63,7 @@
   </section>
   <section id="mailTab" class="sheet" hidden>
     <h2>Email</h2>
-    <p>Email on the Psion collects and sends by way of this computer. The passwords stay here: the Psion never has them.</p>
+    <p>Email on the Psion collects and sends by way of this <span class="here">computer</span>. The passwords stay here: the Psion never has them.</p>
     <div id="accounts"></div>
     <p id="noPsion" class="note">Connect a Psion first, as each account belongs to one.</p>
     <form id="account">
@@ -89,8 +90,8 @@
     <h2>Settings</h2>
     <label><input type="checkbox" id="wifi"> Let Psions connect by WiFi</label>
     <label><input type="checkbox" id="internet"> Answer Psions that call from outside your home network too</label>
-    <p id="outside" class="note" hidden>Your router has to send port 7755 to this computer as well. Only Psions that are listed above get an answer.</p>
-    <label><input type="checkbox" id="stay"> Keep running when this window's closed</label>
+    <p id="outside" class="note" hidden>Your router has to send port 7755 to this <span class="here">computer</span> as well. Only Psions that are listed above get an answer.</p>
+    <label id="staying"><input type="checkbox" id="stay"> Keep running when this window's closed</label>
     <p>Files from the Psion go in <span id="saves"></span>. <button id="reveal" class="plain">Show it</button></p>
     <p class="note">Version <span id="version"></span>. © 2026 Pete Walton, GPL-3.0. <a href="licences.txt">Licences</a> <button id="quit" class="plain">Quit</button></p>
   </section>

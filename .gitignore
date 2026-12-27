@@ -11,3 +11,4 @@ shots/
 *.zip
 !assets/freedos.img
 !assets/pocket5mx.img
+jniLibs/

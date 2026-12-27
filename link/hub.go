@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/netip"
@@ -21,6 +22,7 @@ import (
 	"go.bug.st/serial"
 
 	"kilobyte.uk/pocketlink/mail"
+	"kilobyte.uk/pocketlink/phone"
 	"kilobyte.uk/pocketlink/psion"
 	"kilobyte.uk/pocketlink/tunnel"
 	"kilobyte.uk/pocketlink/web"
@@ -65,8 +67,10 @@ type Hub struct {
 	way     string // how it's connected
 	info    psion.Info
 	version int // changes with anything worth seeing
-	open    serial.Port
-	cable   string // what's up with it
+	open    io.ReadWriteCloser
+	name    string       // what this computer's called
+	phone   *phone.Phone // or what it's inside, if it's a phone
+	cable   string       // what's up with it
 	net     net.Listener
 	air     string // and with this
 	port    int
@@ -285,7 +289,10 @@ func (h *Hub) webSettings() web.Settings { h.mu.Lock(); defer h.mu.Unlock(); ret
 
 // ------------------------------------------------ the cable
 
-func ports() []string {
+func (h *Hub) ports() []string {
+	if h.phone != nil {
+		return nil
+	}
 	all, _ := serial.GetPortsList()
 	l := []string{}
 	for _, n := range all {
@@ -314,10 +321,24 @@ func (h *Hub) watchSerial() {
 		h.mu.Lock()
 		name := h.set.Serial
 		h.mu.Unlock()
-		if name == "" {
+		var p io.ReadWriteCloser
+		var err error
+		if h.phone != nil { // whichever adapter's plugged in
+			if h.phone.Now().USB == "" {
+				h.mu.Lock()
+				if h.cable != "" {
+					h.cable = ""
+					h.changed()
+				}
+				h.mu.Unlock()
+				continue
+			}
+			p, err = h.phone.Serial()
+		} else if name == "" {
 			continue
+		} else {
+			p, err = openSerial(name)
 		}
-		p, err := serial.Open(name, &serial.Mode{BaudRate: 115200})
 		h.mu.Lock()
 		if h.set.Serial != name {
 			h.mu.Unlock()
@@ -338,8 +359,6 @@ func (h *Hub) watchSerial() {
 		h.open, h.cable = p, "ready"
 		h.changed()
 		h.mu.Unlock()
-		p.SetDTR(true)
-		p.SetRTS(true)
 		wire.Serve(p, wire.Handlers{Key: func(id string) []byte {
 			if id == tunnel.Cable {
 				return tunnel.CableKey()
@@ -356,6 +375,16 @@ func (h *Hub) watchSerial() {
 		}
 		h.mu.Unlock()
 	}
+}
+
+func openSerial(name string) (io.ReadWriteCloser, error) {
+	p, err := serial.Open(name, &serial.Mode{BaudRate: 115200})
+	if err != nil {
+		return nil, err
+	}
+	p.SetDTR(true)
+	p.SetRTS(true)
+	return p, nil
 }
 
 func trouble(err error) string {
@@ -484,7 +513,10 @@ func (h *Hub) newCode() string {
 }
 
 // addresses are what this computer has on its networks, the likeliest first.
-func addresses() []string {
+func (h *Hub) addresses() []string {
+	if h.phone != nil {
+		return h.phone.Now().Addresses
+	}
 	first := ""
 	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil { // which sends nothing
 		first = c.LocalAddr().(*net.UDPAddr).IP.String()
@@ -504,7 +536,7 @@ func addresses() []string {
 }
 
 func (h *Hub) address() string {
-	a := addresses()
+	a := h.addresses()
 	if len(a) == 0 {
 		return ""
 	}
@@ -533,7 +565,7 @@ func (h *Hub) found(s *wire.Stream, way string) {
 	if s.ID == tunnel.Pairing { // a code's for one
 		h.code = ""
 	}
-	name, _ := os.Hostname()
+	name := h.name
 	if name == "" {
 		name = "the computer"
 	}

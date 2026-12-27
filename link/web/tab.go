@@ -4,12 +4,10 @@ package web
 
 import (
 	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -57,180 +55,30 @@ type visit struct {
 
 // Tab is one Psion's page, left open so that its boxes can be filled in.
 type Tab struct {
-	c    *Chromium
-	jar  string // the file with this Psion's cookies, which no other's pages see
-	home func() bool
-	mu   sync.Mutex // held for as long as something's being done with it
-	used time.Time
-	got  *Got
-	page uint32
-	file *File
-	seen map[uint32]visit // the last few pages' numbers, to open them again for someone who's gone back
-	old  []uint32
-
-	run                      *run
-	session, context, target string
-
-	now          sync.Mutex // for these, which events change
-	loads, moves int
-	frames       map[string]bool
-	coming       *download
+	surface
+	fence *Fence
+	home  func() bool
+	mu    sync.Mutex // held for as long as something's being done with it
+	used  time.Time
+	got   *Got
+	page  uint32
+	file  *File
+	seen  map[uint32]visit // the last few pages' numbers, to open them again for someone who's gone back
+	old   []uint32
 }
 
-func (t *Tab) counts() (int, int)  { t.now.Lock(); defer t.now.Unlock(); return t.loads, t.moves }
-func (t *Tab) arriving() *download { t.now.Lock(); defer t.now.Unlock(); return t.coming }
-
-func (t *Tab) downloading(f *download) {
-	t.now.Lock()
-	defer t.now.Unlock()
-	if f.frame == t.target || t.frames[f.frame] {
-		t.coming = f
-	}
-}
-
-func (t *Tab) event(method string, params json.RawMessage) {
-	var p struct {
-		FrameID, Type string
-		Frame         struct{ ParentID string }
-	}
-	json.Unmarshal(params, &p)
-	t.now.Lock()
-	defer t.now.Unlock()
-	switch method {
-	case "Page.frameAttached":
-		t.frames[p.FrameID] = true
-	case "Page.loadEventFired":
-		t.loads++
-	case "Page.frameNavigated":
-		if p.Frame.ParentID == "" {
-			t.moves++
-		}
-	case "Page.javascriptDialogOpening":
-		go t.do("Page.handleJavaScriptDialog", obj{"accept": p.Type == "beforeunload" || p.Type == "alert"})
-	}
-}
-
-func (t *Tab) do(method string, params obj) (json.RawMessage, error) {
-	return t.run.say(method, t.session, 20, params)
-}
-
-func (t *Tab) script(s string, wait bool, to any) error {
-	b, err := t.do("Runtime.evaluate", obj{"expression": s, "returnByValue": true, "awaitPromise": wait})
-	if err != nil {
-		return err
-	}
-	var r struct {
-		Result           struct{ Value json.RawMessage }
-		ExceptionDetails *struct{ Text string }
-	}
-	if json.Unmarshal(b, &r) != nil || r.ExceptionDetails != nil {
-		return refused("the script went wrong")
-	}
-	if to == nil || r.Result.Value == nil {
-		return nil
-	}
-	return json.Unmarshal(r.Result.Value, to)
-}
-
-func (t *Tab) open() error {
-	if t.session != "" {
-		select {
-		case <-t.run.dead:
-		default:
-			return nil
-		}
-	}
-	r, err := t.c.ready()
-	if err != nil {
-		return err
-	}
-	t.run, t.session = r, ""
-	t.now.Lock()
-	t.frames, t.coming = map[string]bool{}, nil
-	t.now.Unlock()
-	one := func(method string, p obj, key string) (string, error) {
-		b, err := r.say(method, "", 20, p)
-		var m map[string]string
-		json.Unmarshal(b, &m)
-		return m[key], err
-	}
-	if t.context, err = one("Target.createBrowserContext", nil, "browserContextId"); err != nil {
-		return err
-	}
-	r.say("Browser.setDownloadBehavior", "", 20, obj{"behavior": "allowAndName", "browserContextId": t.context, "downloadPath": r.files, "eventsEnabled": true})
-	if b, err := os.ReadFile(t.jar); err == nil {
-		var k []obj
-		if json.Unmarshal(b, &k) == nil {
-			r.say("Storage.setCookies", "", 20, obj{"browserContextId": t.context, "cookies": k})
-		}
-	}
-	target, err := one("Target.createTarget", obj{"url": "about:blank", "browserContextId": t.context}, "targetId")
-	if err != nil {
-		return err
-	}
-	t.now.Lock()
-	t.target = target
-	t.now.Unlock()
-	session, err := one("Target.attachToTarget", obj{"targetId": target, "flatten": true}, "sessionId")
-	if err != nil {
-		return err
-	}
-	t.session = session
-	r.mu.Lock()
-	r.listen[session] = t
-	r.mu.Unlock()
-	for _, x := range []struct {
-		method string
-		p      obj
-	}{
-		{"Page.enable", nil}, {"Network.enable", nil},
-		{"Network.setBlockedURLs", obj{"urls": []string{"*.mp4*", "*.webm*", "*.m3u8*", "*.woff", "*.woff2", "*.ttf"}}},
-		{"Emulation.setDeviceMetricsOverride", obj{"width": 800, "height": 1200, "deviceScaleFactor": 1, "mobile": false}},
-		// Everything stays in the one page.
-		{"Page.addScriptToEvaluateOnNewDocument", obj{"source": "window.open = u => { if (u) location.href = u; return window; }; addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[target],form[target]'); if (a) a.target = '_self'; }, true); addEventListener('submit', e => { e.target.target = '_self'; }, true);"}},
-	} {
-		if _, err := t.do(x.method, x.p); err != nil {
-			var gone Trouble
-			if t.session = ""; !isRefused(err) {
-				return err
-			}
-			gone = "The browser on the computer is too old, or too new"
-			return gone
-		}
-	}
-	return nil
-}
-
-func (t *Tab) close() {
-	if t.session == "" {
-		return
-	}
-	t.run.mu.Lock()
-	delete(t.run.listen, t.session)
-	t.run.mu.Unlock()
-	t.session = ""
-	b, err := t.run.say("Storage.getCookies", "", 5, obj{"browserContextId": t.context})
-	if err != nil {
-		return
-	}
-	var v struct{ Cookies []obj }
-	json.Unmarshal(b, &v)
-	keep := []obj{}
-	for _, c := range v.Cookies {
-		if s, _ := c["session"].(bool); s {
-			continue
-		}
-		k := obj{}
-		for _, n := range []string{"name", "value", "domain", "path", "secure", "httpOnly", "sameSite", "expires"} {
-			if x, ok := c[n]; ok {
-				k[n] = x
-			}
-		}
-		keep = append(keep, k)
-	}
-	j, _ := json.Marshal(keep)
-	os.WriteFile(t.jar, j, 0o600)
-	t.run.say("Target.disposeBrowserContext", "", 5, obj{"browserContextId": t.context})
+// surface is one page of a browser: a computer's own, or a phone's.
+type surface interface {
+	open() error                                             // gets it ready, if it isn't
+	close()                                                  // and keeps its cookies
+	navigate(to, agent string) (trouble string, err error)   // trouble: in Chromium's words, net::ERR_something. agent: "" for the usual
+	script(s string, wait bool, to any) error                // wait: for its promise
+	enter()                                                  // the key, in whichever box is being typed in
+	shot(x, y, w, h, scrollX, scrollY, scale float64) []byte // a PNG of part of the page
+	counts() (loads, moves int)                              // how many times it has finished loading, and gone somewhere
+	arriving() *download                                     // a file that it's been given instead of a page
+	clear()                                                  // that's been dealt with
+	fetched(f *download) ([]byte, error)                     // all of it, or nothing if it's too big
 }
 
 var failures = map[string]string{
@@ -242,10 +90,8 @@ var failures = map[string]string{
 func (t *Tab) visit(to string, guessed bool) error {
 	loads, _ := t.counts()
 	host := hostOf(to)
-	t.now.Lock()
-	t.coming = nil
-	t.now.Unlock()
-	f := t.c.fence
+	t.clear()
+	f := t.fence
 	if t.home() && f.isHome(host) {
 		f.allow(host)
 	}
@@ -254,16 +100,12 @@ func (t *Tab) visit(to string, guessed bool) error {
 	if oldOnly(host) {
 		agent = oldName
 	}
-	t.do("Emulation.setUserAgentOverride", obj{"userAgent": agent})
-	b, err := t.run.say("Page.navigate", t.session, 45, obj{"url": to})
+	e, err := t.navigate(to, agent)
 	if isRefused(err) {
 		return Trouble("That isn't a web address")
 	} else if err != nil {
 		return err
 	}
-	var r struct{ ErrorText string }
-	json.Unmarshal(b, &r)
-	e := r.ErrorText
 	if e == "net::ERR_ABORTED" { // it's a file
 		for i := 0; i < 20; i++ {
 			if t.arriving() != nil {
@@ -325,10 +167,8 @@ func number() uint32 { return rand.Uint32() | 1 }
 
 func (t *Tab) read(whole bool) error {
 	if f := t.arriving(); f != nil {
-		t.now.Lock()
-		t.coming = nil
-		t.now.Unlock()
-		data, err := t.run.fetched(f)
+		t.clear()
+		data, err := t.fetched(f)
 		if err != nil {
 			return err
 		}
@@ -387,9 +227,7 @@ func (t *Tab) look(whole bool) error {
 // fill puts what was typed into the page's own boxes, and presses one of its buttons, or Enter.
 func (t *Tab) fill(values [][2]any, press int) error {
 	loads, moves := t.counts()
-	t.now.Lock()
-	t.coming = nil
-	t.now.Unlock()
+	t.clear()
 	v, _ := json.Marshal(values)
 	var ok any
 	err := t.script(fmt.Sprintf(`((values, press) => {
@@ -414,11 +252,7 @@ func (t *Tab) fill(values [][2]any, press int) error {
 		return Trouble("That page has changed. Open it again")
 	}
 	if ok == "enter" {
-		k := obj{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}
-		t.do("Input.dispatchKeyEvent", k)
-		delete(k, "text")
-		k["type"] = "keyUp"
-		t.do("Input.dispatchKeyEvent", k)
+		t.enter()
 	}
 	m := moves
 	for i := 0; i < 12 && m == moves; i++ { // it may go somewhere
@@ -451,17 +285,14 @@ func (t *Tab) picture(n int) *Grey {
             for (const x of over) x.style.setProperty('visibility', 'hidden', 'important');
             await new Promise(f => requestAnimationFrame(() => setTimeout(f, 0)));
             const b = el.getBoundingClientRect();
-            return [b.left + scrollX, b.top + scrollY, b.width, b.height];
-        })(%d)`, n), true, &r) != nil || len(r) != 4 || r[2] < 30 || r[3] < 20 {
+            return [b.left + scrollX, b.top + scrollY, b.width, b.height, scrollX, scrollY];
+        })(%d)`, n), true, &r) != nil || len(r) != 6 || r[2] < 30 || r[3] < 20 {
 		return nil
 	}
-	b, err := t.do("Page.captureScreenshot", obj{"format": "png", "captureBeyondViewport": true, "clip": obj{"x": r[0], "y": r[1], "width": r[2], "height": r[3], "scale": min(1, picW/r[2], picH/r[3])}})
-	if err != nil {
+	png := t.shot(r[0], r[1], r[2], r[3], r[4], r[5], min(1, picW/r[2], picH/r[3]))
+	if png == nil {
 		return nil
 	}
-	var s struct{ Data string }
-	json.Unmarshal(b, &s)
-	png, _ := base64.StdEncoding.DecodeString(s.Data)
 	g, _ := NewGrey(png)
 	return g
 }

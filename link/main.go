@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"kilobyte.uk/pocketlink/phone"
 	"kilobyte.uk/pocketlink/web"
 )
 
@@ -38,6 +40,8 @@ func main() {
 	port := flag.Int("port", usualPort, "for Psions on WiFi")
 	noWindow := flag.Bool("no-window", false, "only says where the window is, instead of opening it")
 	noSandbox := flag.Bool("no-sandbox", false, "for the browser, if this is run as root to try it out")
+	inside := flag.String("phone", "", "the socket to talk to an Android app by, when this is inside one")
+	name := flag.String("name", "", "what this is called, if it isn't what the network calls it")
 	flag.Parse()
 	if err := os.MkdirAll(*data, 0o700); err != nil {
 		fmt.Fprintln(os.Stderr, "Its settings can't be kept:", err)
@@ -56,11 +60,27 @@ func main() {
 		}
 	}
 	h := newHub(*data, *port)
+	if h.name = *name; h.name == "" {
+		h.name, _ = os.Hostname()
+	}
+	if *inside != "" {
+		if h.phone, err = phone.Open(*inside); err != nil {
+			fmt.Fprintln(os.Stderr, "It can't talk to the phone:", err)
+			os.Exit(1)
+		}
+		h.phone.Changed = func() { h.mu.Lock(); h.changed(); h.mu.Unlock() }
+		*noWindow = true
+	}
 	var extra []string
 	if *noSandbox {
 		extra = []string{"--no-sandbox"}
 	}
-	h.web, err = web.New(*data, h.webSettings, func() (string, string) { return browser(*data, "web") }, extra, func() []int { return []int{h.port} })
+	ours := func() []int { return []int{h.port} }
+	if h.phone != nil {
+		h.web, err = web.NewOnPhone(*data, h.webSettings, h.phone, ours)
+	} else {
+		h.web, err = web.New(*data, h.webSettings, func() (string, string) { return browser(*data, "web") }, extra, ours)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "It can't get at the network:", err)
 		os.Exit(1)
@@ -105,6 +125,9 @@ func main() {
 		fmt.Println(url)
 	}
 	go p.show()
+	if h.phone != nil { // it goes when the app does
+		go func() { io.Copy(io.Discard, os.Stdin); p.quit() }()
+	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	select {

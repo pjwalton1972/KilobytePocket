@@ -59,7 +59,7 @@ func TestListens(t *testing.T) {
 		t.Error("it's still listening")
 	}
 	time.Sleep(10 * time.Millisecond)
-	ports()
+	h.ports()
 }
 
 func TestAtHome(t *testing.T) {
