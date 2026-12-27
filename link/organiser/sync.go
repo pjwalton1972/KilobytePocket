@@ -604,8 +604,14 @@ func (r *run) add(ctx context.Context, id string, set []*part) error {
 	}
 	at := file(c, id, r.s.card)
 	t, err := c.d.put(ctx, at, "", text, r.s.card)
-	if err == errChanged { // it's there: from a time that was cut short, perhaps, and next time will see to it
-		return nil
+	if err == errChanged {
+		if c.etags[at] != "" && r.to[id] == nil { // something that isn't being kept the same, too old perhaps, has its name
+			if err := r.copy(ctx, id, set); err != nil {
+				return err
+			}
+			r.to[id] = nil
+		}
+		return nil // or it's from a time that was cut short, and next time will see to it
 	}
 	if err == errReadOnly {
 		r.r.note("%s can't be added to, so what's new on the Psion is only there", c.Name)
@@ -742,15 +748,15 @@ func (r *run) merge(ctx context.Context, c *place, id string, i *item, x *there,
 
 func (x *there) wrapped(s side) string { return x.all.String() }
 
-// copy is another of an entry, with an ID of its own.
+// copy is another of something on the Psion, with an ID of its own.
 func (r *run) copy(ctx context.Context, id string, set []*part) error {
-	new := id + "-" + hash(fmt.Sprint(r.p.look[id]))[:8]
+	new := id + "-" + hash(fmt.Sprint(r.p.look[id], r.p.lines[id]))[:8]
 	e := set[0].copy()
 	e.set(newLine("UID", "", new))
 	r.to[new] = []*part{e}
 	k := r.p.look[id]
 	k.Moved = ""
-	r.p.look[new] = k
+	r.p.look[new], r.p.lines[new] = k, r.p.lines[id]
 	r.p.fresh[new] = true
 	return r.add(ctx, new, []*part{e})
 }
@@ -791,6 +797,22 @@ func only(was, now, its Look) Look {
 
 // meet is for something with the same ID, or that comes to the same thing, that's in both the first time.
 func (r *run) meet(ctx context.Context, x *there, set []*part) error {
+	// Having the same ID doesn't make them the same thing: a Psion whose clock's been set back can use one again.
+	other := false
+	if r.s.card {
+		other = !strings.EqualFold(called(x.all), called(set[0]))
+	} else if k, ok := r.h.look(x.give, nil); ok {
+		p := r.p.look[x.id]
+		other = k.Text != p.Text || k.Start != p.Start || k.Rule != p.Rule
+	}
+	if other {
+		if err := r.copy(ctx, x.id, set); err != nil {
+			return err
+		}
+		r.give(x)
+		r.r.note("%s on the Psion and %s online seemed to be the same thing, but aren't, so there are both now", name(r.s, set), name(r.s, x.set))
+		return nil
+	}
 	if r.s.card {
 		if !x.c.ReadOnly && addFrom(x.all, set[0]) {
 			t, err := x.c.d.put(ctx, x.at, x.t.etag, x.all.String(), true)
@@ -813,6 +835,9 @@ func (r *run) meet(ctx context.Context, x *there, set []*part) error {
 		r.then = append(r.then, func() { r.m.Items[x.id] = n })
 		r.to[x.id] = set // its ID may have changed
 		return nil
+	}
+	if !r.s.card {
+		r.r.note("%s was different on the Psion, and is now as it is online", name(r.s, x.set))
 	}
 	r.give(x)
 	return nil

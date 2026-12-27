@@ -374,6 +374,27 @@ func TestServer(t *testing.T) {
 	has("Thing 3", c[diary], true)
 	quiet()
 
+	// The same ID, and nothing else the same: there are both, whichever side was first.
+	s.put("/pete/cal/twin.ics", calendarOf(event("twin", "DTSTART:"+day(6)+"T100000Z", "SUMMARY:Online twin")))
+	s.put("/pete/book/twin.vcf", "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:twin\r\nFN:Ann Online\r\nN:Online;Ann;;;\r\nTEL:01632 960111\r\nEND:VCARD\r\n")
+	s.put("/pete/cal/ancient.ics", calendarOf(event("ancient", "DTSTART:20190101T100000Z", "SUMMARY:Ancient")))
+	c[diary] = strings.Replace(c[diary], "END:VCALENDAR", event("twin", "DTSTART:"+day(7)+"T190000", "SUMMARY:Psion twin")+"\r\n"+event("ancient", "DTSTART:"+day(7)+"T200000", "SUMMARY:Not ancient")+"\r\nEND:VCALENDAR", 1)
+	c[contacts] += "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:twin\r\nFN:Bea Psion\r\nN:Psion;Bea;;;\r\nTEL:01632 960222\r\nEND:VCARD\r\n"
+	if _, err := o.Run(context.Background(), "p", c, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []string{"Online twin", "Psion twin", "Not ancient"} {
+		has(x, c[diary], true)
+		has(x, s.all("/pete/cal/"), true)
+	}
+	has("SUMMARY:Ancient", s.all("/pete/cal/"), true)
+	for _, x := range []string{"Ann Online", "Bea Psion"} {
+		has(x, c[contacts], true)
+		has(x, s.all("/pete/book/"), true)
+	}
+	has("960222", s.all("/pete/book/twin.vcf"), false)
+	quiet()
+
 	// Repeating, and new on the Psion: with a time zone that it's described.
 	c[diary] = strings.Replace(c[diary], "END:VCALENDAR", event("choir", "DTSTART:"+day(5)+"T190000", "RRULE:FREQ=MONTHLY", "SUMMARY:Choir")+"\r\nEND:VCALENDAR", 1)
 	run(0, 1)
