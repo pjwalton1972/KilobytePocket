@@ -61,7 +61,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           # Twice, as Google's own apps are updated under it now and then, and Android stops whatever was using them.
-          script: python3 tests/link-android.py out/Kilobyte-Pocket-Link-Android.apk build/psion build/makecard || (sleep 60; adb uninstall uk.kilobyte.pocket.link; python3 tests/link-android.py out/Kilobyte-Pocket-Link-Android.apk build/psion build/makecard) build-world
+          script: python3 tests/link-android.py out/Kilobyte-Pocket-Link-Android.apk build/psion build/makecard build-world || (sleep 60; adb uninstall uk.kilobyte.pocket.link; python3 tests/link-android.py out/Kilobyte-Pocket-Link-Android.apk build/psion build/makecard build-world)
       - name: Screenshots to the ci-shots-link branch
         if: always()
         run: |
