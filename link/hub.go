@@ -291,7 +291,7 @@ func (h *Hub) webSettings() web.Settings { h.mu.Lock(); defer h.mu.Unlock(); ret
 
 func (h *Hub) ports() []string {
 	if h.phone != nil {
-		return nil
+		return []string{}
 	}
 	all, _ := serial.GetPortsList()
 	l := []string{}
