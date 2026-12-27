@@ -99,5 +99,5 @@ finally:
         if os.path.exists(n + '.ppm'): subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', n + '.ppm', f'{shots}/psion-{n}.png'])
     with open(shots + '/logcat.txt', 'wb') as f: f.write(adb('logcat', '-d'))
 l = open(shots + '/logcat.txt', errors='replace').read()
-assert not re.search('FATAL EXCEPTION|Fatal signal', l), 'something fell over'
+assert not re.search(r'FATAL EXCEPTION.*\n.*Process: uk\.kilobyte|Fatal signal.*(pocket|kilobyte)|Force finishing.*uk\.kilobyte', l), 'something fell over'       # (of ours: Google's do now and then)
 print('Android works')
