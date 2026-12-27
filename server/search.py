@@ -74,8 +74,8 @@ LITTLE = re.compile(r'(an?|and|are|as|at|be|by|can|do|does|for|from|how|in|is|it
 
 
 def nonsense(words, l):
-    """Some search engines send any old thing to whoever they take for a robot, as Bing does now and then: most of what one alone
-    has found doesn't have any of the words. What's left without that, and whose it was. l is SearXNG's own results."""
+    """Some search engines send any old thing to whoever they take for a robot, as Bing does now and then, or slip something in: only
+    one of them has found it, and it doesn't have any of the words. What's left without that, and how many each sent. l is SearXNG's own results."""
     matter = [w[:-1] if len(w) > 4 and w.endswith('s') else w for w in re.findall(r'[^\W_]+', words.lower()) if not LITTLE.match(w)]
     alone, off, beside = {}, {}, []
     whose = lambda r: r.get('engines') or [r.get('engine') or '']
@@ -86,10 +86,17 @@ def nonsense(words, l):
         if len(whose(r)) == 1:
             alone[whose(r)[0]] = alone.get(whose(r)[0], 0) + 1
             off[whose(r)[0]] = off.get(whose(r)[0], 0) + beside[-1]
-    if all(beside):                          # it may be spelt wrong, and they've all seen what was meant
-        return l, []
-    bad = [x for x, n in off.items() if n >= 3 and n * 2 > alone[x]]
-    return [r for r, b in zip(l, beside) if not (b and len(whose(r)) == 1 and whose(r)[0] in bad)], bad
+    if sum(not b for b in beside) < 3 and not any(n >= 3 and n * 2 > alone[x] for x, n in off.items()) or all(beside):
+        return l, {}                         # it may be spelt wrong, and they've seen what was meant
+    out = {}
+    for r, b in zip(l, beside):
+        if b and len(whose(r)) == 1:
+            out[whose(r)[0]] = out.get(whose(r)[0], 0) + 1
+    return [r for r, b in zip(l, beside) if not (b and len(whose(r)) == 1)], out
+
+
+def left_out(n):
+    return 'sent something that had nothing to do with what was asked, and it was left out' if n == 1 else f'sent {n} things that had nothing to do with what was asked, and they were left out'
 
 
 def understood(with_, words, b, inside=None):
@@ -101,7 +108,7 @@ def understood(with_, words, b, inside=None):
         if with_ == 'searxng':
             a['results'], bad = nonsense(words, a['results'])
             if inside is not None:
-                inside.update({x: 'sent things that had nothing to do with what was asked, and they were left out' for x in bad})
+                inside.update({x: left_out(n) for x, n in bad.items()})
         l = a['web']['results'] if with_ == 'brave' and 'web' in a else [] if with_ == 'brave' else a['results'][:20] if with_ in ('marginalia', 'searxng') else a['pages'] if with_ == 'wikipedia' else a
         out = []
         for r in l:
@@ -128,7 +135,7 @@ def ask(settings, with_, words, inside=None):
     if with_ == 'marginalia':
         head['API-Key'] = settings['marginalia']
     try:
-        with urllib.request.urlopen(urllib.request.Request((settings['searxng'] + '/search?format=json' + ('&engines=' + urllib.parse.quote_plus(','.join(settings['engines'])) if opt(settings, 'engines') else '') + '&q=' if with_ == 'searxng' else ASKS[with_]) + urllib.parse.quote_plus(words), headers=head), timeout=10) as a:
+        with urllib.request.urlopen(urllib.request.Request((settings['searxng'] + '/search?format=json&safesearch=2' + ('&engines=' + urllib.parse.quote_plus(','.join(settings['engines'])) if opt(settings, 'engines') else '') + '&q=' if with_ == 'searxng' else ASKS[with_]) + urllib.parse.quote_plus(words), headers=head), timeout=10) as a:
             b = a.read(2 << 20)
     except urllib.error.HTTPError as e:
         if with_ == 'searxng' and e.code == 403:

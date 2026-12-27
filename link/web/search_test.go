@@ -22,8 +22,11 @@ func TestNonsense(t *testing.T) {
 	l := []from{{[]string{"ddg"}, "Psion 5mx models"}, {[]string{"bing"}, "Cheap Flights to Islamabad"}, {[]string{"ddg", "bing"}, "Psion Series 5"}, {[]string{"bing"}, "Flights from Liverpool"}, {[]string{"bing"}, "Last-minute flights"},
 		{[]string{"ddg"}, "A British palmtop"}, {[]string{"bing"}, "series5mx.example"}}
 	beside, bad := nonsense("the Psion 5mx", l)
-	if len(bad) != 1 || bad[0] != "bing" || !beside[1] || !beside[3] || !beside[4] || beside[0] || beside[2] || beside[5] || beside[6] {
+	if len(bad) != 2 || bad["bing"] != 3 || bad["ddg"] != 1 || !beside[1] || !beside[3] || !beside[4] || beside[0] || beside[2] || !beside[5] || beside[6] {
 		t.Error(beside, bad)
+	}
+	if beside, _ = nonsense("psion", l[:3]); beside[1] {
+		t.Error("there were too few to tell")
 	}
 	if beside, bad = nonsense("psoin", l); bad != nil || beside[1] {
 		t.Error("it was only spelt wrong")

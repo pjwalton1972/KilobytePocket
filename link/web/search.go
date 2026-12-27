@@ -103,9 +103,9 @@ func tidy(s string, most int) string {
 func (s Settings) ask(ctx context.Context, with, words string) (l []result, inside map[string]string, err error) {
 	at := asksAt[with]
 	if with == "searxng" {
-		at = s.Searxng + "/search?format=json&q="
+		at = s.Searxng + "/search?format=json&safesearch=2&q="
 		if len(s.Engines) > 0 {
-			at = s.Searxng + "/search?format=json&engines=" + url.QueryEscape(strings.Join(s.Engines, ",")) + "&q="
+			at = s.Searxng + "/search?format=json&safesearch=2&engines=" + url.QueryEscape(strings.Join(s.Engines, ",")) + "&q="
 		}
 	}
 	r, err := http.NewRequestWithContext(ctx, "GET", at+url.QueryEscape(words), nil)
@@ -185,8 +185,10 @@ func understood(with, words string, b []byte) (l []result, inside map[string]str
 			}
 		}
 		beside, bad := nonsense(words, all)
-		for _, e := range bad {
-			inside[e] = "sent things that had nothing to do with what was asked, and they were left out"
+		for e, n := range bad {
+			if inside[e] = "sent something that had nothing to do with what was asked, and it was left out"; n > 1 {
+				inside[e] = fmt.Sprintf("sent %d things that had nothing to do with what was asked, and they were left out", n)
+			}
 		}
 		for i, r := range a.Results {
 			if !beside[i] && len(l) < 20 {
@@ -246,9 +248,9 @@ func about(words []string, text string) bool {
 	return false
 }
 
-// nonsense finds search engines that send any old thing to whoever they take for a robot, as Bing does now and then: most of what
-// one alone has found doesn't have any of the words. beside is which results to leave out, and bad is whose they were.
-func nonsense(words string, all []from) (beside []bool, bad []string) {
+// nonsense finds what search engines send to whoever they take for a robot, as Bing does now and then, or slip in: only one of them
+// has found it, and it doesn't have any of the words. beside is which results to leave out, and bad is how many of them each sent.
+func nonsense(words string, all []from) (beside []bool, bad map[string]int) {
 	beside = make([]bool, len(all))
 	var matter []string
 	for _, w := range aWord.FindAllString(strings.ToLower(words), -1) {
@@ -270,18 +272,17 @@ func nonsense(words string, all []from) (beside []bool, bad []string) {
 			}
 		}
 	}
-	if good == 0 { // it may be spelt wrong, and they've all seen what was meant
+	sure := good >= 3
+	for e, n := range off {
+		sure = sure || n >= 3 && n*2 > alone[e]
+	}
+	if good == 0 || !sure { // it may be spelt wrong, and they've seen what was meant
 		return make([]bool, len(all)), nil
 	}
-	for e, n := range off {
-		if n >= 3 && n*2 > alone[e] {
-			bad = append(bad, e)
-		}
-	}
 	for i, r := range all {
-		beside[i] = beside[i] && len(r.engines) == 1 && slices.Contains(bad, r.engines[0])
+		beside[i] = beside[i] && len(r.engines) == 1
 	}
-	return beside, bad
+	return beside, off
 }
 
 // TryBrave says what's wrong with a key, if Brave won't have it. If Brave can't be reached, there's no telling.
