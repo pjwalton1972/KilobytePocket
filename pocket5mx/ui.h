@@ -45,6 +45,7 @@ extern void (*felt)(uint32_t, uint32_t);              // called with whatever so
 extern bool sounding;                                // the alarm's sound, while waiting
 Event wait();
 void poll();                                         // for something long: keys pressed meanwhile are kept for wait
+extern bool attentive;                               // on the mains, it stays on: there are things to do by itself
 void active();                                       // something's going on, so it isn't being left alone
 void looked();                                       // as poll does, for whoever's already seen the tick
 void idle(bool alone);                               // for something that never waits, every tick: switches off if it's been asked to, or left alone

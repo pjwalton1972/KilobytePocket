@@ -39,12 +39,15 @@ bool scribble() {
 
 }
 
-bool secrets(Fat& card) {
+bool secretsReady(Fat& card) {
     static bool read = false;
     // What was kept of last time's is used once, and there's something new in its place before it is.
     if (std::string s; !read && card.read(FOLDER, SEED, s, 32) && s.size() == 32) { rnd::stir(s); if (keep(card)) rnd::enough(); }
     read = true;
-    if (rnd::ready()) return true;
+    return rnd::ready();
+}
+bool secrets(Fat& card) {
+    if (secretsReady(card)) return true;
     if (!scribble()) return false;
     keep(card);
     return true;

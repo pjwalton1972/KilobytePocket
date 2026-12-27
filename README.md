@@ -211,6 +211,10 @@ so the Psion never has the passwords, and it's all over in one short call: 45 me
   certificate can be allowed, and from then on only that very certificate will do. Passwords are never sent without encryption.
 * **Outlook.com and Hotmail** don't work yet, as Microsoft wants its own way of signing in.
 
+**By itself:** in the list, Menu and *Folders and settings* can have it look for new email every 2 minutes to every hour, as well as when you ask. It's off to begin with. It
+only does it while Email is open, and waits until you're back at the list if you're reading or writing. On the mains the Psion stays on for it. On batteries it still switches
+off after three minutes, and looks when it's on again, if it's due.
+
 The passwords are in a file on the server, `mail.json`, that only root and the server's own user can read. They aren't encrypted, as the server has to be able to use them.
 
 **On the Psion**, choose *Send and receive*. Everything else works with nothing plugged in: read, write, answer, star, delete, file away or move to another folder,

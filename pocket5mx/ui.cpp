@@ -155,7 +155,7 @@ Now now() {
 void (*leaving)() = nullptr;
 bool (*watch)() = nullptr;
 void (*felt)(uint32_t, uint32_t) = nullptr;
-bool sounding = false;
+bool sounding = false, attentive = false;
 Pen pen = {306, 3768, 11498, -4956};                  // a guess, until it's set up
 namespace {
 constexpr int OFF_AFTER = 3 * 60 * 64;
@@ -290,6 +290,7 @@ Event wait() {
             if (const bool now = sounding && beat < 32 && beat % 11 < 6; now != on) { on = now; hw::beep(on ? 2000 : 0); }
             look();
             if (alarms::attending) { if (queued) continue; hw::rest(); continue; }        // it sees to that itself
+            if (attentive && quiet > OFF_AFTER && quiet < OFF_AFTER * 2 && hw::charging()) quiet = OFF_AFTER;      // (being told to go off makes it more than that)
             if (++quiet > OFF_AFTER && (quiet > OFF_AFTER * 2 || !hw::charging())) {
                 if (leaving) leaving();
                 alarms::off();

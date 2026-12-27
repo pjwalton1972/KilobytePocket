@@ -78,6 +78,7 @@ void Post::load() {
         for (char c : std::string_view(s).substr(i, e - i)) if (c == '\t') p.emplace_back(); else if (c != '\r') p.back() += c == 1 ? '\n' : c;
         i = e + 1;
         if (p[0] == "keep" && p.size() > 1) keep = std::clamp(atoi(p[1].c_str()), 10, 300);
+        else if (p[0] == "every" && p.size() > 1) every = std::clamp(atoi(p[1].c_str()), 0, 1440);
         else if (p[0] == "account" && p.size() > 4) accounts.push_back({p[1], p[2], p[3], p[4]});
         else if (p[0] == "box" && p.size() > 5 && p[3].size() == 1) { boxes.emplace_back(); Box& b = boxes.back(); b.account = p[1]; b.folder = p[2]; b.letter = p[3][0]; b.valid = uint32_t(strtoul(p[4].c_str(), nullptr, 10)); b.total = uint32_t(strtoul(p[5].c_str(), nullptr, 10)); }
     }
@@ -114,7 +115,7 @@ bool Post::save() {
     if (!any) return true;
     card.makeFolder(FOLDER, when);                   // if there isn't one
     for (auto& b : boxes) if (b.changed) good &= saveBox(b);
-    std::string s = "keep\t" + std::to_string(keep) + "\r\n";
+    std::string s = "keep\t" + std::to_string(keep) + "\r\nevery\t" + std::to_string(every) + "\r\n";
     auto one = [](std::string v) { for (char& c : v) { if (c == '\n') c = 1; if (c == '\t' || c == '\r') c = ' '; } return v; };
     for (auto& a : accounts) s += "account\t" + one(a.id) + "\t" + one(a.address) + "\t" + one(a.name) + "\t" + one(a.sign) + "\r\n";
     int unread = 0;

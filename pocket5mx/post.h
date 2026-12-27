@@ -47,6 +47,8 @@ struct Post {
     std::vector<Box> boxes;
     std::vector<Kept> shelf[SHELVES];                // newest first
     int keep = 100;                                  // how many of each box's are here
+    int every = 0;                                   // how often to look for more by itself, in minutes, or 0 for never
+    void look(int minutes) { every = minutes; listChanged = true; save(); }
 
     void load();
     bool save();                                     // what's changed of it

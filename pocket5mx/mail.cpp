@@ -38,7 +38,7 @@ std::string trimmed(const std::string& s) { const size_t a = s.find_first_not_of
 class Mail {
 public:
     explicit Mail(Fat& f) : card(f), post(f), file(f) {}
-    ~Mail() { watch = nullptr; leaving = nullptr; line.close(); }
+    ~Mail() { attentive = false; watch = nullptr; leaving = nullptr; line.close(); }
 
     int run() {
         self = this;
@@ -46,19 +46,20 @@ public:
         findServer();
         watch = heard;
         leaving = [] { self->keepSafe(); };
+        attentive = post.every > 0;
         places();
         fillList();
         if (!writeTo.empty()) { Post::Letter l; l.to = writeTo; writeTo.clear(); write(std::move(l), ""); } else draw();
         while (!go) {
             Event e = wait();
             switch (e.kind) {
-                case Event::TICK: header(); arrived(); if (view == WRITING && editor.changed && ++since > 15) keepDraft(); break;
+                case Event::TICK: header(); arrived(); byItself(); if (view == WRITING && editor.changed && ++since > 15) keepDraft(); break;
                 case Event::DATA: arrived(); break;
-                case Event::PEN: untouched = false; if (!note.empty()) { note.clear(); foot(); } press(e); break;
+                case Event::PEN: untouched = false; touched_ = hw::clock(); if (!note.empty()) { note.clear(); foot(); } press(e); break;
                 case Event::MOVE: if (view == WRITING && on == BODY && e.y >= editor.y) { editor.pen(e); editor.draw(true); } else if (view == READING || view == LOOKING) drag(e); break;
                 case Event::UP: if (view == READING || view == LOOKING) lift(e); break;
                 case Event::KEY:
-                    untouched = false;
+                    untouched = false; touched_ = hw::clock();
                     if (!note.empty()) { note.clear(); foot(); }
                     if (e.key == DO_MENU) e = menuHere(); else if (e.key == DO_CLIP) { if (view != WRITING) break; e = clipMenu(); }
                     if (!e.key) break;
@@ -148,7 +149,7 @@ private:
         fill(0, FOOT, W, H - FOOT, 0);
         fill(0, FOOT, W, 1, 2);
         if (!note.empty()) { ui::text(10, FOOT + 1, fitted(note, W - 24, SMALL), SMALL); return; }
-        const bool busy = line.busy() || job != NOTHING;
+        const bool busy = (line.busy() || job != NOTHING) && !(automatic && view != LIST);
         std::string right;
         int x = 10;
         auto button = [&](const char* s) { ui::text(x, FOOT + 1, s, SMALL); x += width(s, SMALL) + 18; };
@@ -236,7 +237,7 @@ private:
         ui::text(mid - width(b, SMALL) / 2, 118, b, SMALL, 2);
     }
     void say(const std::string& s) { note = s; foot(); }
-    void toList() { view = LIST; page = Page(); places(); fillList(); draw(); }
+    void toList() { view = LIST; page = Page(); places(); fillList(); draw(); if (above) { say(many(above) + ", at the top"); above = 0; } }
 
     // ------------------------------------------------ the menu, and keys
 
@@ -411,12 +412,23 @@ private:
     // Folders to have here as well as the inbox, and how much to keep.
     void choices() {
         if (view != LIST) return;
-        std::vector<std::string> l{"How many messages to keep of each: " + std::to_string(post.keep)};
+        static const int EVERY[] = {0, 2, 5, 10, 15, 30, 60};
+        auto often = [](int m) { return m == 0 ? std::string("only when I ask") : m == 60 ? "every hour" : "every " + std::to_string(m) + " minutes"; };
+        std::vector<std::string> l{"Look for new email: " + often(post.every), "How many messages to keep of each: " + std::to_string(post.keep)};
         for (auto& a : post.accounts) l.push_back("Folders of " + a.address + "\u2026");
         l.push_back("Accounts are added in Kilobyte Pocket Link");
-        const int k = pick("Folders and settings", l);
+        int k = pick("Folders and settings", l);
         draw();
         if (k == 0) {
+            std::vector<std::string> n;
+            int on_ = 0;
+            for (int i = 0; i < 7; i++) { std::string s = often(EVERY[i]); s[0] = char(s[0] - 32); n.push_back(s); if (post.every == EVERY[i]) on_ = i; }
+            const int c = pick("Look for new email, while this is open", n, on_);
+            if (c >= 0) { post.look(EVERY[c]); attentive = post.every > 0; }
+            draw();
+            return;
+        }
+        if (--k == 0) {
             static const int N[] = {25, 50, 100, 200, 300};
             std::vector<std::string> n;
             int on_ = 2;
@@ -524,8 +536,8 @@ private:
     }
     void pageKey(const Event& e) {
         switch (e.key) {
-            case ESC: case BACK: if (line.busy()) { stopped(); draw(); say("Stopped"); } else if (spot >= 0) choose(-1); else toList(); return;
-            case 'n': case 'N': case 'p': case 'P': { if (view != READING) return; const int to = chosen + ((e.key | 32) == 'n' ? 1 : -1); if (to < 0 || to >= int(list.size())) { say((e.key | 32) == 'n' ? "That's the last" : "That's the first"); return; } if (line.busy()) stopped(); chosen = to; openIt(list[size_t(to)]); return; }
+            case ESC: case BACK: if (line.busy() && !automatic) { stopped(); draw(); say("Stopped"); } else if (spot >= 0) choose(-1); else toList(); return;
+            case 'n': case 'N': case 'p': case 'P': { if (view != READING) return; const int to = chosen + ((e.key | 32) == 'n' ? 1 : -1); if (to < 0 || to >= int(list.size())) { say((e.key | 32) == 'n' ? "That's the last" : "That's the first"); return; } if (line.busy() && !automatic) stopped(); chosen = to; openIt(list[size_t(to)]); return; }
             case TAB: step(e.shift ? -1 : 1); return;
             case RIGHT: step(1); return;
             case LEFT: step(-1); return;
@@ -543,7 +555,7 @@ private:
         dragged = true; penY = 0;
         if (e.y >= FOOT) {
             if (view == LOOKING) { if (there(reading)) openIt(reading); else toList(); return; }
-            if (line.busy()) { if (e.x > W - 100) { stopped(); say("Stopped"); } return; }
+            if (line.busy() && !automatic) { if (e.x > W - 100) { stopped(); say("Stopped"); } return; }
             const int a = 10 + width("Back", SMALL) + 9, b = a + 18 + width("Answer", SMALL), c = b + 18 + width("Delete", SMALL);
             if (e.x < a) toList(); else if (e.x < c && !there(reading)) { toList(); say("That message has gone from the mail server"); } else if (e.x < b) answer(REPLY); else if (e.x < c) putAway(Post::GONE, "");
             return;
@@ -845,6 +857,12 @@ private:
     std::vector<size_t> asked;
     std::vector<Post::Account> told;
     std::map<std::string, std::string> going;        // which file each letter's in, by its id
+    bool automatic = false;                          // it's looking by itself, so it keeps out of the way
+    int above = 0;                                   // new ones that came while something else was being looked at
+    uint32_t touched_ = 0;                           // when someone last did something
+    static uint32_t looked;                          // and when it last looked, whether or not it was asked to
+    void working() { if (!automatic) active(); }     // that doesn't stop it switching off
+    static std::string many(int n) { return std::to_string(n) + (n == 1 ? " new message" : " new messages"); }
     int fresh = 0, went = 0, unsaved = 0; bool untouched = false;                // no one's moved since it began, so it can go to what's new
     std::string trouble;
 
@@ -869,6 +887,7 @@ private:
     }
     void ask_(const std::string& what) { line.ask(server, pass, "POCKET1\n" + me + "\nd\n" + what); }
     void request(const std::string& what, Job j) {
+        if (automatic && job != NOTHING) stopped();
         if (line.busy() || job != NOTHING) { say("It's busy with something. Wait a moment"); return; }
         if (!ready()) return;
         status = "Calling the computer"; trouble.clear();
@@ -876,7 +895,21 @@ private:
         ask_(what);
         draw();
     }
-    void receive() { if (line.busy() || job != NOTHING) { say("It's busy with something. Wait a moment"); return; } untouched = true; told.clear(); fresh = went = 0; going.clear(); up.clear(); request("ML", ACCOUNTS); }
+    // It's time to look, if there's nothing else going on: only from the list, and not under anyone's fingers.
+    void byItself() {
+        const uint32_t t = hw::clock();
+        if (!post.every || view != LIST || job != NOTHING || line.busy() || (t >= touched_ && t - touched_ < 3)) return;
+        if (looked && t >= looked && t - looked < uint32_t(post.every) * 60) return;
+        if (server.empty() || pass.id.empty() || !secretsReady(card)) return;
+        note.clear();
+        receive(true);
+    }
+    void receive(bool alone = false) {
+        if (automatic) stopped();                    // someone's asking for it now
+        if (line.busy() || job != NOTHING) { say("It's busy with something. Wait a moment"); return; }
+        automatic = alone; looked = hw::clock(); untouched = true; told.clear(); fresh = went = 0; going.clear(); up.clear();
+        request("ML", ACCOUNTS);
+    }
 
     void upload() {                                  // what's waiting to go, and then what there is here
         std::string w;
@@ -916,7 +949,7 @@ private:
             }
         }
         if (!up.front().from.empty() && data.size() > CHUNK * 2) status = "Sending " + up.front().from.substr(up.front().from.find('/') + 1) + ", " + std::to_string(sent * 100 / data.size()) + "%";
-        active();
+        working();
         foot();
         const std::string piece = data.substr(sent, CHUNK);
         ask_("MU " + up.front().name + " " + std::to_string(sent) + "\n" + piece);
@@ -925,12 +958,14 @@ private:
     void stopped() { line.close(); file.stop(); finished(""); }
     void finished(const std::string& why) {
         const Job was = job;
-        job = NOTHING;
+        const bool alone = automatic;
+        job = NOTHING; automatic = false;
+        if (alone && why == "It was switched off") looked = 0;                       // so it looks when it's on again
         up.clear(); data = std::string();
         for (auto& b : post.boxes) for (auto& m : b.messages) m.told = 0;
         post.save();
         if (was != NAMES && was != PART) { const int w = place; const Place p = side[size_t(w)]; places(); for (size_t i = 0; i < side.size(); i++) if (side[i].kind == p.kind && side[i].n == p.n) place = int(i); if (view == LIST) { fillList(); draw(); } }
-        if (!why.empty()) say(why); else foot();
+        if (!why.empty() && !(alone && (view != LIST || why == "Nothing new" || why == "It was switched off"))) say(why); else foot();
     }
     // Keeps what's on the card right, before it's switched off or something else is opened.
     void keepSafe() { if (view == WRITING) keepDraft(); post.save(); }
@@ -942,16 +977,16 @@ private:
             auto word = [&](size_t& i) { const size_t e = std::min(m.data.find('\0', i), m.data.size()); std::string s = m.data.substr(std::min(i, m.data.size()), e - std::min(i, e)); i = e + 1; return s; };
             size_t i = 0;
             switch (m.kind) {
-                case 'S': if (!m.data.empty()) { status = m.data; active(); foot(); } break;
+                case 'S': if (!m.data.empty()) { status = m.data; working(); foot(); } break;
                 case 'E': file.stop(); finished(m.data.find("doesn't understand") != std::string::npos ? "The web server needs bringing up to date before it can do email: spot its installer again" : m.data); break;
                 case 'A': if (job == ACCOUNTS) { Post::Account a; a.id = word(i); a.address = word(i); a.name = word(i); a.sign = word(i); told.push_back(a); } break;
                 case 'O': { const std::string id = word(i), w = word(i); if (const auto k = going.find(id); k != going.end() && !w.empty()) { if (w[0] == '1') { went++; post.move(Post::WAITING, k->second, Post::SENT); if (w.size() > 1) trouble = w.substr(1); } else { post.wrong(k->second, w.substr(1)); trouble = "Not sent: " + w.substr(1); } } break; }
                 case 'U': post.updated(m.data, asked); fillList(); if (view == LIST) { sides(); rows(); } break;
-                case 'M': { bool f = false; if (post.arrived(m.data, asked, f)) fresh += f; else if (post.failed) { line.close(); finished("The card may be full, locked or out of its slot"); break; } active(); if (++unsaved >= 25) { unsaved = 0; post.save(); } fillList(); if (untouched && f && view == LIST && !shelved()) chosen = first = 0; if (view == LIST) { sides(); rows(); } break; }
+                case 'M': { bool f = false; if (post.arrived(m.data, asked, f)) fresh += f; else if (post.failed) { line.close(); finished("The card may be full, locked or out of its slot"); break; } working(); if (++unsaved >= 25) { unsaved = 0; post.save(); } fillList(); if (untouched && f && view == LIST && !shelved()) chosen = first = 0; if (view == LIST) { sides(); rows(); } break; }
                 case 'T': { const std::string id = word(i); const auto* a = post.account(id); trouble = (a ? a->address + ": " : "") + word(i); break; }
                 case 'L': { auto& l = folders[foldersOf]; l.clear(); for (size_t k = 0; k < m.data.size();) { const size_t e = std::min(m.data.find('\n', k), m.data.size()); if (e > k) l.push_back(m.data.substr(k, e - k)); k = e + 1; } break; }
                 case 'F': if (!file.begin(m.data)) { line.close(); finished(file.why); } else { status = file.progress(); foot(); } break;
-                case 'B': if (!file.more(m.data)) { line.close(); finished(file.why); } else { active(); status = file.progress(); foot(); } break;
+                case 'B': if (!file.more(m.data)) { line.close(); finished(file.why); } else { working(); status = file.progress(); foot(); } break;
                 case 'P': { std::string s; Page p; if (view == READING && unpack(m.data, 0, PAGE_MOST, s) && p.parse(s)) { page = std::move(p); page.setOut(settings.size); view = LOOKING; top = 0; spot = -1; draw(); } break; }
                 case 'I':
                     if (view == LOOKING && m.data.size() > 6) {
@@ -974,7 +1009,7 @@ private:
                 return;
             }
             case SENDING: nextUp(false); return;
-            case SYNCING: finished(!trouble.empty() ? trouble : (went ? std::to_string(went) + " sent. " : "") + (fresh ? std::to_string(fresh) + (fresh == 1 ? " new message" : " new messages") : "Nothing new")); return;
+            case SYNCING: if (view != LIST) above += fresh; finished(!trouble.empty() ? trouble : (went ? std::to_string(went) + " sent. " : "") + (fresh ? many(fresh) : "Nothing new")); return;
             case NAMES: { job = NOTHING; if (foldersFor == FOLDERS && view == LIST) chooseFolders(foldersOf); else if (foldersFor == MOVE_TO && view == LIST && !list.empty()) moveTo(); else foot(); return; }
             case PART: { job = NOTHING; if (file.on) { const std::string s = file.name + " is on the card, in " + file.folder; file.stop(); say(s); } else foot(); return; }
             default: foot();
@@ -982,6 +1017,7 @@ private:
     }
 };
 Mail* Mail::self = nullptr;
+uint32_t Mail::looked = 0;
 }
 
 int mail(Fat& card) { return Mail(card).run(); }
