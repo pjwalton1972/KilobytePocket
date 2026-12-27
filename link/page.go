@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"kilobyte.uk/pocketlink/mail"
+	"kilobyte.uk/pocketlink/organiser"
 	"kilobyte.uk/pocketlink/psion"
 	"kilobyte.uk/pocketlink/web"
 )
@@ -118,6 +119,38 @@ func (p *Page) handler() http.Handler {
 		"maildel": func(a ask) (any, error) {
 			return true, p.mail.Change(a.ID, func(*mail.Account) bool { return false })
 		},
+		"datesadd": func(a ask) (any, error) {
+			if !p.known(a.Psion) {
+				return nil, errors.New("Connect a Psion first")
+			}
+			ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer stop()
+			user, password := a.User, a.Password
+			if a.ID != "" { // the same as for its email
+				for _, x := range p.mail.Accounts("") {
+					if x.ID == a.ID {
+						a.Address, user, password = x.Address, x.User, x.Password
+					}
+				}
+			}
+			n, err := p.dates.Add(ctx, organiser.New{Psion: a.Psion, Address: a.Address, Password: password, User: user, Server: a.Server, Homemade: a.Homemade})
+			if x, here := p.here(); err == nil && here == nil && x.S.Who == a.Psion {
+				go p.organise(context.Background(), x, false)
+			}
+			return n, err
+		},
+		"dateson":   func(a ask) (any, error) { return true, p.dates.Choose(a.ID, a.URL, a.On) },
+		"datesinto": func(a ask) (any, error) { return true, p.dates.Into(a.Psion, a.URL, a.Card) },
+		"datesdel":  func(a ask) (any, error) { return true, p.dates.Remove(a.ID) },
+		"datesauto": func(a ask) (any, error) { return true, p.dates.SetAuto(a.On) },
+		"zone":      func(a ask) (any, error) { p.dates.SetZone(a.Zone); return true, nil },
+		"datesnow": func(a ask) (any, error) {
+			x, err := p.here()
+			if err != nil {
+				return nil, err
+			}
+			return p.organise(context.Background(), x, a.Sure)
+		},
 		"saves": func(a ask) (any, error) {
 			os.MkdirAll(p.saves, 0o755)
 			if p.phone != nil {
@@ -171,6 +204,8 @@ type ask struct {
 	Address, Password, User, IMAP, SMTP string
 	Homemade                            bool
 	Web                                 web.Settings
+	Server, URL, Zone                   string
+	Card, Sure                          bool
 }
 
 func asked(w http.ResponseWriter, r *http.Request) (a ask, ok bool) {
@@ -235,6 +270,17 @@ func (h *Hub) changeWeb(s web.Settings) error {
 	h.set.Web = s
 	h.save()
 	return nil
+}
+
+func (h *Hub) known(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, k := range h.set.Psions {
+		if k.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Page) addMail(a ask) (any, error) {
@@ -310,7 +356,7 @@ func (p *Page) state(w http.ResponseWriter, r *http.Request) {
 	}
 	give(w, map[string]any{"seen": p.version, "connected": p.psion != nil, "way": p.way, "info": p.info, "job": p.job,
 		"port": p.set.Serial, "ports": p.ports(), "cable": p.cable, "wifi": p.set.WiFi, "air": p.air, "address": p.address(), "code": code,
-		"psions": psions, "here": here, "accounts": accounts, "web": p.set.Web, "internet": p.set.Internet, "modem": !p.set.NoModem, "online": p.online, "browser": program != "", "phone": p.phone != nil, "usb": usb, "stay": p.set.Stay, "saves": strings.TrimPrefix(p.saves, "/storage/emulated/0/"), "version": version}, nil)
+		"psions": psions, "here": here, "accounts": accounts, "dates": p.dates.State(), "tidying": p.tidying, "speaks": p.speaks, "web": p.set.Web, "internet": p.set.Internet, "modem": !p.set.NoModem, "online": p.online, "browser": program != "", "phone": p.phone != nil, "usb": usb, "stay": p.set.Stay, "saves": strings.TrimPrefix(p.saves, "/storage/emulated/0/"), "version": version}, nil)
 }
 
 func (p *Page) put(w http.ResponseWriter, r *http.Request) {

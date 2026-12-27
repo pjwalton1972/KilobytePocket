@@ -294,12 +294,13 @@ start OUT 0x20000 run 60 ppm OUT.ppm` runs it with no window. `build/core86` com
 
 ## Kilobyte Pocket Link
 
-For Windows, Mac, Linux (and Raspberry Pi) and Android phones: it joins a Psion that's running Pocket to your computer or phone, by the serial cable or by WiFi. It looks after the files on it, and gets it web pages and email.
+For Windows, Mac, Linux (and Raspberry Pi) and Android phones: it joins a Psion that's running Pocket to your computer or phone, by the serial cable or by WiFi. It looks after the files on it, gets it web pages and email, and keeps its diary and contacts the same as online ones.
 [Download it here](https://github.com/pjwalton1972/KilobytePocket/releases/tag/link). Drag files and folders in, save what's on the Psion to *Downloads*, rename, delete, and set its clock.
 
 - **By cable:** choose the port in Link, then *Link* and *Cable* on the Psion. There's nothing to set up, and it pairs them for WiFi too.
 - **By WiFi:** with a WiFi modem on the Psion, choose *Link* and *WiFi* there, and type the address that Link shows. The first time it needs a code, unless they've been joined by cable.
 - **Web and Email** on the Psion need nothing more while Link's running: *Keep running when this window's closed* in its settings helps. Each has a page in Link for its settings, and email accounts are added there. The passwords stay on the computer, in a file that isn't encrypted but is only for you, and the Psion never has them.
+- **Diary and contacts** can be kept the same as calendars and address books online, by CalDAV and CardDAV: your own server's, iCloud's, Google's or Yahoo's (which has no contacts). Add them on Link's *Diary* page. It's done whenever the Psion connects with *Link*, or with *Sync now*. What's changed in either place is changed in the other, and if both have changed the same thing you get both. Entries that were over 60 days ago aren't put on the Psion, photos stay online, and invitations with other people in them can only be changed online. If a lot would be deleted, it asks first. Those with a repeat that the Psion can't change are shown there, but can only be deleted.
 - **Terminal and DOS** can get to the internet by the cable too, as Link is a modem for whatever's on it: choose SSH or Telnet in Terminal, or type `NET` in DOS, and it's as if there were a WiFi modem. It can be turned off in Link's settings.
 - **From outside your home**, turn that on in its settings and have your router forward port 7755 to the computer. On the Psion, put your home's address in Link's menu.
 - What passes between them is encrypted, and only Psions that are paired can connect. A file on the card is only replaced once all of the new one has arrived and been checked.

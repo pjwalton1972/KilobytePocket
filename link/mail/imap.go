@@ -127,7 +127,7 @@ func signIn(a *Account) (*imap, error) {
 	m := &imap{c: c}
 	fail := func(err error) (*imap, error) { m.c.Close(); return nil, err }
 	secure := func() error {
-		t := tls.Client(m.c, security(a.IMAP.Host, a.IMAPPin, &m.seen))
+		t := tls.Client(m.c, Security(a.IMAP.Host, a.IMAPPin, &m.seen))
 		if err := t.Handshake(); err != nil {
 			return err
 		}
@@ -150,7 +150,7 @@ func signIn(a *Account) (*imap, error) {
 	}
 	if plain {
 		if !m.caps["STARTTLS"] {
-			return fail(noEncryption(a.IMAP.Host))
+			return fail(NoEncryption(a.IMAP.Host))
 		}
 		if _, err := m.do("STARTTLS"); err != nil {
 			return fail(err)

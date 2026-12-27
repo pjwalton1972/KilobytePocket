@@ -105,8 +105,8 @@ func refused(a *Account) error {
 
 var errPin = Trouble("The mail server's certificate has changed. If that's expected, add the account again")
 
-// security is the usual checks, or if there's a pin, that it's the same home-made certificate as when it was added. "any": it's being added.
-func security(host, pin string, seen *string) *tls.Config {
+// Security is the usual checks, or if there's a pin, that it's the same home-made certificate as when it was added. "any": it's being added.
+func Security(host, pin string, seen *string) *tls.Config {
 	c := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: pin != ""}
 	c.VerifyConnection = func(s tls.ConnectionState) error {
 		h := sha256.Sum256(s.PeerCertificates[0].Raw)
@@ -300,6 +300,6 @@ func Find(n New) (*Account, error) {
 	return a, nil
 }
 
-func noEncryption(host string) error {
+func NoEncryption(host string) error {
 	return Trouble(fmt.Sprintf("%s doesn't offer encryption, and without it the password could be read on the way", host))
 }

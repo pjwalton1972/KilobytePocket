@@ -23,6 +23,7 @@ import (
 
 	"kilobyte.uk/pocketlink/mail"
 	"kilobyte.uk/pocketlink/modem"
+	"kilobyte.uk/pocketlink/organiser"
 	"kilobyte.uk/pocketlink/phone"
 	"kilobyte.uk/pocketlink/psion"
 	"kilobyte.uk/pocketlink/tunnel"
@@ -70,6 +71,9 @@ type Hub struct {
 	info    psion.Info
 	version int // changes with anything worth seeing
 	open    io.ReadWriteCloser
+	speaks  int // the version of this that the Psion does
+	dates   *organiser.Organiser
+	tidying bool         // the diary and contacts are being made the same
 	online  string       // what the cable's modem is connected to, or ""
 	name    string       // what this computer's called
 	phone   *phone.Phone // or what it's inside, if it's a phone
@@ -105,6 +109,8 @@ func newHub(folder string, port int) *Hub {
 		}
 	}
 	h.mail = mail.Open(folder)
+	h.dates = organiser.Open(folder)
+	h.dates.Changed = func() { h.mu.Lock(); h.changed(); h.mu.Unlock() }
 	return h
 }
 
@@ -189,6 +195,7 @@ func (h *Hub) remove(id string) {
 		}
 	}
 	h.mail.Forget(id)
+	h.dates.Forget(id)
 	h.web.Forget(id)
 }
 
@@ -577,7 +584,7 @@ func (h *Hub) address() string {
 
 func (h *Hub) found(s *wire.Stream, way string) {
 	p := &psion.Psion{S: s}
-	_, id, err := p.Hello()
+	speaks, id, err := p.Hello()
 	if err != nil {
 		s.Close()
 		return
@@ -614,9 +621,12 @@ func (h *Hub) found(s *wire.Stream, way string) {
 		return
 	}
 	h.mu.Lock()
-	h.psion, h.way, h.info = p, way, info
+	h.psion, h.way, h.info, h.speaks = p, way, info, speaks
 	h.changed()
 	h.mu.Unlock()
+	if auto, _ := h.dates.Wanted(s.Who); auto {
+		go h.organise(context.Background(), p, false)
+	}
 	<-s.Gone()
 	h.mu.Lock()
 	if h.psion == p {
@@ -624,6 +634,81 @@ func (h *Hub) found(s *wire.Stream, way string) {
 		h.changed()
 	}
 	h.mu.Unlock()
+}
+
+// card is the Psion's, for the diary and contacts.
+type card struct {
+	h *Hub
+	p *psion.Psion
+}
+
+func (c card) Read(ctx context.Context, folder, name string) (string, bool, error) {
+	l, err := c.p.List("")
+	for _, in := range []string{folder, name} {
+		if err != nil {
+			return "", false, err
+		}
+		there := false
+		for _, e := range l {
+			there = there || strings.EqualFold(e.Name, in) && e.Folder == (in == folder)
+		}
+		if !there {
+			return "", false, nil
+		}
+		if in == folder {
+			l, err = c.p.List(folder)
+		}
+	}
+	var b bytes.Buffer
+	progress, done := c.h.doing(name, true)
+	defer done()
+	err = c.p.Get(ctx, folder+"/"+name, &b, progress)
+	return b.String(), true, err
+}
+
+func (c card) Write(ctx context.Context, folder, name, text string) error {
+	l, err := c.p.List("")
+	if err != nil {
+		return err
+	}
+	there := false
+	for _, e := range l {
+		there = there || e.Folder && strings.EqualFold(e.Name, folder)
+	}
+	if !there {
+		if err := c.p.MakeFolder(folder); err != nil {
+			return err
+		}
+	}
+	progress, done := c.h.doing(name, false)
+	defer done()
+	return c.p.Put(ctx, folder+"/"+name, strings.NewReader(text), int64(len(text)), time.Now(), progress)
+}
+
+// organise makes the diary and contacts the same as the calendars and address books that have been chosen. sure: a lot can go.
+func (h *Hub) organise(ctx context.Context, p *psion.Psion, sure bool) (*organiser.Report, error) {
+	h.mu.Lock()
+	speaks, busy := h.speaks, h.tidying
+	h.tidying = true
+	h.changed()
+	h.mu.Unlock()
+	if busy {
+		return nil, errors.New("It's doing that already")
+	}
+	defer func() { h.mu.Lock(); h.tidying = false; h.changed(); h.mu.Unlock() }()
+	if speaks < 2 {
+		return nil, errors.New("The Psion needs the newest Kilobyte Pocket for that")
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() {
+		select {
+		case <-p.S.Gone():
+			stop()
+		case <-ctx.Done():
+		}
+	}()
+	return h.dates.Run(ctx, p.S.Who, card{h, p}, sure)
 }
 
 func (h *Hub) here() (*psion.Psion, error) {

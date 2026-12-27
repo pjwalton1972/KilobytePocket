@@ -9,12 +9,15 @@
 #include "forms.h"
 #include "hardware.h"
 #include "linked.h"
+#include "share.h"
 #include "secrets.h"
 #include "stream.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+void (*diaryChanged)() = nullptr;
 
 namespace {
 using namespace ui;
@@ -206,6 +209,7 @@ private:
                 busy = NOTHING;
                 if (!files.move(folder, HALF, folder, name)) { files.remove(folder, HALF); stop(); no("It can't have that name, or the one there can't be changed"); return; }
                 put++;
+                if (folder == "DIARY" && diaryChanged) diaryChanged();
                 stop(); answer('K');
                 return;
             }
@@ -254,7 +258,7 @@ private:
     bool pump() {
         switch (stream.poll()) {
             case Stream::SAID: say(stream.text); break;
-            case Stream::THROUGH: answer('H', "1\n" + (pass.id.empty() ? "" : hex(pass.id)) + "\n"); say("Connected"); break;
+            case Stream::THROUGH: answer('H', "2\n" + (pass.id.empty() ? "" : hex(pass.id)) + "\n"); say("Connected"); break;
             case Stream::LOST: stop(); code = {}; say(met ? "It's finished" : "Not connected", stream.text + ". Enter tries again."); met = false; break;
             default: break;
         }

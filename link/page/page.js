@@ -54,7 +54,7 @@ function show() {
   $('wifi').checked = s.wifi; $('stay').checked = s.stay; $('saves').textContent = s.saves; $('version').textContent = s.version;
   $('modem').checked = s.modem; $('internet').checked = s.internet; $('outside').hidden = !s.internet;
   $('noBrowser').hidden = s.browser;
-  people(s);
+  people(s); dates(s);
   const j = s.job;
   $('job').hidden = !j;
   if (j) {
@@ -135,6 +135,77 @@ function tab(n) {
   for (const b of $('tabs').children) { const on = b.dataset.tab === n; $(b.dataset.tab).hidden = !on; if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
 }
 for (const b of $('tabs').children) b.onclick = () => tab(b.dataset.tab);
+
+// ---- the diary and contacts
+
+let shownDates = '';
+function dates(s) {
+  const d = s.dates;
+  $('datesAuto').checked = d.auto;
+  $('datesOld').hidden = !s.connected || s.speaks >= 2;
+  const now = JSON.stringify([d, s.psions, s.accounts, s.here, s.tidying]);
+  if (now === shownDates) return;
+  shownDates = now;
+  const mine = s.psions.filter(p => d.accounts.some(a => a.psion === p.ID));
+  $('datesAutoLabel').hidden = !mine.length;
+  $('dates').replaceChildren(...mine.map(p => {
+    const l = d.accounts.filter(a => a.psion === p.ID), how = d.psions[p.ID] || {}, here = p.ID === s.here;
+    const b = el('div', 'group', el('h3', '', p.Name));
+    const go = button(s.tidying && here ? 'Working\u2026' : 'Sync now', sync, p.Name);
+    go.disabled = !here || s.tidying;
+    const last = !how.last || how.last.startsWith('0001') ? 'Not done yet' : 'Last done ' + new Date(how.last).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    b.append(el('div', 'thing', el('div', 'about', el('span', 'note', last + (here ? '' : '. Choose Link on the Psion to start'))), go));
+    if (how.trouble) b.append(el('p', 'warn', how.trouble + '.'));
+    if (how.ask) b.append(el('p', 'warn', how.ask, ' ', button('Yes, delete them', () => sync(true), p.Name)));
+    for (const n of how.said || []) b.append(el('p', 'note', n + '.'));
+    for (const a of l) {
+      b.append(el('div', 'thing', el('div', 'about', el('b', '', a.name)), button('Remove', async () => { if (await box(`Remove ${a.name}?`, 'Nothing\u2019s deleted, online or on the Psion: they just won\u2019t be kept the same.', 'Remove')) await api('datesdel', { ID: a.id }); }, a.name)));
+      for (const c of a.collections) {
+        const i = el('input'); i.type = 'checkbox'; i.checked = c.on;
+        i.onchange = trying(() => api('dateson', { ID: a.id, URL: c.url, On: i.checked }));
+        b.append(el('label', 'in', i, ` ${c.name} `, el('span', 'note', (c.card ? 'contacts' : 'calendar') + (c.readOnly ? ', can\u2019t be changed from here' : ''))));
+      }
+    }
+    for (const card of [false, true]) {
+      const can = l.flatMap(a => a.collections).filter(c => !!c.card === card && c.on && !c.readOnly);
+      if (can.length < 2) continue;
+      const pick = el('select');
+      pick.replaceChildren(...can.map(c => new Option(c.name, c.url)));
+      pick.value = card ? how.contacts : how.entries;
+      pick.onchange = trying(() => api('datesinto', { Psion: p.ID, URL: pick.value, Card: card }));
+      b.append(el('label', '', card ? 'New contacts from the Psion go in' : 'New entries from the Psion go in', pick));
+    }
+    return b;
+  }));
+  $('noPsion2').hidden = !!s.psions.length; $('datesForm').hidden = !s.psions.length;
+  const f = $('datesForm').elements, was = f.Psion.value, who = f.ID.value;
+  f.Psion.replaceChildren(...s.psions.map(p => new Option(p.Name, p.ID)));
+  f.Psion.value = s.psions.some(p => p.ID === was) ? was : (s.here || (s.psions[0] || {}).ID || '');
+  f.Psion.parentElement.hidden = s.psions.length < 2;
+  const seen = new Set(), again = s.accounts.filter(a => !seen.has(a.Address) && seen.add(a.Address) && !d.accounts.some(x => x.name === a.Address));
+  f.ID.replaceChildren(...again.map(a => new Option(`The same as email for ${a.Address}`, a.ID)), new Option('With something else', ''));
+  if (again.some(a => a.ID === who)) f.ID.value = who;
+  f.ID.parentElement.hidden = !again.length;
+  signIn();
+}
+const sync = trying(async sure => {
+  const r = await api('datesnow', { Sure: sure === true });
+  const n = (k, w) => `${k} ${k === 1 ? 'change' : 'changes'} ${w}`;
+  if (!r.Ask) say(r.Here + r.There ? `Done: ${n(r.Here, 'on the Psion')} and ${n(r.There, 'online')}` : 'Done: they were the same already');
+});
+function signIn() { $('datesOwn').hidden = !!$('datesForm').elements.ID.value; }
+$('datesForm').elements.ID.onchange = signIn;
+$('datesForm').elements.Address.oninput = e => { const a = e.target.value.trim(), s = /@(icloud|me|mac)\.com$/i.test(a) ? 'Apple needs an app-specific password here, not your usual one. Make one at account.apple.com.' : /@(outlook|hotmail|live|msn)\./i.test(a) ? 'Microsoft has nothing that this can use, so this won\u2019t work.' : appPassword(a); $('hintDates').textContent = s; $('hintDates').hidden = !s; };
+$('datesForm').onsubmit = trying(async e => {
+  e.preventDefault();
+  const f = $('datesForm'), v = {}, b = f.querySelector('p button');
+  for (const x of f.elements) if (x.name) v[x.name] = x.type === 'checkbox' ? x.checked : x.type === 'password' ? x.value : x.value.trim();
+  b.disabled = true; $('finding').textContent = 'Looking\u2026';
+  try { say('Added ' + await api('datesadd', v)); f.reset(); $('hintDates').hidden = true; shownDates = ''; dates(state); }
+  finally { b.disabled = false; $('finding').textContent = ''; }
+});
+$('datesAuto').onchange = trying(() => api('datesauto', { on: $('datesAuto').checked }));
+trying(() => api('zone', { Zone: Intl.DateTimeFormat().resolvedOptions().timeZone }))();       // for the times in calendars
 
 // ---- files
 

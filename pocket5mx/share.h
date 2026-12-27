@@ -4,3 +4,4 @@
 #pragma once
 class Fat;
 int share(Fat& own, Fat& files);                     // returns where to go next. own: Pocket's part of the card, or files again
+extern void (*diaryChanged)();                       // there's another one on the card now

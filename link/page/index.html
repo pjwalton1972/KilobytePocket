@@ -11,7 +11,7 @@
   <button id="clock" hidden>Set its clock</button>
 </header>
 <nav id="tabs" aria-label="Pages">
-  <button data-tab="filesTab" aria-current="page">Files</button><button data-tab="webTab">Web</button><button data-tab="mailTab">Email</button><button data-tab="options">Settings</button>
+  <button data-tab="filesTab" aria-current="page">Files</button><button data-tab="webTab">Web</button><button data-tab="mailTab">Email</button><button data-tab="datesTab">Diary</button><button data-tab="options">Settings</button>
 </nav>
 <main>
 <div id="filesTab">
@@ -81,6 +81,31 @@
         <label><input name="Homemade" type="checkbox"> It has a home-made certificate. Trust the one that it has now</label>
       </details>
       <p><button>Add it</button> <span id="adding" class="note" role="status"></span></p>
+    </form>
+  </section>
+  <section id="datesTab" class="sheet" hidden>
+    <h2>Diary and contacts</h2>
+    <p>These keep the Psion's Diary and Contacts the same as your calendars and address books online. What you change in either place is changed in the other.</p>
+    <p id="datesOld" class="warn" hidden>This Psion needs the newest Kilobyte Pocket first.</p>
+    <div id="dates"></div>
+    <label id="datesAutoLabel"><input type="checkbox" id="datesAuto"> Do it whenever a Psion connects</label>
+    <p id="noPsion2" class="note">Connect a Psion first, as each account belongs to one.</p>
+    <form id="datesForm">
+      <h3>Add calendars and contacts</h3>
+      <label>For<select name="Psion"></select></label>
+      <label>Sign in<select name="ID"></select></label>
+      <div id="datesOwn">
+        <label>Email address, if it's how you sign in<input name="Address" autocomplete="off" spellcheck="false"></label>
+        <label>Password<input name="Password" type="password" autocomplete="new-password"></label>
+        <p id="hintDates" class="warn" hidden></p>
+      </div>
+      <details><summary>Your own server</summary>
+        <p class="note">Anything that has CalDAV or CardDAV, such as Nextcloud, Radicale or Baïkal. It's found from the email address if it can be.</p>
+        <label>Server<input name="Server" placeholder="cloud.example.com" autocomplete="off" spellcheck="false"></label>
+        <label>User name, if it isn't the address<input name="User" autocomplete="off" spellcheck="false"></label>
+        <label><input name="Homemade" type="checkbox"> It has a home-made certificate. Trust the one that it has now</label>
+      </details>
+      <p><button>Add them</button> <span id="finding" class="note" role="status"></span></p>
     </form>
   </section>
   <section id="options" class="sheet" hidden>

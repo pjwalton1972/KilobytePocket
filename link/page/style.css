@@ -59,3 +59,7 @@ button:disabled { opacity: .5; }
 a { color: var(--go); }
 .row { display: flex; justify-content: flex-end; gap: 10px; }
 @media (max-width: 720px) { .file { grid-template-columns: 26px 1fr auto; } .when, .num { display: none; } header { flex-wrap: wrap; } }
+.group { border: 1px solid var(--line); border-radius: 8px; padding: 0 14px 10px; margin-bottom: 16px; }
+.group h3 { margin-top: 12px; }
+.in { display: block; margin: 8px 0; }
+select { max-width: 100%; }

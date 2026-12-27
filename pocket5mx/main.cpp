@@ -405,7 +405,7 @@ void open(int n) {
             }
             case CLOCK_PAGE: setTheClock(); break;
             case PEN_PAGE: setUpPen(); break;
-            case LINK: then = share(own(), card); break;
+            case LINK: diaryChanged = [] { dates.load(); alarms::plan(dates.diary); }; then = share(own(), card); break;
             case SPACE_PAGE: useSpace(true); break;
             default: then = web(card, true);
         }

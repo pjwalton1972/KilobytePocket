@@ -49,7 +49,7 @@ func signOut(a *Account) (*smtp.Client, string, error) {
 		return nil, "", err
 	}
 	seen := ""
-	conf := security(a.SMTP.Host, a.SMTPPin, &seen)
+	conf := Security(a.SMTP.Host, a.SMTPPin, &seen)
 	if a.SMTP.Port == 465 {
 		t := tls.Client(c, conf)
 		if err := t.Handshake(); err != nil {
@@ -69,7 +69,7 @@ func signOut(a *Account) (*smtp.Client, string, error) {
 	}
 	if a.SMTP.Port != 465 {
 		if ok, _ := s.Extension("STARTTLS"); !ok {
-			return fail(noEncryption(a.SMTP.Host))
+			return fail(NoEncryption(a.SMTP.Host))
 		}
 		if err := s.StartTLS(conf); err != nil {
 			return fail(err)
