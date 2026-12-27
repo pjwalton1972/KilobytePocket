@@ -22,6 +22,7 @@ import (
 type Now struct {
 	USB       string   // the adapter that's plugged in, or ""
 	Addresses []string // on WiFi, or its own hotspot
+	Away      bool     // what's on the cable was ready, and isn't now
 }
 
 type Phone struct {
@@ -59,11 +60,16 @@ func Open(path string) (*Phone, error) {
 func (p *Phone) Now() Now { p.mu.Lock(); defer p.mu.Unlock(); return p.now }
 
 // Tell asks the app to do something, in its own time.
-func (p *Phone) Tell(do string, on bool) {
+func (p *Phone) Tell(do string, on bool) { p.tell(map[string]any{"do": do, "on": on}) }
+
+// Speed changes the cable's.
+func (p *Phone) Speed(baud int) { p.tell(map[string]any{"do": "speed", "baud": baud}) }
+
+func (p *Phone) tell(m map[string]any) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.control != nil {
-		b, _ := json.Marshal(map[string]any{"do": do, "on": on})
+		b, _ := json.Marshal(m)
 		p.control.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		p.control.Write(append(b, '\n'))
 	}
@@ -116,6 +122,7 @@ func (p *Phone) call(c net.Conn) {
 			var m struct {
 				USB       *string
 				Addresses []string
+				Away      *bool
 				Serial    string // why it can't be opened
 			}
 			if json.Unmarshal(b, &m) != nil {
@@ -127,7 +134,10 @@ func (p *Phone) call(c net.Conn) {
 			}
 			p.mu.Lock()
 			if m.USB != nil {
-				p.now = Now{*m.USB, m.Addresses}
+				p.now.USB, p.now.Addresses = *m.USB, m.Addresses
+			}
+			if m.Away != nil {
+				p.now.Away = *m.Away
 			}
 			p.mu.Unlock()
 			if p.Changed != nil {

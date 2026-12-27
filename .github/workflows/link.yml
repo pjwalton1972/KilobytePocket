@@ -5,7 +5,7 @@ name: Link
 on:
   push:
     branches: [main]
-    paths: ['link/**', 'tests/link.py', 'tests/link-android.py', 'pocket5mx/stream.*', 'pocket5mx/share.*', 'pocket5mx/link.*', 'pocket5mx/linked.*', '.github/workflows/link.yml']
+    paths: ['link/**', 'tests/link.py', 'tests/link-android.py', 'tests/modem.cpp', 'pocket5mx/stream.*', 'pocket5mx/share.*', 'pocket5mx/link.*', 'pocket5mx/linked.*', '.github/workflows/link.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -24,8 +24,9 @@ jobs:
         with: { go-version: stable, cache: false }
       - name: Tests
         run: |
-          (cd link && go vet . ./psion ./tunnel ./wire ./web ./mail ./phone && go test ./... && go build -o /tmp/pocketlink .)
-          cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4 --target psion makecard
+          (cd link && go vet . ./psion ./tunnel ./wire ./web ./mail ./phone ./modem/... && go test ./... && go build -o /tmp/pocketlink .)
+          cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4 --target psion makecard modem
+          (cd link && go build -o /tmp/try ./modem/try) && for i in 1 2 3; do build/modem $i /tmp/try; done
           python3 tests/link.py build/psion build/makecard /tmp/pocketlink
       - run: sh link/packaging/package.sh "$VERSION" out
       - uses: actions/upload-artifact@v4

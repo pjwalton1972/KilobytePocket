@@ -300,6 +300,7 @@ For Windows, Mac, Linux (and Raspberry Pi) and Android phones: it joins a Psion 
 - **By cable:** choose the port in Link, then *Link* and *Cable* on the Psion. There's nothing to set up, and it pairs them for WiFi too.
 - **By WiFi:** with a WiFi modem on the Psion, choose *Link* and *WiFi* there, and type the address that Link shows. The first time it needs a code, unless they've been joined by cable.
 - **Web and Email** on the Psion need nothing more while Link's running: *Keep running when this window's closed* in its settings helps. Each has a page in Link for its settings, and email accounts are added there. The passwords stay on the computer, in a file that isn't encrypted but is only for you, and the Psion never has them.
+- **Terminal and DOS** can get to the internet by the cable too, as Link is a modem for whatever's on it: choose SSH or Telnet in Terminal, or type `NET` in DOS, and it's as if there were a WiFi modem. It can be turned off in Link's settings.
 - **From outside your home**, turn that on in its settings and have your router forward port 7755 to the computer. On the Psion, put your home's address in Link's menu.
 - What passes between them is encrypted, and only Psions that are paired can connect. A file on the card is only replaced once all of the new one has arrived and been checked.
 - It uses Chrome, Edge or Chromium for its window, or a page in whatever browser there is. Web pages for the Psion do need one of those three.

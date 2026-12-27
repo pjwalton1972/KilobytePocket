@@ -82,7 +82,7 @@ Call::Step Call::joining() {
             if (yes || since > SECOND * 3) return done("The modem has that now, and is joining " + network);
             return NOTHING;
     }
-    return since > SECOND * 5 ? failed("The WiFi modem has stopped answering") : NOTHING;
+    return since > SECOND * 5 ? failed("The modem has stopped answering") : NOTHING;
 }
 
 bool Call::gone(uint8_t b) {
@@ -98,7 +98,7 @@ Call::Step Call::poll() {
     if (!hw::serialLive()) return failed("It was switched off");
     if (state == ONLINE) return NOTHING;
     if (wired) { text = "Looking for the computer on the cable"; enter(ONLINE); return THROUGH; }
-    if (text.empty()) { text = "Finding the WiFi modem"; return SAID; }
+    if (text.empty()) { text = "Finding the modem"; return SAID; }
     for (int b; (b = hw::serialRead()) >= 0;) {
         if (b == '\r' || b == '\n' || (b >= 32 && b < 127)) heard += char(b);
         if (heard.size() > 400) heard.erase(0, 200);
@@ -140,21 +140,21 @@ Call::Step Call::poll() {
         case SPEEDS:
             if (!asked) { if (since > SECOND / 5) { asked = true; say("\rAT\r"); } }
             else if (has(heard, "OK") && !faster) {
-                text = "Setting the WiFi modem's speed";
+                text = "Setting the modem's speed";
                 part = 0;
                 say(FASTER[0]);
                 enter(CHANGING);
                 return SAID;
-            } else if (has(heard, "OK")) return failed("The WiFi modem is set to " + std::to_string(SLOWER[tries]) + " baud. Set it to 115200");
+            } else if (has(heard, "OK")) return failed("The modem is set to " + std::to_string(SLOWER[tries]) + " baud. Set it to 115200");
             else if (since > SECOND * 3 / 2) {
-                if (++tries == SPEEDS_N) return failed("The WiFi modem isn't answering");
+                if (++tries == SPEEDS_N) return failed("The modem isn't answering");
                 hw::serialOn(SLOWER[tries]);
                 enter(SPEEDS);
             }
             break;
         case CHANGING:
             // One that knows how says nothing, or says it at the new speed.
-            if (bad(heard)) { if (++part == 3) return failed("The WiFi modem is set to " + std::to_string(SLOWER[tries]) + " baud. Set it to 115200"); say(FASTER[part]); enter(CHANGING); }
+            if (bad(heard)) { if (++part == 3) return failed("The modem is set to " + std::to_string(SLOWER[tries]) + " baud. Set it to 115200"); say(FASTER[part]); enter(CHANGING); }
             else if (since > SECOND * 3 / 2) { faster = true; tries = 0; hw::serialOn(115200); enter(WAKING); }
             break;
         case PLAIN:

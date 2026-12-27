@@ -143,6 +143,7 @@ public final class LinkService extends Service {
                         switch (what) {
                             case "serial": serial(); break;
                             case "web": if (on) browser(); else noBrowser(); break;
+                            case "speed": if (cable != null) cable.speed(m.optInt("baud", 115200)); break;
                             case "reveal": if (LinkActivity.now != null) LinkActivity.now.downloads(); break;
                             default: break;
                         }
@@ -238,7 +239,17 @@ public final class LinkService extends Service {
         private final UsbSerialPort port;
         private final SerialInputOutputManager io;
         private final LocalSocket s;
-        private boolean over;
+        private boolean over, ready;
+        private final Runnable lines = new Runnable() {                                // whether the other end is still there, if the cable tells us
+            @Override public void run() {
+                synchronized (Cable.this) { if (over) return; }
+                try {
+                    boolean now = port.getDSR() || port.getCD();
+                    if (now != ready) { ready = now; tell(new JSONObject().put("away", !now)); }
+                    say.postDelayed(this, 300);
+                } catch (IOException | RuntimeException | JSONException e) { /* it can't */ }
+            }
+        };
 
         Cable(UsbSerialDriver d) throws IOException {
             UsbDeviceConnection c = usb.openDevice(d.getDevice());
@@ -258,6 +269,8 @@ public final class LinkService extends Service {
             awake.acquire();
             io = new SerialInputOutputManager(port, this);
             io.start();
+            try { tell(new JSONObject().put("away", false)); } catch (JSONException e) { throw new IllegalStateException(e); }
+            say.post(lines);
             new Thread(() -> {
                 byte[] b = new byte[4096];
                 try {
@@ -267,6 +280,7 @@ public final class LinkService extends Service {
                 end();
             }, "to the cable").start();
         }
+        void speed(int baud) { try { port.setParameters(baud, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE); } catch (IOException | RuntimeException e) { Log.w(TAG, "The adapter's speed", e); } }
         @Override public void onNewData(byte[] b) { try { s.getOutputStream().write(b); } catch (IOException e) { end(); } }
         @Override public void onRunError(Exception e) { end(); }
         synchronized void end() {

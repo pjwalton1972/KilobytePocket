@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
 // The pretend WiFi modem: dialling a server, and PPP with a small computer of our own at the other end that
-// sends a lot both ways, sometimes loses packets, and checks what arrives. Only talks to this machine.
+// sends a lot both ways, sometimes loses packets, and checks what arrives. Only talks to this machine. With a program named, it's
+// Kilobyte Pocket Link's modem instead: modem SEED link/modem/try.
 #include "../core/modem.h"
 #include <arpa/inet.h>
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <thread>
@@ -30,17 +32,40 @@ struct Server {
     }
 };
 
+// Link's, in a program of its own.
+struct Links : SerialPlug {
+    FILE *to, *from; Bytes had; size_t at = 0; bool there = false;
+    explicit Links(const char* program) {
+        int a[2], b[2]; need(!pipe(a) && !pipe(b), "pipes");
+        if (!fork()) { dup2(a[0], 0); dup2(b[1], 1); for (int f : {a[0], a[1], b[0], b[1]}) close(f); execl(program, program, nullptr); _exit(1); }
+        close(a[0]); close(b[1]); to = fdopen(a[1], "w"); from = fdopen(b[0], "r");
+    }
+    void frame(uint64_t t) override {
+        uint32_t n;
+        fputc('F', to); fwrite(&t, 8, 1, to); fflush(to);
+        const int c = fgetc(from); need(c >= 0 && fread(&n, 4, 1, from) == 1, "the program");
+        there = c; had.erase(had.begin(), had.begin() + long(at)); at = 0;
+        const size_t was = had.size(); had.resize(was + n); need(fread(had.data() + was, 1, n, from) == n, "the program");
+    }
+    void take(uint8_t b) override { fputc('B', to); fputc(b, to); }
+    bool ready() const override { return at < had.size(); }
+    uint8_t give() override { return had[at++]; }
+    int lines() const override { return there ? DCD : 0; }
+    void setLines(bool dtr, bool) override { if (!dtr) { fputc('H', to); fputc('H', to); } }
+};
+
 static uint64_t ms = 0;
-static WifiModem modem;
+static std::unique_ptr<SerialPlug> plug;
+static bool carrier() { return plug->lines() & SerialPlug::DCD; }
 static Bytes got;
 static void frame(int times = 1) {
     while (times--) {
-        ms += 17; modem.frame(ms);
-        for (int i = 0; i < 192 && modem.ready(); i++) got.push_back(modem.give());
+        ms += 17; plug->frame(ms);
+        for (int i = 0; i < 192 && plug->ready(); i++) got.push_back(plug->give());
         std::this_thread::sleep_for(std::chrono::microseconds(300));
     }
 }
-static void say(const std::string& s) { for (char c : s) modem.take(uint8_t(c)); }
+static void say(const std::string& s) { for (char c : s) plug->take(uint8_t(c)); }
 static bool hears(const std::string& s, int frames = 600) {
     while (frames--) { frame(); if (std::string(got.begin(), got.end()).find(s) != std::string::npos) { got.clear(); return true; } }
     printf("it said \"%s\"\n", std::string(got.begin(), got.end()).c_str());
@@ -54,9 +79,9 @@ static void ppp(int protocol, const Bytes& body) {
     Bytes b{0xFF, 3, uint8_t(protocol >> 8), uint8_t(protocol)};
     b.insert(b.end(), body.begin(), body.end());
     const uint16_t c = uint16_t(~crc(b)); b.push_back(uint8_t(c)); b.push_back(uint8_t(c >> 8));
-    modem.take(0x7E);
-    for (uint8_t x : b) { if (x == 0x7E || x == 0x7D || x < 32) { modem.take(0x7D); x ^= 0x20; } modem.take(x); }
-    modem.take(0x7E);
+    plug->take(0x7E);
+    for (uint8_t x : b) { if (x == 0x7E || x == 0x7D || x < 32) { plug->take(0x7D); x ^= 0x20; } plug->take(x); }
+    plug->take(0x7E);
 }
 static bool packet(int& protocol, Bytes& body) {
     for (;;) {
@@ -138,24 +163,25 @@ static void exchange(uint32_t there, uint16_t port, uint16_t mine, size_t total,
 }
 
 int main(int argc, char** argv) {
+    if (argc > 2) plug = std::make_unique<Links>(argv[2]); else plug = std::make_unique<WifiModem>();
     // Servers on this machine. PPP mustn't reach its 127.0.0.1, so that part needs another address of its own.
     Server hello(INADDR_LOOPBACK, [](int c) { (void)!write(c, "Hello\r\n", 7); char b[100]; ssize_t n; while ((n = read(c, b, 100)) > 0) { if (b[0] == '!') return; (void)!write(c, b, size_t(n)); } });
     Server echo(INADDR_ANY, [](int c) { char b[5000]; ssize_t n; while ((n = read(c, b, sizeof b)) > 0) for (ssize_t k = 0, w; k < n; k += w) if ((w = write(c, b + k, size_t(n - k))) <= 0) return; });
-    modem.setLines(true, true);
+    plug->setLines(true, true);
     say("\x16\x10hello\rA\r"); frame(5); need(got.empty(), "keeping quiet"); say("AT\r"); need(hears("OK\r\n"), "AT");
     say("at e0 &c1&d2 x4\r"); need(hears("OK"), "settings");
     say("AT%%%\r"); need(hears("OK"), "odd ones");
     say("ATJ\r"); need(hears("ERROR"), "ones it doesn't know");
     say("ATDTlocalhost:" + std::to_string(hello.port) + "\r");
-    need(hears("CONNECT 115200\r\nHello\r\n"), "dialling"); need(modem.lines() & SerialPlug::DCD, "its carrier");
+    need(hears("CONNECT 115200\r\nHello\r\n"), "dialling"); need(plug->lines() & SerialPlug::DCD, "its carrier");
     say("abc"); need(hears("abc"), "talking");
     frame(80); say("+++"); frame(80); need(hears("OK"), "+++");
     say("ATO\r"); need(hears("CONNECT"), "going back"); say("def"); need(hears("def"), "talking again");
-    say("!"); need(hears("NO CARRIER"), "being hung up on"); need(!(modem.lines() & SerialPlug::DCD), "no carrier");
+    say("!"); need(hears("NO CARRIER"), "being hung up on"); need(!(plug->lines() & SerialPlug::DCD), "no carrier");
     say("ATDTno-such-name.invalid:80\r"); need(hears("NO CARRIER", 6000), "nobody there");
     say("ATDT127.0.0.1:1\r"); need(hears("NO CARRIER"), "refused");
     say("ATDTlocalhost:" + std::to_string(hello.port) + "\r"); need(hears("Hello"), "dialling again");
-    modem.setLines(false, true); frame(); need(!modem.carrier(), "DTR hangs up"); modem.setLines(true, true); got.clear();
+    plug->setLines(false, true); frame(); need(!carrier(), "DTR hangs up"); plug->setLines(true, true); got.clear();
 
     say("ATDWT777\r"); need(hears("CONNECT 115200\r\n"), "777");
     // It asks for something we'd refuse, then settles; and wants to be told its address.
@@ -198,10 +224,10 @@ int main(int argc, char** argv) {
     ppp(0xC021, {5, 7, 0, 4}); need(hears("NO CARRIER"), "saying goodbye");
     // Rubbish, for a while.
     say("ATDT777\r");
-    for (int i = 0; i < 300000; i++) { modem.take(uint8_t(rand() % 20 ? rand() : 0x7E)); if (i % 200 == 0) frame(); }
-    modem.setLines(false, false); frame(); got.clear(); modem.setLines(true, true);
+    for (int i = 0; i < 300000; i++) { plug->take(uint8_t(rand() % 20 ? rand() : 0x7E)); if (i % 200 == 0) frame(); }
+    plug->setLines(false, false); frame(); got.clear(); plug->setLines(true, true);
     say("CLIENT"); need(hears("CLIENTSERVER"), "a cable, as Windows thinks of it");
-    ppp(0xC021, {1, 1, 0, 4}); need(modem.carrier(), "a cable to the internet");
+    ppp(0xC021, {1, 1, 0, 4}); frame(); need(carrier(), "a cable to the internet");
     puts("the modem works");
     return 0;
 }

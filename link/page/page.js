@@ -36,7 +36,7 @@ function howLong(s) { return s < 60 ? Math.max(1, Math.round(s)) + ' s' : s < 36
 function show() {
   const s = state;
   document.title = s.connected ? 'Psion - Kilobyte Pocket Link' : 'Kilobyte Pocket Link';
-  $('status').textContent = !s.connected ? 'No Psion is connected' : `Connected by ${s.way}. ${howBig(s.info.free * 1024)} free on the card. ${s.info.mains ? 'On the mains' : 'On batteries'}.`;
+  $('status').textContent = !s.connected ? s.online ? `The Psion is using this as a modem, and is connected to ${s.online}` : 'No Psion is connected' : `Connected by ${s.way}. ${howBig(s.info.free * 1024)} free on the card. ${s.info.mains ? 'On the mains' : 'On batteries'}.`;
   $('connect').hidden = s.connected; $('files').hidden = !s.connected;
   $('clock').hidden = !s.connected || Math.abs(s.info.behind) < 60;
   const names = s.ports.includes(s.port) || !s.port ? s.ports : [s.port, ...s.ports];
@@ -52,7 +52,7 @@ function show() {
   $('address').textContent = s.address || (s.phone ? 'This phone isn\u2019t on WiFi, and its hotspot is off' : 'This computer isn\u2019t on a network');
   $('code').textContent = s.code; $('code').hidden = !s.code; $('pair').textContent = s.code ? 'Another code' : 'Pair by WiFi';
   $('wifi').checked = s.wifi; $('stay').checked = s.stay; $('saves').textContent = s.saves; $('version').textContent = s.version;
-  $('internet').checked = s.internet; $('outside').hidden = !s.internet;
+  $('modem').checked = s.modem; $('internet').checked = s.internet; $('outside').hidden = !s.internet;
   $('noBrowser').hidden = s.browser;
   people(s);
   const j = s.job;
@@ -240,6 +240,7 @@ addEventListener('drop', trying(async e => {
 $('port').onchange = trying(() => api('serial', { port: $('port').value }));
 $('pair').onclick = trying(() => api('code'));
 $('clock').onclick = trying(async () => { await api('clock'); say('The Psion\u2019s clock is right now'); });
+$('modem').onchange = trying(() => api('modem', { on: $('modem').checked }));
 $('internet').onchange = trying(() => api('internet', { on: $('internet').checked }));
 $('wifi').onchange = trying(() => api('wifi', { on: $('wifi').checked }));
 $('stay').onchange = trying(() => api('stay', { on: $('stay').checked }));

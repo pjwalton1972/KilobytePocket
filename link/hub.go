@@ -22,6 +22,7 @@ import (
 	"go.bug.st/serial"
 
 	"kilobyte.uk/pocketlink/mail"
+	"kilobyte.uk/pocketlink/modem"
 	"kilobyte.uk/pocketlink/phone"
 	"kilobyte.uk/pocketlink/psion"
 	"kilobyte.uk/pocketlink/tunnel"
@@ -52,6 +53,7 @@ type settings struct {
 	// Internet: answer those that call from outside, too.
 	Internet bool         `json:"internet"`
 	Web      web.Settings `json:"web"`
+	NoModem  bool         `json:"noModem"` // don't be one, for whatever's on the cable
 }
 
 // Hub is everything that goes on, whether or not anyone's looking.
@@ -68,6 +70,7 @@ type Hub struct {
 	info    psion.Info
 	version int // changes with anything worth seeing
 	open    io.ReadWriteCloser
+	online  string       // what the cable's modem is connected to, or ""
 	name    string       // what this computer's called
 	phone   *phone.Phone // or what it's inside, if it's a phone
 	cable   string       // what's up with it
@@ -359,7 +362,7 @@ func (h *Hub) watchSerial() {
 		h.open, h.cable = p, "ready"
 		h.changed()
 		h.mu.Unlock()
-		wire.Serve(p, wire.Handlers{Key: func(id string) []byte {
+		wire.Serve(h.shared(p), wire.Handlers{Key: func(id string) []byte {
 			if id == tunnel.Cable {
 				return tunnel.CableKey()
 			}
@@ -370,11 +373,35 @@ func (h *Hub) watchSerial() {
 		p.Close()
 		h.mu.Lock()
 		if h.open == p {
-			h.open, h.cable = nil, "It's been unplugged"
+			h.open, h.cable, h.online = nil, "It's been unplugged", ""
 			h.changed()
 		}
 		h.mu.Unlock()
 	}
+}
+
+// shared has the cable be a modem too, for Terminal and DOS.
+func (h *Hub) shared(p io.ReadWriteCloser) io.ReadWriteCloser {
+	o := modem.Options{On: func() bool { h.mu.Lock(); defer h.mu.Unlock(); return !h.set.NoModem }, Changed: func(where string) {
+		h.mu.Lock()
+		h.online = where
+		h.changed()
+		h.mu.Unlock()
+	}}
+	if s, ok := p.(serial.Port); ok {
+		o.Speed = func(n int) { s.SetMode(&serial.Mode{BaudRate: n}) }
+		o.There = func() (bool, bool) {
+			b, err := s.GetModemStatusBits()
+			if err != nil {
+				return false, false
+			}
+			return b.DSR || b.DCD, true
+		}
+	} else if h.phone != nil {
+		o.Speed = h.phone.Speed
+		o.There = func() (bool, bool) { return !h.phone.Now().Away, true }
+	}
+	return modem.Share(p, o)
 }
 
 func openSerial(name string) (io.ReadWriteCloser, error) {

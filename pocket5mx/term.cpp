@@ -298,6 +298,7 @@ private:
         ui::text(36, FIRST + 42, "Once you're in: the Menu button has the letters' size, pasting and hanging up.", SMALL, 2);
         ui::text(36, FIRST + 60, "Shift with up and down looks back. Ctrl with 1 to 0 is F1 to F10.", SMALL, 2);
         ui::text(36, FIRST + 78, "A new WiFi modem? The Menu button has setting it up.", SMALL, 2);
+        ui::text(36, FIRST + 96, "On a cable to a computer or a phone, Kilobyte Pocket Link does without one.", SMALL, 2);
     }
 
     void startKey(const Event& e) {
@@ -366,7 +367,7 @@ private:
         if (!enter("Set up a WiFi modem", "The password for " + n, {"It's told to the modem, which keeps it. The Psion doesn't."}, true, p)) { draw(); return; }
         step = Call::NOTHING; told = 0; wasLive = true;
         busy = joining = true;
-        status = "Finding the WiFi modem";
+        status = "Finding the modem";
         call.join(n, p);
         wipe(p);
         draw();
@@ -379,7 +380,7 @@ private:
             dead = putting = echo = false; step = Call::NOTHING; told = 0; wasLive = true; lastWords = 0;
             busy = true;
             if (s.how == CABLE) { hw::serialOn(speedOf(s.host)); direct = true; begun(); return; }
-            status = "Finding the WiFi modem";
+            status = "Finding the modem";
             call.to(to.host, to.host);
             draw();
             return;
@@ -403,7 +404,7 @@ private:
         busy = true;
         screen.reset(); screen.size(book.size);
         dead = putting = false; step = Call::NOTHING; told = 0; wasLive = true;
-        status = "Finding the WiFi modem";
+        status = "Finding the modem";
         call.to(to.host, to.host);
         draw();
     }
