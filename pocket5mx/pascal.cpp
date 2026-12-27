@@ -414,6 +414,74 @@ const Choice HELPS[] = {{"Keys", KEYS}, {"What's in the units", UNITS}, {"About 
 const DropDown MENUS[] = {{"File", FILE_, N(FILE_)}, {"Edit", EDIT, N(EDIT)}, {"Search", SEARCH, N(SEARCH)}, {"Run", RUNS, N(RUNS)}, {"Compile", COMPILES, N(COMPILES)}, {"Debug", DEBUG, N(DEBUG)}, {"Options", OPTIONS, N(OPTIONS)}, {"Help", HELPS, N(HELPS)}};
 const MenuBar BAR(MENUS, N(MENUS));
 
+// What there is to look at to begin with.
+const struct { const char *name, *text; } EXAMPLES[] = {{"Taps.pas", R"(program Taps;
+{ An app for Pocket: it counts taps, and leaves a dot where each was.
+  Everything in the Pocket unit is in here somewhere, or near enough. }
+uses Pocket;
+var
+  E: Event;
+  Count: Integer;
+  Name, S: string;
+
+procedure Paint;
+begin
+  FillBox(0, 0, ScreenWidth, ScreenHeight, Clear);
+  TitleBar('Taps');
+  Str(Count, S);
+  DrawText(20, 30, Name + ' has tapped this many times', NormalText);
+  FrameBox(20, 56, TextWide(S, HugeText) + 20, 44, Solid);
+  DrawText(30, 60, S, HugeText);
+  FootNote('Tap anywhere    Menu for more    Esc leaves')
+end;
+
+begin
+  Name := 'Somebody'; Count := 0;
+  Paint;
+  repeat
+    WaitEvent(E);  { the Psion sleeps until something happens }
+    case E.Kind of
+      PenDown: begin Inc(Count); Paint; FillBox(E.X - 3, E.Y - 3, 7, 7, Dark) end;
+      PenMove: FillBox(E.X - 1, E.Y - 1, 3, 3, Solid);
+      KeyEvent:
+        if E.Key = KeyMenu then
+          case Menu('Who is it?|Start again|About') of
+            1: if AskWords('Taps', 'Your name', Name) then Paint else Paint;
+            2: if Ask('Start again?', 'The count goes back to nothing.', 'Yes', 'No') = 1 then begin Count := 0; Paint end;
+            3: Ask('Taps', 'Written in Pascal, on a Psion.', 'OK', '')
+          end
+    end
+  until (E.Kind = KeyEvent) and (E.Key = KeyEsc)
+end.
+)"}, {"Curves.pas", R"(program Curves;
+{ Lissajous figures, with the Graph unit. Any key draws another. }
+uses Graph, Crt;
+var
+  Driver, Mode, A, B, I: Integer;
+  T, CX, CY: Real;
+begin
+  Driver := Detect;
+  InitGraph(Driver, Mode, '');
+  if GraphResult <> grOk then Halt(1);
+  Randomize;
+  CX := GetMaxX / 2; CY := GetMaxY / 2;
+  repeat
+    ClearDevice;
+    A := Random(5) + 1; B := Random(5) + 2;
+    SetColor(DarkGray);
+    Line(0, GetMaxY div 2, GetMaxX, GetMaxY div 2);
+    Line(GetMaxX div 2, 0, GetMaxX div 2, GetMaxY);
+    SetColor(White);
+    MoveTo(Round(CX), Round(CY));
+    for I := 1 to 360 do begin
+      T := I * Pi / 180;
+      LineTo(Round(CX + Sin(A * T) * CX * 0.9), Round(CY + Sin(B * T) * CY * 0.9))
+    end;
+    OutTextXY(4, 4, 'Esc leaves')
+  until ReadKey = #27;
+  CloseGraph
+end.
+)"}};
 constexpr const char* FIRST = "program Untitled;\n\nbegin\n  WriteLn('Hello');\nend.\n";
 
 class Desk {
@@ -422,6 +490,8 @@ public:
     ~Desk() { size = code.size; self = nullptr; }
 
     int run() {
+        std::vector<Fat::Entry> l;
+        if (!card.list(FOLDER, l) && card.makeFolder(FOLDER, now().dos)) for (auto& e : EXAMPLES) card.write(FOLDER, e.name, narrowed(e.text, true), now().dos);
         for (;;) {
             const Chosen c = chooseFile(card, USE, place, then, note);
             if (c == Chosen::LEAVE) return then;

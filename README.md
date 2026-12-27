@@ -171,7 +171,9 @@ into ARM code on the Psion itself, in under half a second for a few hundred line
   none of the text in it. *Programs* on the home screen can have shortcuts to either.
 * **Units**: `Crt`, on a screen of 80 by 25 with its colours as greys, `Dos`, and your own, which are looked for beside the program and then in `PASCAL`.
 * **`Graph`** draws on 640 by 240 with all of Turbo Pascal's lines, shapes, fills and letters, though every font but the first is a bigger version of it. It needs no `.BGI` file. Ask it for `GetMaxX` and `GetMaxY`, as nothing's 480 dots high here.
-* **`Pocket`** is for programs that look like Pocket's own: its letters, boxes, menus, questions and the pen. `WaitEvent` stops the processor until there's something to do, which is kind to the battery. *Help, What's in the units* lists them all.
+* **`Pocket`** is for programs that look like Pocket's own: its letters, boxes, menus, questions and the pen. `WaitEvent` stops the processor until there's something to do, which is kind to the battery. It has `WaitEvent`, `GetEvent`, `FillBox`,
+  `FrameBox`, `InvertBox`, `Dot`, `DrawText`, `TextWide`, `TitleBar`, `FootNote`, `Ask`, `Menu`, `AskWords`, `SetClip`, `GetClip` and `Mains`: `Taps`, which is there to begin with, uses most of them, and
+  [prelude.inc](pocket5mx/pascal/prelude.inc) has what each is given.
 * **What's different**: a `Real` is 8 bytes and so is a `Double`, so files of records from a PC may not match. Sums are done in 32 bits, though an `Integer` is still 16. Pointers are 4 bytes and there's no 64 KB limit on
   anything. Arrays are checked unless there's a `{$R-}`. What's only for a PC (`asm`, `inline`, `Mem`, `Port`, `Intr`) isn't there. `POCKET` is defined, for `{$IFDEF POCKET}`.
 
