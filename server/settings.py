@@ -35,6 +35,7 @@ class Page:
         self.in_now = {}                # who's logged in: their cookie, what their forms have to say, and until when
         self.busy = asyncio.Lock()
         self.calls = 0
+        self.showed = []                # SearXNG's own search engines, and which it's to ask
         self.half = {}                  # an account that couldn't be added, to be put right. (Not its password)
 
     # ------------------------------------------------ what it looks like
@@ -51,10 +52,10 @@ class Page:
     def main(self, proof, said='', wrong=''):
         s, v = self.settings, self.server
         p = f'<input type="hidden" name="proof" value="{proof}">'
-        tick = lambda name, words, more='': f'<label class="tick"><input type="checkbox" name="{name}"{" checked" if s[name] else ""}><span>{words}{f"<br><small>{more}</small>" if more else ""}</span></label>'
+        tick = lambda name, words, more='', on=None: f'<label class="tick"><input type="checkbox" name="{name}"{" checked" if (s[name] if on is None else on) else ""}><span>{words}{f"<br><small>{more}</small>" if more else ""}</span></label>'
         code = s.live_code()
         if code:
-            pairing = f'''<section class="said"><h2>Pair a Psion</h2><p>On the Psion: <b>Web</b>, then <b>Menu</b> and <b>The web server</b>. Put this server's address, and this code:</p>
+            pairing = f'''<section class="said"><h2>Pair a Psion</h2><p>On the Psion: <b>Link</b>, then <b>Connections</b> and <b>Add another</b>. Put this server's address, and this code:</p>
 <div class="code">{e(code[0])}</div><p class="soft">It works once, for {max(1, int(code[2] - time.time() + 59) // 60)} more minutes. Capitals and dashes don't matter.</p>
 <form method="post" action="/cancel">{p}<button>Cancel</button></form></section>'''
         else:
@@ -82,6 +83,16 @@ class Page:
 <p style="margin-top:.8rem"><button class="do">Try it, and add it</button></p></form></details>''' if s['psions'] else '<p class="soft">Pair a Psion first, as each account belongs to one.</p>')
         search = '' if s['search'] == looking.FROG else s['search']
         out = self.watch.kept_out()
+        f = self.server.finder
+
+        def how(k):
+            t, n, w = f.looks.get(k, (0, 0, ''))
+            return ('It needs its address, above.' if k == 'searxng' else 'It needs a key, above.') if not looking.can(s, k) else '' if k in s['off'] else 'Not asked yet.' if not t else f'It {w}, {ago(t)}.' if w else f'It answered {ago(t)}.'
+        some = lambda name, on, words, more, mark='': f'<label class="tick"><input type="checkbox" name="{e(name)}"{" checked" if on else ""}><span>{e(words)}<br><small>{e(more)}</small></span></label>{mark}'
+        places = '<p>These are tried from the top until one answers. Untick any that you\'d rather not use.</p>' + ''.join(some(f'on_{k}', k not in s['off'], n, how(k), f'<input type="hidden" name="has_{k}" value="1">') for k, n in looking.ENGINES.items())
+        if self.showed:
+            places += '<p>SearXNG asks these for you:</p>' + ''.join(some(f'in_{x}', on, x, f.inside.get(x, '') if on else '', f'<input type="hidden" name="inside" value="{e(x)}">') for x, on in self.showed)
+        places += f'<p><button formaction="/try">Try them all now</button> <small>Save first, if you\'ve changed anything.</small></p>'
         return self.whole('Pocket web server', f'''<h1>Pocket web server</h1>
 {f'<section class="said" role="status">{e(said)}</section>' if said else ''}{f'<section class="wrong" role="alert">{e(wrong)}</section>' if wrong else ''}{pairing}
 <section><h2>Psions that may use it</h2>{psions}</section>
@@ -89,12 +100,13 @@ class Page:
 <form method="post" action="/settings">{p}
 <section><h2>Where from</h2>{tick('internet', 'Answer Psions that call from the internet', f"Then have your router forward port {v.options.port} to this machine. Only that one: this page stays at home. Without pairing, nobody gets anything.")}
 {tick('home', 'Let Psions open pages on the home network', 'Such as a router or a printer. Pages on the web can\'t reach it either way.')}</section>
-<section><h2>Pages</h2><label>Look for words with this first. If it doesn\'t answer, the others are tried<select name="search">{''.join(f'<option value="{e(u)}"{" selected" if u == search else ""}>{e(n)}</option>' for u, n in SEARCHES)}{'' if any(u == search for u, _ in SEARCHES) else f'<option value="{e(search)}" selected>{e(search)}</option>'}</select></label>
+<section><h2>Looking for words</h2><label>Look for words with this first. If it doesn\'t answer, the others are tried<select name="search">{''.join(f'<option value="{e(u)}"{" selected" if u == search else ""}>{e(n)}</option>' for u, n in SEARCHES)}{'' if any(u == search for u, _ in SEARCHES) else f'<option value="{e(search)}" selected>{e(search)}</option>'}</select></label>
 <label>Or somewhere else<input type="text" name="search2" placeholder="https://example.com/?q=%s" autocapitalize="off"><small>%s is where the words go.</small></label>
 <label>Where SearXNG is, if you have your own<input type="text" name="searxng" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://127.0.0.1:8888" value="{e(s['searxng'])}"><small>It asks many search engines at once. To put it on this machine: sh /opt/pocketweb/searxng.sh</small></label>
 <label>A key for Brave Search<input type="text" name="brave" autocomplete="off" autocapitalize="off" spellcheck="false" value="{e(s['brave'])}"><small>From <a href="https://brave.com/search/api/" target="_blank" rel="noopener noreferrer">brave.com/search/api</a>. Choose the Search plan, and set a limit there, so that it can't cost you anything you don't expect.</small></label>
 <label>A key for Marginalia<input type="text" name="marginalia" autocomplete="off" autocapitalize="off" spellcheck="false" value="{e(s['marginalia'])}"><small>Ask for one, as <a href="https://about.marginalia-search.com/article/api" target="_blank" rel="noopener noreferrer">its own page</a> says.</small></label>
-{tick('pictures', 'Send pictures', 'Each Psion can turn them off for itself.')}{tick('files', 'Let Psions download files')}</section>
+{places}{tick('keep', 'Remember what\'s been found for a day', 'So that looking again is quick.', not s['afresh'])}</section>
+<section><h2>Pages</h2>{tick('pictures', 'Send pictures', 'Each Psion can turn them off for itself.')}{tick('files', 'Let Psions download files')}</section>
 <section><h2>Websites that aren't worth trying</h2>{tick('heavy', 'Use the list that comes with it', 'YouTube and the like. They get a page that says so.')}
 <label>And these<textarea name="blocked" spellcheck="false" autocapitalize="off" placeholder="example.com A thing that moves">{e(s['blocked'])}</textarea><small>One to a line. Words after it are what to call it. A dash in front takes one off the list that comes with it.</small></label></section>
 <p><button class="do">Save</button></p></form>
@@ -136,7 +148,6 @@ class Page:
         if path == '/settings':
             for k in ('internet', 'home', 'pictures', 'files', 'heavy'):
                 s.all[k] = k in form
-            self.server.finder.rests.clear()
             s.all['blocked'] = g('blocked').replace('\r\n', '\n')[:50000]
             s.save()
             self.server.fence.home.clear()
@@ -172,6 +183,7 @@ class Page:
             if not me:
                 return 200, self.login(), None
             said, me[2] = me[2], ('', '')
+            self.showed = await asyncio.to_thread(looking.insides, self.settings)
             return 200, self.main(me[0], *said), None
         if method != 'POST':
             return 404, self.whole('Nothing there', '<h1>There\'s nothing there</h1><p><a href="/">Settings</a></p>'), None
@@ -214,11 +226,19 @@ class Page:
         if path == '/mail-add':
             me[2] = await self.add_mail(g)
             return 303, '/', None
+        if path == '/try':
+            async with self.busy:
+                await self.server.try_searches()
+            me[2] = 'They\'ve all been tried: see under Looking for words.', ''
+            return 303, '/', None
         if path == '/settings':
+            self.form = form
             looks, wrong = await self.looks(g)
             if wrong:
                 me[2] = '', 'Nothing was saved: ' + wrong
                 return 303, '/', None
+            if any(self.settings[k] != v for k, v in looks.items()):
+                self.server.finder.changed()
             self.settings.all.update(looks)
         me[2] = self.act(path, form, cookie)
         return 303, '/', None
@@ -243,6 +263,13 @@ class Page:
                 new['searxng'] = await asyncio.to_thread(looking.try_searxng, new['searxng'])
             except looking.Wrong as x:
                 return None, f'SearXNG {x}.'
+        # What's shown on the page is what can be turned off, or on.
+        new['off'] = [k for k in looking.ENGINES if f'has_{k}' in self.form and f'on_{k}' not in self.form] + [k for k in self.settings['off'] if f'has_{k}' not in self.form]
+        there = [x for x in self.form.get('inside', []) if ',' not in x and len(x) < 60]
+        if there:
+            chosen = [x for x in there if f'in_{x}' in self.form]
+            new['engines'] = self.settings['engines'] if chosen == [x for x, on in self.showed if on] else chosen
+        new['afresh'] = 'keep' not in self.form
         return new, ''
 
     async def add_mail(self, g):
@@ -295,7 +322,7 @@ class Page:
             elif not 0 <= size <= 200000:
                 status, body = 413, "That's too much."
             else:
-                form = urllib.parse.parse_qs((await asyncio.wait_for(reader.readexactly(size), 15)).decode('utf-8', 'replace'), keep_blank_values=True, max_num_fields=50)
+                form = urllib.parse.parse_qs((await asyncio.wait_for(reader.readexactly(size), 15)).decode('utf-8', 'replace'), keep_blank_values=True, max_num_fields=300)
                 status, body, cookie = await self.answer(method, path.partition('?')[0], head, form, who)
             out = [f'HTTP/1.1 {status} {"OK" if status == 200 else "See Other" if status == 303 else "No"}', 'Connection: close', 'Cache-Control: no-store', 'X-Content-Type-Options: nosniff', 'Referrer-Policy: same-origin',
                    "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"]

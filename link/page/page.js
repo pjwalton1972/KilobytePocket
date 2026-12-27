@@ -121,18 +121,39 @@ function change(a) {
   d.showModal(); f.elements.Name.focus();
 }
 
+// The places to look for words, how each is doing, and whether it's to be used.
+let off = [], engines = [];
+const looks = async (on = false) => {
+  let r;
+  try { r = await api('looks', { On: on }); } catch { return; }
+  const row = (name, ticked, usable, how, bad, change) => {
+    const l = document.createElement('li'), a = document.createElement('label'), c = document.createElement('input'), h = document.createElement('span');
+    c.type = 'checkbox'; c.checked = ticked && usable; c.disabled = !usable; c.onchange = () => change(c.checked);
+    a.append(c, ' ' + name); h.textContent = how; h.className = bad ? 'how bad' : 'how'; l.append(a, h);
+    return l;
+  };
+  const when = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  $('places').replaceChildren(...r.places.map((p) => row(p.Name, p.On, p.Can, !p.Can ? (p.ID === 'searxng' ? 'Needs its address, below' : 'Needs a key, below') : !p.On ? '' : p.When.startsWith('0001') ? 'Not asked yet' :
+    p.Wrong ? `At ${when(p.When)}: it ${p.Wrong}` : `Answered at ${when(p.When)}, in ${(p.Took / 1000).toFixed(1)} seconds`, p.Wrong && p.On, async (on) => { off = off.filter((x) => x !== p.ID); if (!on) off.push(p.ID); await saveWeb(); looks(); })));
+  const all = r.inside || [];
+  $('insideBox').hidden = !all.length;
+  $('inside').replaceChildren(...all.map((p) => row(p.Name, p.On, true, p.On && p.Wrong ? p.Wrong : '', true, async (on) => { p.On = on; engines = all.filter((x) => x.On).map((x) => x.Name); await saveWeb(); looks(); })));
+};
+$('tryAll').onclick = async () => { const b = $('tryAll'); b.disabled = true; b.textContent = 'Trying them\u2026'; await looks(true); b.disabled = false; b.textContent = 'Try them all now'; };
+
 let webLoaded = false;                               // what's being typed isn't changed under anyone
 function loadWeb() {
   const w = state.web;
   webLoaded = true;
-  $('pictures').checked = w.pictures; $('downloads').checked = w.files; $('heavy').checked = w.heavy; $('homePages').checked = w.home; const own = (w.search || '').includes('%s') && !w.search.includes('frogfind.com'); $('search').value = own ? w.search : ''; $('searchWith').value = own ? 'own' : (w.search || '').includes('%s') ? '' : w.search || ''; $('ownSearch').hidden = !own; $('brave').value = w.brave || ''; $('marginalia').value = w.marginalia || ''; $('searxng').value = w.searxng || ''; $('keys').open = !!(w.brave || w.marginalia || w.searxng); $('blocked').value = w.blocked;
+  $('pictures').checked = w.pictures; $('downloads').checked = w.files; $('heavy').checked = w.heavy; $('homePages').checked = w.home; const own = (w.search || '').includes('%s') && !w.search.includes('frogfind.com'); $('search').value = own ? w.search : ''; $('searchWith').value = own ? 'own' : (w.search || '').includes('%s') ? '' : w.search || ''; $('ownSearch').hidden = !own; $('brave').value = w.brave || ''; $('marginalia').value = w.marginalia || ''; $('searxng').value = w.searxng || ''; $('keys').open = !!(w.brave || w.marginalia || w.searxng); $('blocked').value = w.blocked; $('keepFound').checked = !w.afresh; off = w.off || []; engines = w.engines || []; looks();
 }
-const saveWeb = trying(async () => { await api('web', { Web: { search: $('searchWith').value === 'own' ? $('search').value : $('searchWith').value, brave: $('brave').value, marginalia: $('marginalia').value, searxng: $('searxng').value, pictures: $('pictures').checked, files: $('downloads').checked, heavy: $('heavy').checked, home: $('homePages').checked, blocked: $('blocked').value } }); return true; });
+const saveWeb = trying(async () => { await api('web', { Web: { search: $('searchWith').value === 'own' ? $('search').value : $('searchWith').value, brave: $('brave').value, marginalia: $('marginalia').value, searxng: $('searxng').value, off, engines, afresh: !$('keepFound').checked, pictures: $('pictures').checked, files: $('downloads').checked, heavy: $('heavy').checked, home: $('homePages').checked, blocked: $('blocked').value } }); return true; });
 $('searchWith').onchange = () => { const v = $('searchWith').value; $('ownSearch').hidden = v !== 'own'; if ((v === 'searxng' || v === 'brave' || v === 'marginalia') && !$(v).value) { $('keys').open = true; $(v).focus(); } };
-$('webSave').onclick = async () => { if (await saveWeb()) say('Saved'); };
-for (const n of ['pictures', 'downloads', 'heavy', 'homePages']) $(n).onchange = saveWeb;
+$('webSave').onclick = async () => { if (await saveWeb()) { say('Saved'); looks(); } };
+for (const n of ['pictures', 'downloads', 'heavy', 'homePages', 'keepFound']) $(n).onchange = saveWeb;
 
 function tab(n) {
+  if (n === 'webTab' && webLoaded) looks();
   for (const b of $('tabs').children) { const on = b.dataset.tab === n; $(b.dataset.tab).hidden = !on; if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
 }
 for (const b of $('tabs').children) b.onclick = () => tab(b.dataset.tab);

@@ -69,7 +69,11 @@
     </select>
     <div id="ownSearch" hidden><label for="search">Its address, with %s where the words go</label>
     <input id="search" autocomplete="off" spellcheck="false" placeholder="https://example.com/?q=%s"></div>
-    <p class="note">If it doesn't answer, the others are tried in its place.</p>
+    <p class="note">If it doesn't answer, the others are tried in its place, from the top. Untick any that you'd rather not use.</p>
+    <ul id="places" class="places"></ul>
+    <div id="insideBox" hidden><p class="note">SearXNG asks these for you:</p><ul id="inside" class="places"></ul></div>
+    <p><button id="tryAll" class="plain">Try them all now</button></p>
+    <label><input type="checkbox" id="keepFound"> Remember what's been found for a day, so that looking again is quick</label>
     <details id="keys"><summary>Your own, and keys</summary>
       <label for="searxng">SearXNG, which asks many search engines at once: its address, such as http://192.168.1.50:8888</label>
       <input id="searxng" autocomplete="off" spellcheck="false">

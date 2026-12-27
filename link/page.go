@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -104,6 +105,12 @@ func (p *Page) handler() http.Handler {
 			p.set.Internet = a.On
 			p.Hub.save()
 			return true, nil
+		},
+		"looks": func(a ask) (any, error) {
+			c, stop := context.WithTimeout(context.Background(), 50*time.Second)
+			defer stop()
+			l, in := p.web.Looks(c, a.On)
+			return map[string]any{"places": l, "inside": in}, nil
 		},
 		"web":     func(a ask) (any, error) { return true, p.changeWeb(a.Web) },
 		"mailadd": func(a ask) (any, error) { return p.addMail(a) },
@@ -290,9 +297,15 @@ func (h *Hub) changeWeb(s web.Settings) error {
 		return errors.New("That search address needs to start with https:// and have %s in it, where the words go")
 	}
 	s.Blocked = web.Short(s.Blocked, 50000)
+	s.Off = slices.DeleteFunc(s.Off, func(x string) bool { return !web.Known(x) })
+	s.Engines = slices.DeleteFunc(s.Engines, func(x string) bool { return x == "" || len(x) > 60 || strings.Contains(x, ",") })
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	looks := h.set.Web
 	h.set.Web = s
+	if looks.Search != s.Search || looks.Brave != s.Brave || looks.Marginalia != s.Marginalia || looks.Searxng != s.Searxng || looks.Afresh != s.Afresh || !slices.Equal(looks.Off, s.Off) || !slices.Equal(looks.Engines, s.Engines) {
+		defer h.web.Changed()
+	}
 	h.save()
 	return nil
 }

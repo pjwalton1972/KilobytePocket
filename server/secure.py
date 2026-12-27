@@ -124,7 +124,7 @@ class Watch:
 
 
 class Settings:
-    USUAL = {'password': None, 'psions': [], 'internet': False, 'home': False, 'search': '', 'brave': '', 'marginalia': '', 'searxng': '', 'pictures': True, 'files': True,
+    USUAL = {'password': None, 'psions': [], 'internet': False, 'home': False, 'search': '', 'brave': '', 'marginalia': '', 'searxng': '', 'off': [], 'engines': [], 'afresh': False, 'pictures': True, 'files': True,
              'heavy': True, 'blocked': ''}
 
     def __init__(self, folder):

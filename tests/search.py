@@ -41,7 +41,7 @@ async def main():
     at = f'http://127.0.0.1:{h.server_port}'
     for k in search.ASKS:
         search.ASKS[k] = f'{at}/{k}?q='
-    s = {'search': '', 'brave': '', 'marginalia': '', 'searxng': ''}
+    s = {'search': '', 'brave': '', 'marginalia': '', 'searxng': '', 'off': [], 'engines': [], 'afresh': True}
     f = search.Finder(s)
     page = [None, "isn't answering"]
 
@@ -70,11 +70,28 @@ async def main():
     wrong.clear()
     await look('', 'From SearXNG')               # they were all resting, so they're tried again
     s['search'] = 'wiby'
+    f.changed()
     need(await look('', 'From Wiby') == ['wiby'], 'the one that was chosen')
     s['search'] = 'https://own.example/?q=%s'
     page[:] = [{'title': 'x', 'url': 'https://own.example/?q=x', 'links': ['https://a.example/'], 'fields': [], 'pics': [], 'body': '\x01pHere'}, '']
     need(await look('', 'Here', 'pocketfind:searxng:') == ['page'], 'somewhere of their own')
     s['search'] = ''
+    # What's been found is kept, and what's been turned off isn't asked.
+    s.update(afresh=False, off=['searxng'])
+    f.changed()
+    await look('', 'From Brave')
+    need(not await look('', 'From Brave', 'Found at ', 'pocketfind:!:'), "it's remembered")
+    need(await look('!', 'From Brave') == ['brave'], 'asking again')
+    (key, (t, g)), = f.kept.items()
+    f.kept[key] = (t - 2 * 86400, g)
+    wrong.update(brave=500, marginalia=500, wiby=500, wikipedia=500)
+    page[:] = [None, "isn't answering"]
+    await look('', "Nothing's answering, so this was found on ", 'From Brave')
+    s['off'] = list(search.ENGINES)
+    need(await f.find('', 'x', None, None) is None, "they're all off")
+    wrong.clear()
+    s.update(afresh=True, off=[])
+    f.changed()
     need(await f.find('nothing', 'x', None, None) is None, "a place that there isn't")
     SAYS['search'] = {'results': [], 'unresponsive_engines': [['a', 'b']]}
     await look('', "can't get an answer out of any", 'From Brave')

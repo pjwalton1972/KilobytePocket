@@ -205,6 +205,9 @@ the list. Enter on one uses it for everything. Web and Email go along with that 
 * **Marginalia**, for small and older websites, if you give it a key of yours.
 * **Wikipedia and [Wiby](https://wiby.me)** together. They need nothing and know less.
 
+The same page shows how each of them did when it was last asked, and which of SearXNG's own search engines are turning it away. Any of them can be turned off there, and *Try them all now* asks them all.
+One that doesn't answer is left alone for ten minutes. What's found is remembered for a day, in memory and not on a disk, and *Look again* at the end of it asks afresh.
+
 Files of up to 1 MB can be downloaded, to `DOWNLOAD` on the card, where DOS can run them and EPOC can find them. The server looks inside a zip, so that you can have
 what's in it, in a folder, or just one of its files. Names are cut to fit DOS, and nothing that's there already is written over. A megabyte takes about a minute and a half.
 

@@ -6,11 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,9 +23,12 @@ import (
 // the way that's meant for programs, which is quicker than opening a page; server/search.py does the same.
 
 const (
-	finding = "pocketfind:" // an address of ours: pocketfind:WITH:WORDS, and WITH is empty for whichever answers
-	rests   = 10 * time.Minute
-	asker   = "KilobytePocketLink/1.0 (https://github.com/pjwalton1972/KilobytePocket)"
+	finding  = "pocketfind:" // an address of ours: pocketfind:WITH:WORDS, and WITH is empty for whichever answers
+	rests    = 10 * time.Minute
+	keeps    = 24 * time.Hour     // what's been found is given again for this long
+	atAPush  = 7 * 24 * time.Hour // and this long if nothing's answering
+	mostKept = 300
+	asker    = "KilobytePocketLink/1.0 (https://github.com/pjwalton1972/KilobytePocket)"
 )
 
 var (
@@ -59,6 +65,8 @@ func (s Settings) can(with string) bool {
 	return !(with == "searxng" && s.Searxng == "") && !(with == "brave" && s.Brave == "") && !(with == "marginalia" && s.Marginalia == "")
 }
 
+func (s Settings) off(with string) bool { return slices.Contains(s.Off, with) }
+
 // order is where to look, with the person's own choice first.
 func (s Settings) order() (l []string) {
 	if strings.Contains(s.Search, "%s") && s.Search != Frog {
@@ -66,8 +74,11 @@ func (s Settings) order() (l []string) {
 	} else if engines[s.Search] != "" && s.can(s.Search) {
 		l = append(l, s.Search)
 	}
+	if len(l) == 1 && s.off(l[0]) {
+		l = nil
+	}
 	for _, e := range inOrder {
-		if s.can(e) && (len(l) == 0 || l[0] != e) {
+		if s.can(e) && !s.off(e) && (len(l) == 0 || l[0] != e) {
 			l = append(l, e)
 		}
 	}
@@ -89,14 +100,17 @@ func tidy(s string, most int) string {
 }
 
 // ask is for the ones with a way in for programs. What's wrong is said so that it goes after their name.
-func (s Settings) ask(ctx context.Context, with, words string) ([]result, error) {
+func (s Settings) ask(ctx context.Context, with, words string) (l []result, inside map[string]string, err error) {
 	at := asksAt[with]
 	if with == "searxng" {
 		at = s.Searxng + "/search?format=json&q="
+		if len(s.Engines) > 0 {
+			at = s.Searxng + "/search?format=json&engines=" + url.QueryEscape(strings.Join(s.Engines, ",")) + "&q="
+		}
 	}
 	r, err := http.NewRequestWithContext(ctx, "GET", at+url.QueryEscape(words), nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	r.Header.Set("User-Agent", asker)
 	r.Header.Set("Accept", "application/json")
@@ -108,27 +122,28 @@ func (s Settings) ask(ctx context.Context, with, words string) ([]result, error)
 	}
 	a, err := fetching.Do(r)
 	if err != nil {
-		return nil, errors.New("isn't answering")
+		return nil, nil, errors.New("isn't answering")
 	}
 	defer a.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(a.Body, 2<<20))
 	switch {
 	case with == "searxng" && a.StatusCode == 403:
-		return nil, errJSON
+		return nil, nil, errJSON
 	case a.StatusCode == 401 || a.StatusCode == 403 || a.StatusCode == 422 && with == "brave":
-		return nil, errKey
+		return nil, nil, errKey
 	case a.StatusCode == 402 || a.StatusCode == 429:
-		return nil, errors.New("has had enough searches for now")
+		return nil, nil, errors.New("has had enough searches for now")
 	case err != nil || a.StatusCode != 200:
-		return nil, errors.New("isn't answering")
+		return nil, nil, errors.New("isn't answering")
 	}
-	return understood(with, b)
+	l, inside, err = understood(with, b)
+	return l, inside, err
 }
 
 var errJSON = errors.New("isn't set to answer programs: json has to be among the formats in its settings.yml")
 var errKey = errors.New("won't have the key that it's been given")
 
-func understood(with string, b []byte) (l []result, err error) {
+func understood(with string, b []byte) (l []result, inside map[string]string, err error) {
 	add := func(title, to, about string) {
 		if title = tidy(title, 120); title != "" && http_.MatchString(to) {
 			l = append(l, result{title, to, tidy(about, 200)})
@@ -157,8 +172,14 @@ func understood(with string, b []byte) (l []result, err error) {
 		for _, r := range a.Results[:min(20, len(a.Results))] {
 			add(r.Title, r.URL, r.Content)
 		}
+		inside = map[string]string{}
+		for _, u := range a.Unresponsive {
+			if len(u) > 1 {
+				inside[fmt.Sprint(u[0])] = tidy(fmt.Sprint(u[1]), 80)
+			}
+		}
 		if err == nil && len(l) == 0 && len(a.Unresponsive) > 0 {
-			return nil, errors.New("can't get an answer out of any search engine just now")
+			return nil, inside, errors.New("can't get an answer out of any search engine just now")
 		}
 	case "wikipedia":
 		var a struct{ Pages []one }
@@ -180,14 +201,14 @@ func understood(with string, b []byte) (l []result, err error) {
 		}
 	}
 	if err != nil {
-		return nil, errors.New("said something strange")
+		return nil, nil, errors.New("said something strange")
 	}
-	return l, nil
+	return l, inside, nil
 }
 
 // TryBrave says what's wrong with a key, if Brave won't have it. If Brave can't be reached, there's no telling.
 func TryBrave(key string) error {
-	if _, err := (Settings{Brave: key}).ask(context.Background(), "brave", "psion"); errors.Is(err, errKey) {
+	if _, _, err := (Settings{Brave: key}).ask(context.Background(), "brave", "psion"); errors.Is(err, errKey) {
 		return errors.New("Brave Search won't have that key")
 	}
 	return nil
@@ -203,7 +224,7 @@ func TrySearxng(at string) (string, error) {
 		return "", errors.New("That isn't an address for SearXNG")
 	}
 	at = strings.TrimSuffix(at, "/search")
-	_, err := (Settings{Searxng: at}).ask(context.Background(), "searxng", "psion")
+	_, _, err := (Settings{Searxng: at}).ask(context.Background(), "searxng", "psion")
 	if err != nil && strings.HasPrefix(err.Error(), "can't get") { // it's there, at least
 		err = nil
 	}
@@ -295,19 +316,220 @@ func (s *Server) resting(l []string) map[string]string {
 // find looks for words, in one place or in whichever answers.
 func (s *Server) find(ctx context.Context, t *Tab, with, words string, whole bool, say func(string)) (*Got, error) {
 	set := s.Settings()
+	with, again := strings.CutSuffix(with, "!") // to ask afresh
+	key := with + "\n" + strings.ToLower(strings.Join(strings.Fields(words), " "))
+	s.mu.Lock()
+	k, had := s.kept[key]
+	s.mu.Unlock()
+	if had && !again && !set.Afresh && time.Since(k.when) < keeps {
+		return k.page(with, words, "Found "+when(k.when)), nil
+	}
+	g, good, err := s.findNow(ctx, t, set, with, words, whole, say)
+	switch {
+	case err != nil:
+		return nil, err
+	case good && !set.Afresh:
+		o := *g
+		o.Body = boxesIn.ReplaceAllString(o.Body, "") // those only work while a page is open
+		o.Fields, o.Pics, o.URL = nil, nil, forWords(with, words)
+		s.mu.Lock()
+		s.kept[key] = kept{&o, time.Now()}
+		if len(s.kept) > mostKept {
+			old := key
+			for x, y := range s.kept {
+				if y.when.Before(s.kept[old].when) {
+					old = x
+				}
+			}
+			delete(s.kept, old)
+		}
+		s.mu.Unlock()
+	case !good && had && !set.Afresh && time.Since(k.when) < atAPush && !strings.Contains(g.Body, "\x013From "):
+		return k.page(with, words, "Nothing's answering, so this was found "+when(k.when)), nil
+	}
+	return g, nil
+}
+
+// kept is a page of what was found, for the next time that it's looked for.
+type kept struct {
+	g    *Got
+	when time.Time
+}
+
+var boxesIn = regexp.MustCompile(`[\x06\x07][\x30-\x6f]{3}`)
+
+func (k kept) page(with, words, say string) *Got {
+	o := *k.g
+	o.Links = append(append([]string{}, k.g.Links...), forWords(with+"!", words))
+	o.Body += "\n\x01p" + say + ". \x02" + Mark(len(o.Links)-1) + "Look again\x03"
+	return &o
+}
+
+func when(t time.Time) string {
+	n := time.Now()
+	if t.YearDay() == n.YearDay() {
+		return "at " + t.Format("15:04")
+	}
+	return "on " + t.Format("Monday") + " at " + t.Format("15:04")
+}
+
+// Look is how a place to look is doing.
+type Look struct {
+	ID, Name string
+	Can, On  bool
+	When     time.Time
+	N        int    // how many it found
+	Wrong    string // or what was wrong
+	Took     int    // milliseconds
+}
+
+func (s *Server) went(e string, n int, wrong string, began time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.looks[e] = Look{When: time.Now(), N: n, Wrong: wrong, Took: int(time.Since(began) / time.Millisecond)}
+	if wrong == "" {
+		delete(s.rests, e)
+	} else {
+		s.rests[e] = rest{time.Now().Add(rests), wrong}
+	}
+}
+func (s *Server) insides(m map[string]string) {
+	if m != nil {
+		s.mu.Lock()
+		s.inside = m
+		s.mu.Unlock()
+	}
+}
+
+// Inside is one of SearXNG's search engines.
+type Inside struct {
+	Name  string
+	On    bool
+	Wrong string
+}
+
+// Those of SearXNG's that are for looking all over the web. It has many more, for other things.
+var worth = []string{"bing", "brave", "crowdview", "duckduckgo", "google", "google cse", "marginalia", "mojeek", "mwmbl", "qwant", "searchmysite", "startpage", "wiby", "wikipedia", "yahoo", "yandex", "yep"}
+
+func (s Settings) insides(ctx context.Context) (l []Inside) {
+	if s.Searxng == "" {
+		return nil
+	}
+	r, err := http.NewRequestWithContext(ctx, "GET", s.Searxng+"/config", nil)
+	if err != nil {
+		return nil
+	}
+	r.Header.Set("User-Agent", asker)
+	a, err := fetching.Do(r)
+	if err != nil {
+		return nil
+	}
+	defer a.Body.Close()
+	var c struct {
+		Engines []struct {
+			Name    string
+			Enabled bool
+		}
+	}
+	if json.NewDecoder(io.LimitReader(a.Body, 8<<20)).Decode(&c) != nil {
+		return nil
+	}
+	for _, e := range c.Engines {
+		if on := slices.Contains(s.Engines, e.Name); on || slices.Contains(worth, e.Name) {
+			l = append(l, Inside{Name: e.Name, On: on || len(s.Engines) == 0 && e.Enabled})
+		}
+	}
+	sort.Slice(l, func(i, j int) bool { return l[i].Name < l[j].Name })
+	return l
+}
+
+// Looks is how they're all doing. try asks each of them something, to find out.
+func (s *Server) Looks(ctx context.Context, try bool) (places []Look, inside []Inside) {
+	set := s.Settings()
+	l := append([]string{}, inOrder...)
+	if strings.Contains(set.Search, "%s") && set.Search != Frog {
+		l = append([]string{"own"}, l...)
+	}
+	if try {
+		var w sync.WaitGroup
+		for _, e := range l {
+			if !set.can(e) || set.off(e) {
+				continue
+			}
+			w.Add(1)
+			go func() {
+				defer w.Done()
+				began, n, wrong := time.Now(), 0, ""
+				if e == "frog" || e == "own" {
+					at := frogAt
+					if e == "own" {
+						at = set.Search
+					}
+					t, err := s.tab("trying")
+					if err != nil {
+						return
+					}
+					defer s.Forget("trying")
+					t.mu.Lock()
+					g, why, err := t.lookAt(strings.ReplaceAll(at, "%s", "psion"), e == "frog", false)
+					if t.mu.Unlock(); err != nil {
+						why = "can't be opened: " + err.Error()
+					} else if g != nil {
+						n = len(g.Links)
+					}
+					wrong = why
+				} else {
+					r, in, err := set.ask(ctx, e, "psion")
+					if s.insides(in); err != nil {
+						wrong = err.Error()
+					}
+					n = len(r)
+				}
+				if ctx.Err() == nil {
+					s.went(e, n, wrong, began)
+				}
+			}()
+		}
+		w.Wait()
+	}
+	inside = set.insides(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range l {
+		x := s.looks[e]
+		x.ID, x.Name, x.Can, x.On = e, set.called(e), set.can(e), !set.off(e)
+		places = append(places, x)
+	}
+	for i := range inside {
+		inside[i].Wrong = s.inside[inside[i].Name]
+	}
+	return places, inside
+}
+
+// Changed is for when the person has chosen something else: everything's asked afresh.
+func (s *Server) Changed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.rests)
+	clear(s.kept)
+}
+
+// findNow asks. good is whether the first choice was the one that answered, so that it's worth remembering.
+func (s *Server) findNow(ctx context.Context, t *Tab, set Settings, with, words string, whole bool, say func(string)) (g *Got, good bool, err error) {
 	l, only := set.order(), with != ""
 	if only {
 		if set.called(with) == "" || !set.can(with) {
-			return nil, Trouble("There's no such place to look")
+			return nil, false, Trouble("There's no such place to look")
 		}
 		l = []string{with}
 	}
 	var why []string
-	failed := func(e, w string) {
+	if len(l) == 0 {
+		return nil, false, Trouble("Every place to look has been turned off, in the computer's settings")
+	}
+	failed := func(e, w string, began time.Time) {
 		why = append(why, set.called(e)+" "+w)
-		s.mu.Lock()
-		s.rests[e] = rest{time.Now().Add(rests), w}
-		s.mu.Unlock()
+		s.went(e, 0, w, began)
 	}
 	var tired map[string]string
 	if !only {
@@ -315,12 +537,13 @@ func (s *Server) find(ctx context.Context, t *Tab, with, words string, whole boo
 	}
 	for i, e := range l {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 		if w, ok := tired[e]; ok {
 			why = append(why, set.called(e)+" "+w)
 			continue
 		}
+		began := time.Now()
 		if e == "frog" || e == "own" {
 			at := frogAt
 			if e == "own" {
@@ -330,15 +553,16 @@ func (s *Server) find(ctx context.Context, t *Tab, with, words string, whole boo
 			g, w, err := t.lookAt(strings.ReplaceAll(at, "%s", url.QueryEscape(words)), e == "frog", whole)
 			if err != nil { // it's us that something's wrong with
 				if len(l) == 1 {
-					return nil, err
+					return nil, false, err
 				}
 				why = append(why, "Pages can't be opened here")
 				continue
 			}
 			if w == "" {
-				return set.elsewhere(g, words, e), nil
+				s.went(e, len(g.Links), "", began)
+				return set.elsewhere(g, words, e), len(why) == 0, nil
 			}
-			failed(e, w)
+			failed(e, w, began)
 			continue
 		}
 		// The last two know only a little each, so they're asked together.
@@ -356,19 +580,22 @@ func (s *Server) find(ctx context.Context, t *Tab, with, words string, whole boo
 			go func() {
 				defer w.Done()
 				all[k].with = x
-				all[k].l, wrong[k] = set.ask(ctx, x, words)
+				var in map[string]string
+				all[k].l, in, wrong[k] = set.ask(ctx, x, words)
+				s.insides(in)
 			}()
 		}
 		w.Wait()
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 		n, answered := 0, false
 		for k, x := range at {
 			if n += len(all[k].l); wrong[k] != nil {
-				failed(x, wrong[k].Error())
+				failed(x, wrong[k].Error(), began)
 			} else {
 				answered = true
+				s.went(x, len(all[k].l), "", began)
 			}
 		}
 		if n == 0 && !only && i+len(at) < len(l) || !answered {
@@ -380,9 +607,9 @@ func (s *Server) find(ctx context.Context, t *Tab, with, words string, whole boo
 			}
 			continue
 		}
-		return set.elsewhere(set.results(with, words, all, why), words, at...), nil
+		return set.elsewhere(set.results(with, words, all, why), words, at...), n > 0 && len(why) == 0, nil
 	}
-	return set.elsewhere(set.results(with, words, nil, why), words, l...), nil
+	return set.elsewhere(set.results(with, words, nil, why), words, l...), false, nil
 }
 
 // lookAt opens a website's own page of what it's found. why is what's wrong with that, if something is.

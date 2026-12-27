@@ -63,3 +63,8 @@ a { color: var(--go); }
 .group h3 { margin-top: 12px; }
 .in { display: block; margin: 8px 0; }
 select { max-width: 100%; }
+.places { list-style: none; margin: 4px 0 12px; padding: 0; }
+.places li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 7px 0; border-top: 1px solid var(--line); }
+.places label { margin: 0; }
+.how { font-size: .9rem; opacity: .75; }
+.how.bad { color: var(--bad, #a5341f); opacity: 1; }

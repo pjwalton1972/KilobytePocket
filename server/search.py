@@ -5,6 +5,9 @@ the way that's meant for programs, which is quicker than opening a page. Kilobyt
 import asyncio, html, json, re, time, urllib.error, urllib.parse, urllib.request
 
 FINDING = 'pocketfind:'     # an address of ours: pocketfind:WITH:WORDS, and WITH is empty for whichever answers
+KEEPS, AT_A_PUSH, MOST_KEPT = 86400, 7 * 86400, 300        # seconds that what's been found is given again for; and if nothing's answering
+# Those of SearXNG's that are for looking all over the web. It has many more, for other things.
+WORTH = ('bing', 'brave', 'crowdview', 'duckduckgo', 'google', 'google cse', 'marginalia', 'mojeek', 'mwmbl', 'qwant', 'searchmysite', 'startpage', 'wiby', 'wikipedia', 'yahoo', 'yandex', 'yep')
 RESTS = 600                 # seconds that one that didn't answer is left alone
 ASKER = 'KilobytePocketLink/1.0 (https://github.com/pjwalton1972/KilobytePocket)'
 FROG = 'https://frogfind.com/?q=%s'
@@ -24,6 +27,13 @@ class BadKey(Wrong):
 
 class Quiet(Wrong):
     pass
+
+
+def opt(settings, k):
+    try:
+        return settings[k]
+    except KeyError:
+        return None
 
 
 def for_words(with_, words):
@@ -48,7 +58,7 @@ def own(settings):
 def order(settings):
     s = settings['search']
     l = ['own'] if own(settings) else [s] if s in ENGINES and can(settings, s) else []
-    return l + [x for x in ENGINES if can(settings, x) and x not in l]
+    return [x for x in l + [x for x in ENGINES if can(settings, x) and x not in l] if x not in (opt(settings, 'off') or ())]
 
 
 def called(settings, with_):
@@ -60,9 +70,12 @@ def tidy(s, most):
     return s if len(s) <= most else s[:most].rstrip(' ,.') + '\u2026'
 
 
-def understood(with_, b):
+def understood(with_, b, inside=None):
     try:
         a = json.loads(b)
+        if with_ == 'searxng' and inside is not None:
+            inside.clear()
+            inside.update({str(u[0]): tidy(u[1], 80) for u in a.get('unresponsive_engines') or [] if len(u) > 1})
         l = a['web']['results'] if with_ == 'brave' and 'web' in a else [] if with_ == 'brave' else a['results'][:20] if with_ in ('marginalia', 'searxng') else a['pages'] if with_ == 'wikipedia' else a
         out = []
         for r in l:
@@ -81,14 +94,15 @@ def understood(with_, b):
         raise Wrong('said something strange') from None
 
 
-def ask(settings, with_, words):
+def ask(settings, with_, words, inside=None):
+    """What one of them finds. inside gets what was wrong with SearXNG's own search engines."""
     head = {'User-Agent': ASKER, 'Accept': 'application/json'}
     if with_ == 'brave':
         head['X-Subscription-Token'] = settings['brave']
     if with_ == 'marginalia':
         head['API-Key'] = settings['marginalia']
     try:
-        with urllib.request.urlopen(urllib.request.Request((settings['searxng'] + '/search?format=json&q=' if with_ == 'searxng' else ASKS[with_]) + urllib.parse.quote_plus(words), headers=head), timeout=10) as a:
+        with urllib.request.urlopen(urllib.request.Request((settings['searxng'] + '/search?format=json' + ('&engines=' + urllib.parse.quote_plus(','.join(settings['engines'])) if opt(settings, 'engines') else '') + '&q=' if with_ == 'searxng' else ASKS[with_]) + urllib.parse.quote_plus(words), headers=head), timeout=10) as a:
             b = a.read(2 << 20)
     except urllib.error.HTTPError as e:
         if with_ == 'searxng' and e.code == 403:
@@ -98,7 +112,7 @@ def ask(settings, with_, words):
         raise Wrong('has had enough searches for now' if e.code in (402, 429) else "isn't answering") from None
     except (OSError, ValueError):
         raise Wrong("isn't answering") from None
-    return understood(with_, b)
+    return understood(with_, b, inside)
 
 
 def try_searxng(at):
@@ -112,6 +126,24 @@ def try_searxng(at):
     except Quiet:
         pass                    # it's there, at least
     return at
+
+
+def insides(settings):
+    """SearXNG's own search engines: their names, and whether it's to ask them."""
+    if not settings['searxng']:
+        return []
+    try:
+        with urllib.request.urlopen(urllib.request.Request(settings['searxng'] + '/config', headers={'User-Agent': ASKER}), timeout=5) as a:
+            l = json.loads(a.read(8 << 20))['engines']
+        chosen = settings['engines']
+        return sorted((x['name'], x['name'] in chosen or (not chosen and bool(x['enabled']))) for x in l if x['name'] in WORTH or x['name'] in chosen)
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def when(t):
+    a = time.localtime(t)
+    return time.strftime('at %H:%M' if a.tm_yday == time.localtime().tm_yday else 'on %A at %H:%M', a)
 
 
 def mark(n):
@@ -148,14 +180,63 @@ def elsewhere(settings, g, words, *but):
 
 class Finder:
     def __init__(self, settings):
-        self.settings, self.rests = settings, {}
+        self.settings = settings
+        self.rests, self.kept = {}, {}
+        self.looks, self.inside = {}, {}        # how each did the last time: when, how many it found and what was wrong; and SearXNG's own
+
+    def went(self, x, n, wrong):
+        self.looks[x] = (time.time(), n, wrong)
+        if wrong:
+            self.rests[x] = (time.monotonic() + RESTS, wrong)
+        else:
+            self.rests.pop(x, None)
+
+    def changed(self):
+        """The person has chosen something else, so everything's asked afresh."""
+        self.rests.clear()
+        self.kept.clear()
+
+    async def try_all(self, look_at):
+        s = self.settings
+
+        async def one(x):
+            if x in ('frog', 'own'):
+                g, w = await look_at((FROG if x == 'frog' else s['search']).replace('%s', 'psion'), x == 'frog')
+                self.went(x, len(g['links']) if g else 0, w)
+            else:
+                try:
+                    self.went(x, len(await asyncio.to_thread(ask, s, x, 'psion', self.inside)), '')
+                except Wrong as e:
+                    self.went(x, 0, str(e))
+        await asyncio.gather(*(one(x) for x in order(s)))
 
     async def find(self, with_, words, look_at, say):
-        """look_at(url, frog) opens a website's own page of what it's found: the page and '', or None and what's wrong."""
+        """look_at(url, frog) opens a website's own page of what it's found: the page and '', or None and what's wrong.
+        None if there's no such place, or they're all off."""
+        with_, again = with_.removesuffix('!'), with_.endswith('!')      # to ask afresh
+        key, keeps = (with_, ' '.join(words.lower().split())), not opt(self.settings, 'afresh')
+        t, had = self.kept.get(key, (0, None))
+        if had and keeps and not again and time.time() - t < KEEPS:
+            return self.again(had, with_, words, 'Found ' + when(t))
+        g, good = await self.now(with_, words, look_at, say)
+        if good and keeps:
+            # Its boxes only work while a page is open.
+            self.kept[key] = (time.time(), dict(g, url=for_words(with_, words), fields=[], pics=[], body=re.sub('[\x06\x07][0-o]{3}', '', g['body'])))
+            while len(self.kept) > MOST_KEPT:
+                del self.kept[min(self.kept, key=lambda k: self.kept[k][0])]
+        elif g and not good and had and keeps and time.time() - t < AT_A_PUSH and '\x013From ' not in g['body']:
+            return self.again(had, with_, words, "Nothing's answering, so this was found " + when(t))
+        return g
+
+    def again(self, g, with_, words, say):
+        return dict(g, links=g['links'] + [for_words(with_ + '!', words)], body=g['body'] + f"\n\x01p{say}. \x02{mark(len(g['links']))}Look again\x03")
+
+    async def now(self, with_, words, look_at, say):
+        """The page, and whether it was the first choice that answered, so that it's worth remembering."""
         s = self.settings
         l = [with_] if with_ else order(s)
-        if with_ and (with_ == 'own' and not own(s) or with_ != 'own' and with_ not in ENGINES or not can(s, with_)):
-            return None
+        if not l or with_ and (with_ == 'own' and not own(s) or with_ != 'own' and with_ not in ENGINES or not can(s, with_)):
+            return None, False
         why, now = [], time.monotonic()
         tired = {} if with_ else {x: w for x, (t, w) in self.rests.items() if t > now and x in l}
         if len(tired) == len(l):
@@ -163,7 +244,7 @@ class Finder:
 
         def failed(x, w):
             why.append(f'{called(s, x)} {w}')
-            self.rests[x] = (time.monotonic() + RESTS, w)
+            self.went(x, 0, w)
         for i, x in enumerate(l):
             if x in tired:
                 why.append(f'{called(s, x)} {tired[x]}')
@@ -172,14 +253,15 @@ class Finder:
                 say('Looking with ' + called(s, x))
                 g, w = await look_at((FROG if x == 'frog' else s['search']).replace('%s', urllib.parse.quote_plus(words)), x == 'frog')
                 if g:
-                    return elsewhere(s, g, words, x)
+                    self.went(x, len(g['links']), '')
+                    return elsewhere(s, g, words, x), not why
                 failed(x, w)
                 continue
             # The last two know only a little each, so they're asked together.
             both = not with_ and i and x == 'wikipedia' and l[i + 1:] == ['wiby'] and 'wiby' not in tired
             at = ['wikipedia', 'wiby'] if both else [x]
             say('Looking with ' + ' and '.join(called(s, y) for y in at))
-            got = await asyncio.gather(*(asyncio.to_thread(ask, s, y, words) for y in at), return_exceptions=True)
+            got = await asyncio.gather(*(asyncio.to_thread(ask, s, y, words, self.inside) for y in at), return_exceptions=True)
             found = []
             for y, r in zip(at, got):
                 if isinstance(r, Wrong):
@@ -187,11 +269,13 @@ class Finder:
                 elif isinstance(r, BaseException):
                     raise r
                 else:
+                    self.went(y, len(r), '')
                     found.append((y, r))
-            if any(r for _, r in found) or found and (with_ or i + len(at) >= len(l)):
-                return elsewhere(s, results(with_, words, found, why), words, *at)
+            any_ = any(r for _, r in found)
+            if any_ or found and (with_ or i + len(at) >= len(l)):
+                return elsewhere(s, results(with_, words, found, why), words, *at), any_ and not why
             if found:
                 why.append(called(s, x) + ' found nothing')
             if both:
                 break
-        return elsewhere(s, results(with_, words, [], why), words, *l)
+        return elsewhere(s, results(with_, words, [], why), words, *l), False

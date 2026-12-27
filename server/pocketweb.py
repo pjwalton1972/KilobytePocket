@@ -934,7 +934,7 @@ class Psion:
                         if not (part and tab.found and tab.found['url'] == url):
                             tab.found = await self.server.finder.find(*words, lambda u, frog: tab.look_at(u, frog, 'w' in wants), say)
                             if not tab.found:
-                                raise Trouble("There's no such place to look")
+                                raise Trouble("There's nowhere to look: see the server's settings page")
                         ours = tab.found
                         if not ours['url'].startswith(search.FINDING):
                             tab.found = None
@@ -1050,6 +1050,16 @@ class Server:
                 pass
         self.going = asyncio.ensure_future(gone(self.tabs.pop(ident, None)))
 
+    async def try_searches(self):
+        """Asks everywhere something, to see how they're doing."""
+        tab = Tab(self.chromium, self.jar('try'), lambda: False)
+        try:
+            await self.finder.try_all(lambda u, frog: tab.look_at(u, frog, False))
+        finally:
+            await tab.close()
+            if os.path.exists(self.jar('try')):
+                os.remove(self.jar('try'))
+
     def address(self, s):
         """A page's address, or a search if it isn't one; and which part of it, or None for one that's to be opened afresh."""
         s = s.strip()
@@ -1104,7 +1114,7 @@ class Server:
                 try:
                     self.settings.all['searxng'] = await asyncio.to_thread(search.try_searxng, more) if more else ''
                     self.settings.save()
-                    self.finder.rests.clear()
+                    self.finder.changed()
                     r = 'The web server looks there first now' if more else 'The web server knows'
                 except search.Wrong as x:
                     r = f'! SearXNG {x}'

@@ -26,15 +26,18 @@ const (
 
 // Settings are the person's own choices.
 type Settings struct {
-	Search     string `json:"search"` // where to look first: one of engines, or an address with %s in it. Empty is for whichever's best
-	Brave      string `json:"brave"`  // the person's own keys
-	Marginalia string `json:"marginalia"`
-	Searxng    string `json:"searxng"` // where the person's own is
-	Pictures   bool   `json:"pictures"`
-	Files      bool   `json:"files"`
-	Heavy      bool   `json:"heavy"` // use the list of websites that there's no point sending
-	Blocked    string `json:"blocked"`
-	Home       bool   `json:"home"` // let Psions open pages on the home network
+	Search     string   `json:"search"` // where to look first: one of engines, or an address with %s in it. Empty is for whichever's best
+	Brave      string   `json:"brave"`  // the person's own keys
+	Marginalia string   `json:"marginalia"`
+	Searxng    string   `json:"searxng"` // where the person's own is
+	Off        []string `json:"off"`     // places that aren't to be asked
+	Engines    []string `json:"engines"` // which search engines SearXNG is to ask, or none for its own choice
+	Afresh     bool     `json:"afresh"`  // don't remember what's been found
+	Pictures   bool     `json:"pictures"`
+	Files      bool     `json:"files"`
+	Heavy      bool     `json:"heavy"` // use the list of websites that there's no point sending
+	Blocked    string   `json:"blocked"`
+	Home       bool     `json:"home"` // let Psions open pages on the home network
 }
 
 func Usual() Settings { return Settings{Pictures: true, Files: true, Heavy: true} }
@@ -48,7 +51,10 @@ type Server struct {
 	most     int // pages at once
 	mu       sync.Mutex
 	tabs     map[string]*Tab
-	rests    map[string]rest // places to look that aren't to be tried again until then
+	rests    map[string]rest   // places to look that aren't to be tried again until then
+	looks    map[string]Look   // how it went, the last time
+	inside   map[string]string // what was wrong with SearXNG's own, the last time
+	kept     map[string]kept
 	Opened   int
 }
 
@@ -69,7 +75,7 @@ func newServer(folder string, settings func() Settings, ports func() []int, most
 	if err := f.start(); err != nil {
 		return nil, err
 	}
-	s := &Server{Settings: settings, folder: folder, fence: f, browser: find(f), most: most, tabs: map[string]*Tab{}, rests: map[string]rest{}}
+	s := &Server{Settings: settings, folder: folder, fence: f, browser: find(f), most: most, tabs: map[string]*Tab{}, rests: map[string]rest{}, looks: map[string]Look{}, inside: map[string]string{}, kept: map[string]kept{}}
 	go func() {
 		for range time.Tick(30 * time.Second) {
 			s.mu.Lock()

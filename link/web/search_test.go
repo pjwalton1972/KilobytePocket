@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // noBrowser is for when there isn't one, or a page that's always the same.
@@ -21,6 +22,10 @@ func TestFinding(t *testing.T) {
 	wrong, asked := map[string]int{}, ""
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		with := strings.Trim(r.URL.Path, "/")
+		if with == "config" {
+			io.WriteString(w, `{"engines":[{"name":"bing","enabled":true},{"name":"piratebay","enabled":true},{"name":"yep","enabled":false}]}`)
+			return
+		}
 		asked += with + " "
 		if q := r.URL.Query().Get("q"); q != "caf\u00e9 & tea" && q != "psion" || !strings.HasPrefix(r.UserAgent(), "KilobytePocketLink") {
 			t.Error("it was asked ", r.URL, r.UserAgent())
@@ -45,7 +50,8 @@ func TestFinding(t *testing.T) {
 		asksAt[e] = h.URL + "/" + e + "?q="
 	}
 	set := Usual()
-	s := &Server{Settings: func() Settings { return set }, rests: map[string]rest{}}
+	set.Afresh = true
+	s := &Server{Settings: func() Settings { return set }, rests: map[string]rest{}, looks: map[string]Look{}, inside: map[string]string{}, kept: map[string]kept{}}
 	look := func(with string) string {
 		asked = ""
 		g, err := s.find(context.Background(), &Tab{surface: noBrowser{}}, with, "caf\u00e9 & tea", false, func(string) {})
@@ -83,6 +89,7 @@ func TestFinding(t *testing.T) {
 	s.rests = map[string]rest{"brave": s.rests["marginalia"], "frog": s.rests["marginalia"], "marginalia": s.rests["marginalia"], "wikipedia": s.rests["marginalia"], "wiby": s.rests["marginalia"]}
 	has(look(""), "From Brave") // they were all resting, so they're tried again
 	set.Search = "wiby"
+	s.Changed()
 	if look(""); asked != "wiby " {
 		t.Error(asked)
 	}
@@ -101,8 +108,33 @@ func TestFinding(t *testing.T) {
 	if at, err := TrySearxng(h.URL[7:] + "/search/"); at != h.URL || err != nil {
 		t.Error(at, err)
 	}
+	places, inside := s.Looks(context.Background(), true)
+	if len(places) != 6 || len(inside) != 2 || !inside[0].On || inside[1].On || places[0].Name != "SearXNG" || places[0].N != 1 || places[1].Wrong != "" {
+		t.Errorf("%+v", places)
+	}
+	// What's been found is kept, and what's been turned off isn't asked.
+	set.Afresh, set.Off = false, []string{"searxng"}
+	s.rests = map[string]rest{}
+	has(look(""), "From Brave")
+	if has(look(""), "From Brave", "Found at ", "pocketfind:!:"); asked != "" {
+		t.Error("it asked again: ", asked)
+	}
+	if look("!"); asked != "brave " {
+		t.Error("it didn't ask again: ", asked)
+	}
+	k := s.kept["\ncaf\u00e9 & tea"]
+	k.when = time.Now().Add(-48 * time.Hour)
+	s.kept["\ncaf\u00e9 & tea"] = k
+	for _, e := range inOrder {
+		wrong[e] = 500
+	}
+	has(look(""), "Nothing's answering, so this was found on ", "From Brave")
+	set.Off = inOrder
+	if _, err := s.find(context.Background(), nil, "", "x", false, nil); err == nil {
+		t.Error("they were all off")
+	}
 	wrong["brave"] = 401
-	if _, err := set.ask(context.Background(), "brave", "caf\u00e9 & tea"); !errors.Is(err, errKey) {
+	if _, _, err := set.ask(context.Background(), "brave", "caf\u00e9 & tea"); !errors.Is(err, errKey) {
 		t.Error(err)
 	}
 	if _, err := s.find(context.Background(), nil, "nothing", "x", false, nil); err == nil {
