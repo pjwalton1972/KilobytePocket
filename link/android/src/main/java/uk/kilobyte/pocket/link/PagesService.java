@@ -25,6 +25,7 @@ import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
@@ -175,6 +176,7 @@ public final class PagesService extends Service {
             reader.setOnImageAvailableListener(r -> { Image i = r.acquireLatestImage(); if (i != null) i.close(); }, main);
             display = ((DisplayManager) getSystemService(DISPLAY_SERVICE)).createVirtualDisplay("Pages", WIDE, TALL, 160, reader.getSurface(), DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
             shown = new Presentation(this, display.getDisplay(), android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            shown.getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);          // or a box in a page could bring the phone's keyboard up
             on = shown.getContext();
         } catch (RuntimeException e) { Log.w(TAG, "There's no screen for pages", e); shown = null; }
         page = new WebView(on);

@@ -283,7 +283,7 @@ func (t *Tab) picture(n int) *Grey {
             if (!el.naturalWidth) return null;
             const over = [...document.querySelectorAll('body *')].filter(x => { const p = getComputedStyle(x).position; return (p === 'fixed' || p === 'sticky') && !x.contains(el) && x.style.visibility !== 'hidden'; });
             for (const x of over) x.style.setProperty('visibility', 'hidden', 'important');
-            await new Promise(f => requestAnimationFrame(() => setTimeout(f, 0)));
+            await new Promise(f => { requestAnimationFrame(() => setTimeout(f, 0)); setTimeout(f, 500); });
             const b = el.getBoundingClientRect();
             return [b.left + scrollX, b.top + scrollY, b.width, b.height, scrollX, scrollY];
         })(%d)`, n), true, &r) != nil || len(r) != 6 || r[2] < 30 || r[3] < 20 {

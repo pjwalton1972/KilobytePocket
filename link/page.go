@@ -303,7 +303,7 @@ func (p *Page) state(w http.ResponseWriter, r *http.Request) {
 	}
 	give(w, map[string]any{"seen": p.version, "connected": p.psion != nil, "way": p.way, "info": p.info, "job": p.job,
 		"port": p.set.Serial, "ports": p.ports(), "cable": p.cable, "wifi": p.set.WiFi, "air": p.air, "address": p.address(), "code": code,
-		"psions": psions, "here": here, "accounts": accounts, "web": p.set.Web, "internet": p.set.Internet, "browser": program != "", "phone": p.phone != nil, "usb": usb, "stay": p.set.Stay, "saves": p.saves, "version": version}, nil)
+		"psions": psions, "here": here, "accounts": accounts, "web": p.set.Web, "internet": p.set.Internet, "browser": program != "", "phone": p.phone != nil, "usb": usb, "stay": p.set.Stay, "saves": strings.TrimPrefix(p.saves, "/storage/emulated/0/"), "version": version}, nil)
 }
 
 func (p *Page) put(w http.ResponseWriter, r *http.Request) {

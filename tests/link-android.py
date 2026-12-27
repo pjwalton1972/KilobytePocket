@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pete Walton
-"""Link's Android app, in Android's emulator, with an emulated Psion that joins it by WiFi: link-android.py APK PSION MAKECARD.
+"""Link's Android app, in Android's emulator, with an emulated Psion that joins it by WiFi: link-android.py APK PSION MAKECARD WORLD.
 Pictures of what happens go in shots/. An emulator has nowhere to plug the USB adapter in, so the cable isn't tried."""
 import http.server, os, random, re, subprocess, sys, tempfile, threading, time, xml.etree.ElementTree as xml
-apk, psion, makecard = (os.path.abspath(a) for a in sys.argv[1:4])
+apk, psion, makecard, world = (os.path.abspath(a) for a in sys.argv[1:5])
 assets = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets')
 shots = os.path.abspath('shots'); os.makedirs(shots, exist_ok=True)
 os.chdir(tempfile.mkdtemp())
@@ -45,6 +45,8 @@ h = http.server.ThreadingHTTPServer(('0.0.0.0', 0), Page)
 threading.Thread(target=h.serve_forever, daemon=True).start()
 
 try:
+    adb('push', world, '/data/local/tmp/world')
+    print(adb('shell', 'cd /data/local/tmp && chmod 755 world && POCKET_WORLD=yes TMPDIR=/data/local/tmp ./world -test.v').decode())
     adb('install', '-r', apk)
     adb('shell', 'pm', 'grant', P, 'android.permission.POST_NOTIFICATIONS')
     adb('shell', 'am', 'start', '-W', '-n', f'{P}/.LinkActivity')
@@ -74,11 +76,21 @@ try:
     assert any(s[0] == '/p.svg' for s in Page.seen) and any(s[0] == '/words.txt' for s in Page.seen)
     b = open('b.ppm', 'rb').read()[15:]
     assert sum(x < 64 for x in b) > 90000, 'the picture never came'
+    # with the phone's screen off, and one from the real internet
+    adb('shell', 'input', 'keyevent', 'KEYCODE_SLEEP'); time.sleep(3)
+    print(adb('shell', 'dumpsys', 'power').decode().split('mWakefulness=')[1][:12])
+    Page.seen.clear()
+    p = run('tap', '200', '150', 'run', '60', 'type', f'{at}/dark\n', 'run', '3500', 'ppm', 'e.ppm', 'key', '0x26', 'run', '60', 'type', 'example.com\n', 'run', '3000', 'ppm', 'f.ppm', 'key', '0x26', 'run', '60')
+    assert p.wait(400) == 0
+    adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'); adb('shell', 'wm', 'dismiss-keyguard'); time.sleep(3)
+    assert any(s[0] == '/dark' for s in Page.seen)
+    assert sum(x < 64 for x in open('e.ppm', 'rb').read()[15:]) > 90000, 'the picture never came with the screen off'
     adb('shell', 'cmd', 'statusbar', 'expand-notifications'); time.sleep(2); shot('9-notification'); adb('shell', 'cmd', 'statusbar', 'collapse')
     tap('^Settings$'); tap('^Quit$'); time.sleep(4)
-    assert P not in adb('shell', 'ps', '-A').decode(), 'it is still running'
+    l = adb('shell', 'ps', '-A', '-o', 'NAME').decode()
+    assert 'libpocketlink' not in l and P + ':pages' not in l and 'LinkService' not in adb('shell', 'dumpsys', 'activity', 'services', P).decode(), 'it is still running'
 finally:
-    for n in 'abcd':
+    for n in 'abcdef':
         if os.path.exists(n + '.ppm'): subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', n + '.ppm', f'{shots}/psion-{n}.png'])
     with open(shots + '/logcat.txt', 'wb') as f: f.write(adb('logcat', '-d'))
 l = open(shots + '/logcat.txt', errors='replace').read()
