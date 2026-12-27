@@ -70,12 +70,38 @@ def tidy(s, most):
     return s if len(s) <= most else s[:most].rstrip(' ,.') + '\u2026'
 
 
-def understood(with_, b, inside=None):
+LITTLE = re.compile(r'(an?|and|are|as|at|be|by|can|do|does|for|from|how|in|is|it|my|not|of|on|or|the|to|was|what|when|where|which|who|why|will|with|you|your|.)$')
+
+
+def nonsense(words, l):
+    """Some search engines send any old thing to whoever they take for a robot, as Bing does now and then: most of what one alone
+    has found doesn't have any of the words. What's left without that, and whose it was. l is SearXNG's own results."""
+    matter = [w[:-1] if len(w) > 4 and w.endswith('s') else w for w in re.findall(r'[^\W_]+', words.lower()) if not LITTLE.match(w)]
+    alone, off, beside = {}, {}, []
+    whose = lambda r: r.get('engines') or [r.get('engine') or '']
+    for r in l:
+        text = f"{r.get('title')} {r.get('url')} {r.get('content')}".lower()
+        each = set(re.findall(r'[^\W_]+', text))
+        beside.append(not any(w in text if len(w) >= 4 or re.search(r'\d', w) else w in each for w in matter))
+        if len(whose(r)) == 1:
+            alone[whose(r)[0]] = alone.get(whose(r)[0], 0) + 1
+            off[whose(r)[0]] = off.get(whose(r)[0], 0) + beside[-1]
+    if all(beside):                          # it may be spelt wrong, and they've all seen what was meant
+        return l, []
+    bad = [x for x, n in off.items() if n >= 3 and n * 2 > alone[x]]
+    return [r for r, b in zip(l, beside) if not (b and len(whose(r)) == 1 and whose(r)[0] in bad)], bad
+
+
+def understood(with_, words, b, inside=None):
     try:
         a = json.loads(b)
         if with_ == 'searxng' and inside is not None:
             inside.clear()
             inside.update({str(u[0]): tidy(u[1], 80) for u in a.get('unresponsive_engines') or [] if len(u) > 1})
+        if with_ == 'searxng':
+            a['results'], bad = nonsense(words, a['results'])
+            if inside is not None:
+                inside.update({x: 'sent things that had nothing to do with what was asked, and they were left out' for x in bad})
         l = a['web']['results'] if with_ == 'brave' and 'web' in a else [] if with_ == 'brave' else a['results'][:20] if with_ in ('marginalia', 'searxng') else a['pages'] if with_ == 'wikipedia' else a
         out = []
         for r in l:
@@ -112,7 +138,7 @@ def ask(settings, with_, words, inside=None):
         raise Wrong('has had enough searches for now' if e.code in (402, 429) else "isn't answering") from None
     except (OSError, ValueError):
         raise Wrong("isn't answering") from None
-    return understood(with_, b, inside)
+    return understood(with_, words, b, inside)
 
 
 def try_searxng(at):

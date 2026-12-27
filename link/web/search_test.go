@@ -18,6 +18,21 @@ type noBrowser struct{ surface }
 
 func (noBrowser) open() error { return Trouble("there's no browser") }
 
+func TestNonsense(t *testing.T) {
+	l := []from{{[]string{"ddg"}, "Psion 5mx models"}, {[]string{"bing"}, "Cheap Flights to Islamabad"}, {[]string{"ddg", "bing"}, "Psion Series 5"}, {[]string{"bing"}, "Flights from Liverpool"}, {[]string{"bing"}, "Last-minute flights"},
+		{[]string{"ddg"}, "A British palmtop"}, {[]string{"bing"}, "series5mx.example"}}
+	beside, bad := nonsense("the Psion 5mx", l)
+	if len(bad) != 1 || bad[0] != "bing" || !beside[1] || !beside[3] || !beside[4] || beside[0] || beside[2] || beside[5] || beside[6] {
+		t.Error(beside, bad)
+	}
+	if beside, bad = nonsense("psoin", l); bad != nil || beside[1] {
+		t.Error("it was only spelt wrong")
+	}
+	if _, bad = nonsense("how to", l); bad != nil {
+		t.Error("there was nothing to go by")
+	}
+}
+
 func TestFinding(t *testing.T) {
 	wrong, asked := map[string]int{}, ""
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

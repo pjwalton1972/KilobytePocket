@@ -206,6 +206,7 @@ the list. Enter on one uses it for everything. Web and Email go along with that 
 * **Wikipedia and [Wiby](https://wiby.me)** together. They need nothing and know less.
 
 The same page shows how each of them did when it was last asked, and which of SearXNG's own search engines are turning it away. Any of them can be turned off there, and *Try them all now* asks them all.
+An engine that sends SearXNG things that have nothing to do with what was asked, as some do to what they take for a robot, is spotted and those are left out.
 One that doesn't answer is left alone for ten minutes. What's found is remembered for a day, in memory and not on a disk, and *Look again* at the end of it asks afresh.
 
 Files of up to 1 MB can be downloaded, to `DOWNLOAD` on the card, where DOS can run them and EPOC can find them. The server looks inside a zip, so that you can have

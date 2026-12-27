@@ -50,8 +50,6 @@ server:
   secret_key: "$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
   limiter: false
 engines:                    # besides those that it has on already
-  - name: bing
-    disabled: false
   - name: brave
     disabled: false
   - name: qwant

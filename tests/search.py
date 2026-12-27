@@ -103,5 +103,10 @@ async def main():
     except search.BadKey:
         pass
     need(search.words_in(search.for_words('wiby', WORDS)) == ('wiby', WORDS) and search.words_in('https://a.example/') is None, 'its addresses')
+    r = lambda x, *w: {'title': x, 'url': 'https://a.example/', 'content': None, 'engines': list(w)}
+    l = [r('Psion 5mx models', 'ddg'), r('Cheap Flights to Islamabad', 'bing'), r('Psion Series 5', 'ddg', 'bing'), r('Flights from Liverpool', 'bing'), r('Last-minute flights', 'bing'), r('A British palmtop', 'ddg'), r('series5mx', 'bing')]
+    left, bad = search.nonsense('the Psion 5mx', l)
+    need(bad == ['bing'] and [l.index(x) for x in left] == [0, 2, 5, 6], 'leaving out nonsense')
+    need(search.nonsense('psoin', l) == (l, []) and search.nonsense('how to', l) == (l, []), "when it's only spelt wrong")
     print('right')
 asyncio.run(main())

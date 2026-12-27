@@ -136,20 +136,23 @@ func (s Settings) ask(ctx context.Context, with, words string) (l []result, insi
 	case err != nil || a.StatusCode != 200:
 		return nil, nil, errors.New("isn't answering")
 	}
-	l, inside, err = understood(with, b)
+	l, inside, err = understood(with, words, b)
 	return l, inside, err
 }
 
 var errJSON = errors.New("isn't set to answer programs: json has to be among the formats in its settings.yml")
 var errKey = errors.New("won't have the key that it's been given")
 
-func understood(with string, b []byte) (l []result, inside map[string]string, err error) {
+func understood(with, words string, b []byte) (l []result, inside map[string]string, err error) {
 	add := func(title, to, about string) {
 		if title = tidy(title, 120); title != "" && http_.MatchString(to) {
 			l = append(l, result{title, to, tidy(about, 200)})
 		}
 	}
-	type one struct{ Title, URL, Description, Snippet, Excerpt, Key, Content string }
+	type one struct {
+		Title, URL, Description, Snippet, Excerpt, Key, Content, Engine string
+		Engines                                                         []string
+	}
 	switch with {
 	case "brave":
 		var a struct{ Web struct{ Results []one } }
@@ -169,13 +172,25 @@ func understood(with string, b []byte) (l []result, inside map[string]string, er
 			Unresponsive [][]any `json:"unresponsive_engines"`
 		}
 		err = json.Unmarshal(b, &a)
-		for _, r := range a.Results[:min(20, len(a.Results))] {
-			add(r.Title, r.URL, r.Content)
-		}
 		inside = map[string]string{}
 		for _, u := range a.Unresponsive {
 			if len(u) > 1 {
 				inside[fmt.Sprint(u[0])] = tidy(fmt.Sprint(u[1]), 80)
+			}
+		}
+		all := make([]from, len(a.Results))
+		for i, r := range a.Results {
+			if all[i] = (from{r.Engines, r.Title + " " + r.URL + " " + r.Content}); len(r.Engines) == 0 {
+				all[i].engines = []string{r.Engine}
+			}
+		}
+		beside, bad := nonsense(words, all)
+		for _, e := range bad {
+			inside[e] = "sent things that had nothing to do with what was asked, and they were left out"
+		}
+		for i, r := range a.Results {
+			if !beside[i] && len(l) < 20 {
+				add(r.Title, r.URL, r.Content)
 			}
 		}
 		if err == nil && len(l) == 0 && len(a.Unresponsive) > 0 {
@@ -204,6 +219,69 @@ func understood(with string, b []byte) (l []result, inside map[string]string, er
 		return nil, nil, errors.New("said something strange")
 	}
 	return l, inside, nil
+}
+
+type from struct {
+	engines []string
+	text    string
+}
+
+var (
+	aWord  = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	little = regexp.MustCompile(`^(an?|and|are|as|at|be|by|can|do|does|for|from|how|in|is|it|my|not|of|on|or|the|to|was|what|when|where|which|who|why|will|with|you|your|.)$`)
+)
+
+// about is whether any of the words that matter are there.
+func about(words []string, text string) bool {
+	text = strings.ToLower(text)
+	for _, w := range words {
+		if len(w) >= 4 || strings.ContainsAny(w, "0123456789") {
+			if strings.Contains(text, w) {
+				return true
+			}
+		} else if slices.Contains(aWord.FindAllString(text, -1), w) {
+			return true
+		}
+	}
+	return false
+}
+
+// nonsense finds search engines that send any old thing to whoever they take for a robot, as Bing does now and then: most of what
+// one alone has found doesn't have any of the words. beside is which results to leave out, and bad is whose they were.
+func nonsense(words string, all []from) (beside []bool, bad []string) {
+	beside = make([]bool, len(all))
+	var matter []string
+	for _, w := range aWord.FindAllString(strings.ToLower(words), -1) {
+		if !little.MatchString(w) {
+			if len(w) > 4 {
+				w = strings.TrimSuffix(w, "s")
+			}
+			matter = append(matter, w)
+		}
+	}
+	good, alone, off := 0, map[string]int{}, map[string]int{}
+	for i, r := range all {
+		if beside[i] = !about(matter, r.text); !beside[i] {
+			good++
+		}
+		if len(r.engines) == 1 {
+			if alone[r.engines[0]]++; beside[i] {
+				off[r.engines[0]]++
+			}
+		}
+	}
+	if good == 0 { // it may be spelt wrong, and they've all seen what was meant
+		return make([]bool, len(all)), nil
+	}
+	for e, n := range off {
+		if n >= 3 && n*2 > alone[e] {
+			bad = append(bad, e)
+		}
+	}
+	for i, r := range all {
+		beside[i] = beside[i] && len(r.engines) == 1 && slices.Contains(bad, r.engines[0])
+	}
+	return beside, bad
 }
 
 // TryBrave says what's wrong with a key, if Brave won't have it. If Brave can't be reached, there's no telling.
