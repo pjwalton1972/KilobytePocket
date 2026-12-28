@@ -201,11 +201,11 @@ There's no cassette, joystick, printer, second processor or sideways RAM, and a 
 | Whose | Files | What comes with it |
 |---|---|---|
 | Infocom | `.z1` to `.z5`, `.z7`, `.z8`, `.dat`, Blorbs | **Zork I, II and III**, as Microsoft has put them under the MIT licence. The [Interactive Fiction Archive](https://ifarchive.org) has hundreds of newer games that are free |
-| Level 9 | `.dat`, or whatever has one inside, and for the pictures a `.pic` with the same name, or the same but for its number | **14 games**, as Level 9 has put them under the Apache licence, from *Colossal Adventure* to *Scapeghost*. Its licence doesn't mention their pictures, so those aren't here. The two *Adrian Mole* games are left out, as Adrian Mole is somebody else's |
+| Level 9 | `.dat`, or whatever has one inside, and for the pictures a `.pic` with the same name, or the same but for its number | **14 games**, as Level 9 has put them under the Apache licence, from *Colossal Adventure* to *Scapeghost*. Their pictures are here too, some from the Amiga's disks. The licence is for "text and code" and doesn't name pictures, so if they're yours and you'd rather they weren't here, say so and they'll go. The two *Adrian Mole* games are left out, as Adrian Mole is somebody else's |
 | Scott Adams | `.dat`, as ScottFree has them | None: they're free to download, but not ours to give out |
 | Magnetic Scrolls | `.mag`, and for the pictures the `.gfx` with the same name beside it | None. Wonderland's `.hnt` gives it its hints |
 
-* **Pictures** go beside the words, in four greys. The menu hides them. Wonderland's don't move. Level 9's `.pic` is either the `PICTURE.DAT` that came with one of their games with drawings, or their paintings in one file: `KP9P`, how many there are, for each its number and where it is and how long (1, 4 and 4 bytes), and then each `.SQU` as it was on their disks for the Atari ST.
+* **Pictures** go beside the words, in four greys. The menu hides them. Wonderland's don't move. Level 9's `.pic` is either the `PICTURE.DAT` that came with one of their games with drawings, or their paintings in one file: `KP9P`, how many there are, for each its number and where it is and how long (1, 4 and 4 bytes), and then each as a `.SQU`, as Level 9 kept them for the Atari ST. Those from the Amiga have had their 32 colours made into 16 greys.
 
 * **Tap a word** anywhere in the text and it's added to what you're typing. Up and Down bring back what was typed before.
 * **Take back the last move**, on the menu, works in any of them, even the ones from before there was such a thing.
