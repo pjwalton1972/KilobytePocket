@@ -8,10 +8,10 @@
 
 namespace {
 FILE* f;
-// Level 9's that were only words, before there were pictures for them. It's their size that says so.
+// Level 9's that were only words, before there were pictures for them. It's their size that says so. The last was one of the mended ones.
 const struct { const char* name; uint32_t size; } OLD[] = {
     {"INGRID1.DAT", 48893}, {"INGRID2.DAT", 48474}, {"INGRID3.DAT", 48974}, {"LANCELT1.DAT", 46284}, {"LANCELT2.DAT", 46892}, {"LANCELT3.DAT", 46853}, {"SCAPEGH1.DAT", 46614}, {"SCAPEGH2.DAT", 38851},
-    {"SCAPEGH3.DAT", 46609}, {"TIMEMAG1.DAT", 45974}, {"TIMEMAG2.DAT", 42203}, {"TIMEMAG3.DAT", 47288}, {"GNOME1.DAT", 44356}, {"GNOME2.DAT", 42808}, {"GNOME3.DAT", 43459}};
+    {"SCAPEGH3.DAT", 46609}, {"TIMEMAG1.DAT", 45974}, {"TIMEMAG2.DAT", 42203}, {"TIMEMAG3.DAT", 47288}, {"GNOME1.DAT", 44356}, {"GNOME2.DAT", 42808}, {"GNOME3.DAT", 43459}, {"GNOME3.DAT", 43588}};
 bool sector(uint32_t n, uint8_t* p, bool write) { return !fseeko(f, off_t(n) * 512, SEEK_SET) && (write ? fwrite(p, 1, 512, f) : fread(p, 1, 512, f)) == 512; }
 }
 

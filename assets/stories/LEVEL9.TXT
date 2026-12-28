@@ -14,7 +14,8 @@ All are the editions that can have pictures. Their pictures aren't here, as
 the licence below doesn't mention them.
 
 GNOME1-3 have been changed: every copy of those had some damage, and each has
-been put together from what was whole in several.
+been put together from what was whole in several. They've since been
+checked against a whole copy of the game as it was sold.
 
 ------------------------------------------------------------------------
 
