@@ -7,6 +7,7 @@
 #include "../../../../core/lx200.h"
 #include "../../../../core/modem.h"
 #include "../../../../core/psion5mx.h"
+#include "../../../../pocket5mx/bring.h"
 #include <aaudio/AAudio.h>
 #include <algorithm>
 #include <android/native_window_jni.h>
@@ -524,6 +525,20 @@ JNI(jboolean, makePocketCard)(JNIEnv* env, jobject, jbyteArray freedos, jstring 
     std::string err;
     const Bytes d = drives::pocket(f, {{"POCKET.EXE", Bytes(1)}}, 10, err, 54);
     return !d.empty() && spit(text(env, out), d);
+}
+
+// Something new for a card that may be older than it is.
+JNI(jboolean, bringFolder)(JNIEnv* env, jobject, jstring card, jstring folder, jobjectArray names, jobjectArray files) {
+    std::vector<std::pair<std::string, std::string>> l;
+    for (jsize i = 0; i < env->GetArrayLength(names); i++) {
+        const auto name = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+        const auto data = static_cast<jbyteArray>(env->GetObjectArrayElement(files, i));
+        std::string s(size_t(env->GetArrayLength(data)), char(0));
+        env->GetByteArrayRegion(data, 0, jsize(s.size()), reinterpret_cast<jbyte*>(s.data()));
+        l.emplace_back(text(env, name), std::move(s));
+        env->DeleteLocalRef(name); env->DeleteLocalRef(data);
+    }
+    return bringFolder(text(env, card), text(env, folder), l);
 }
 
 // The reset button, or its memory cleared as well.

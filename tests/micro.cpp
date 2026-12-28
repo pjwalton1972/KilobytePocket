@@ -4,6 +4,7 @@
 // all at once, and does all sorts of strange things to its chips. Best with -fsanitize=address,undefined.
 #include "../pocket5mx/beeb/machine.h"
 #include "../pocket5mx/beeb/painter.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -53,6 +54,14 @@ int main() {
     need(says("BBC Computer 32K\n\nAcorn 1770 DFS\n\nBASIC\n\n>"), "starting");
     type("PRINT 1/3;\" \";6*7;\" \";~&BEEB\n"); run(20);
     need(says("0.333333333 42 BEEB"), "sums");
+    // The cursor's where the next letter goes: just after the > at the start of its line.
+    type("*FX9\nMODE 7\n");
+    int r = -1;
+    for (int i = 0; i < 40 && r < 0; i++) { m->field(); for (int k = 0; k < m->shown.nRows; k++) if (m->shown.rows[k].cursor != 0xFFFF) r = k; }
+    need(r >= 0, "a cursor");
+    memcpy(fresh, shown, sizeof shown);
+    painter.show(*m, shown, true);
+    { int first = 160, last = -1; const uint8_t none = shown[239 * 160]; for (int y = r * 48 / 5; y < r * 48 / 5 + 10; y++) for (int x = 4; x < 160; x++) if (shown[y * 160 + x] != none) { first = std::min(first, x); last = std::max(last, x); } need(first == 4 && last == 7, "where the cursor is"); }
     // Its clock, by its own reckoning: fifty fields to a second.
     type("T%=TIME:REPEAT UNTIL TIME>T%+100:P.\"DONE\"\n");
     run(40); need(!says("\nDONE"), "a second's too short"); run(10); need(says("\nDONE"), "a second's too long");

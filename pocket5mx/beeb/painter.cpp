@@ -188,8 +188,8 @@ void Painter::show(Machine& m, uint8_t* out, bool everything) {
             const int w = perChar(look) / 4, left = look.control & 2 ? std::max(0, (40 - r.across) / 2) * 4 : std::max(0, (LINE - r.across * w) / 2) & ~3;
             static const uint8_t BITS[4] = {0x80, 0x40, 0x20, 0x20};
             for (int c = 0; c < 4; c++) if (look.control & BITS[c]) {
-                const int x = left + (r.cursor + c) * w;
-                if (x + w > LINE) break;
+                const int x = left + (r.cursor + c - (look.control & 2 ? 1 : 0)) * w;       // teletext's letters are one behind it
+                if (x < 0 || x + w > LINE) continue;
                 for (int l = f.cursorTop; l <= f.cursorBottom && l < lines; l++) {
                     const int at = look.control & 2 ? y + l - less : y + std::min(l, lines - less - 1);
                     if (at < 0 || at >= TALL || (l > f.cursorTop && l >= lines - less && !(look.control & 2))) continue;

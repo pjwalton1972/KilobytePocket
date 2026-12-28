@@ -1,0 +1,19 @@
+! For tests/story: windows, keys, undo, timed keys and the words along the top. inform -v5 v5.inf v5.z5
+Array buf -> 100; Array par -> 100; Array out --> 40; Global score; Global turns; Global g; Global ticks;
+Object thing "thing" with name 'quit' 'menu' 'time' 'undo' 'lamp';
+[ Tick; ticks++; if (ticks >= 3) rtrue; rfalse; ];
+[ Bar; @split_window 1; @set_window 1; @set_cursor 1 1; style reverse; spaces 80; @set_cursor 1 2; print "The Test"; @set_cursor 1 60; print "Turn ", turns; style roman; @set_window 0; ];
+[ Main w k;
+ print "^^"; style bold; print "THE TEST"; style roman; print "^With ", (string) "a longer line than there's room for, so that it has to go on to another, and perhaps another after that if it's in big letters.", "^";
+ do {
+  Bar(); print "^>"; buf->0 = 80; buf->1 = 0; par->0 = 10; @aread buf par -> k; turns++; w = (par+2)-->0;
+  switch (w) {
+   'menu': @erase_window -1; @split_window 5; @set_window 1; @set_cursor 2 4; print "One"; @set_cursor 3 4; print "Two"; @set_window 0; @read_char 1 -> k; print "Key ", k, "^"; @erase_window -1;
+   'time': ticks = 0; @read_char 1 1 Tick -> k; print "Time ", k, " ", ticks, "^";
+   'undo': @save_undo -> g; print "undo ", g, "^"; if (g == 1) @restore_undo -> g;
+   'lamp': @output_stream 3 out; print "words"; @output_stream -3; print "Table ", out-->0, " ", (char) (out+2)->0, "^"; style underline; print "sloping"; style roman; style fixed; print " even"; style roman; print " é^";
+   'quit':
+   default: print "What?^";
+  }
+ } until (w == 'quit');
+ print "Goodbye.^"; @quit; ];

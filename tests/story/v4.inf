@@ -1,0 +1,8 @@
+Array buf -> 100; Array par -> 100; Global score; Global turns; Global g;
+[ show a b c; print a, " ", b, " ", c, "^"; return a+b; ];
+[ Main x k i; @split_window 1; @set_window 1; @set_cursor 1 1; print "TOP"; @set_window 0;
+ buf->0 = 60; par->0 = 10; x = 5;
+ do { print ">"; x++; @push x; @push par; @push buf; @sread sp sp; @pull i; print "stack ", i, "^"; k = par->1; print k, " words: "; for (i=0:i<k:i++) { print (par->(5+i*4)), "/", (par->(4+i*4)), "/", ((par+2)-->(i*2) ~= 0), " "; }
+ show(k, i, x); @random 100 -> g; print g, "^"; @save -> g; print "saved ", g, "^"; } until ((par+2)-->0 == 'quitting');
+ @quit; ];
+Object thing "thing" with name 'quitting' 'encyclopedia' 'lamp';

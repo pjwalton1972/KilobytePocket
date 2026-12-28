@@ -237,6 +237,9 @@ class MainActivity : Activity() {
                 check(Native.makePocketCard(assets.open("freedos.img").use { it.readBytes() }, first.path))
                 if (prefs.getString(cardKey, null) == null) prefs.edit().putString(cardKey, first.path).apply()
             }
+            // The Zorks, for Adventures. It doesn't matter if there's no room for them.
+            val stories = assets.list("stories") ?: emptyArray()
+            Native.bringFolder(first.path, "STORIES", stories, Array(stories.size) { i -> assets.open("stories/${stories[i]}").use { it.readBytes() } })
         }.isSuccess
         if (!ok) {
             panelBack = { setMachine(Machine.LX200) }

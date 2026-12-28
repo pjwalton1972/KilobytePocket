@@ -24,6 +24,8 @@ No HP, Microsoft, Lotus or Psion software is included: the Jornada and the 5mx n
 
 Terminal's encryption is Monocypher 4.0.2, copyright 2017-2023 Loup Vaillant, used under CC0-1.0 (it's offered under that or the BSD 2-Clause licence). Source: https://monocypher.org
 
+Zork I, II and III (Pocket for the 5mx), copyright 2025 Microsoft, are under the MIT licence, which is with them in assets/stories/ZORK.TXT. Sources: https://github.com/historicalsource/zork1, zork2 and zork3. Kilobyte Pocket isn't connected with Microsoft, Activision or Infocom, and Zork is a trademark of its owner.
+
 BBC Micro ROMs (Pocket for the 5mx)
 OS 1.20, BASIC II and DFS 2.26: (C) Acorn Computers. The teletext letters
 (SAA5050): (C) Mullard / Philips. These aren't open source and aren't covered

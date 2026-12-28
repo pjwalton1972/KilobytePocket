@@ -16,6 +16,7 @@
 #include "../pocket5mx/pascal/runtime.h"
 #include "../pocket5mx/sheet.h"
 #include "../pocket5mx/sums.h"
+#include "../pocket5mx/tales.h"
 #include "../pocket5mx/term.h"
 #include "../pocket5mx/ui.h"
 #include "../pocket5mx/web.h"
@@ -104,6 +105,7 @@ int main(int argc, char** argv) {
     card.write("PASCAL", "one.pas", "program One;\r\nuses Two;\r\n{ a comment\r\n  that goes on }\r\nvar i: Integer;\r\nbegin\r\n  for i := 1 to 10 do\r\n    WriteLn(Twice(i), '\x9C')\r\nend.\r\n", 0);
     card.write("PASCAL", "two.pas", "unit Two;\ninterface\nfunction Twice(n: Integer): Integer;\nimplementation\nfunction Twice;\nbegin Twice := n * 2 end;\nend.\n", 0);
     { std::string d(4096, char(0)); d[262] = 3; d[263] = 0x20; card.makeFolder("BEEB", 0); card.write("BEEB", "a.ssd", d, 0); card.write("BEEB", "_SETUP", "A.SSD\tZ X : /\nB.SSD\tnonsense\n", 0); }
+    if (const char* p = getenv("STORY")) { std::ifstream i(p, std::ios::binary); card.makeFolder("STORIES", 0); card.write("STORIES", "A.Z3", std::string(std::istreambuf_iterator<char>(i), {}), 0); if (const char* q = getenv("STORY2")) { std::ifstream j(q, std::ios::binary); card.write("STORIES", "B.Z5", std::string(std::istreambuf_iterator<char>(j), {}), 0); } }
     Linked::own = Linked::files = &card;
     if (argc < 4 || atoi(argv[3]) & 1) { Linked l; l.load(); if (l.all.size() != 1 || !l.use(Linked::WEB) || l.use(Linked::MAIL)->server() != "10.0.0.1" || l.use(Linked::WEB)->pass.key != pretend::knows.key) { puts("the web server that there was isn't among the connections"); return 1; } }
     DiaryFile dates(card);
@@ -117,7 +119,7 @@ int main(int argc, char** argv) {
             alarms::plan(dates.diary);
             (void)dates.coming();
             int go = 0;
-            switch (visits % 14) { case 13: go = micro(card); break; case 12: go = pascalHere(card); break; case 11: if (!(go = connections(Linked::For(visits / 14 % 3)))) go = ui::GO_HOME; break; case 8: case 9: go = mail(card); break; case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; case 6: go = words(card); break; case 7: go = sheet(card); break; case 5: go = terminal(card); break; default: go = buttons(); }
+            switch (visits % 15) { case 14: go = tales(card); break; case 13: go = micro(card); break; case 12: go = pascalHere(card); break; case 11: if (!(go = connections(Linked::For(visits / 15 % 3)))) go = ui::GO_HOME; break; case 8: case 9: go = mail(card); break; case 0: go = diary(dates); break; case 1: go = notes(card); break; case 2: go = contacts(card); break; case 3: go = sums(); break; case 4: go = web(card); break; case 6: go = words(card); break; case 7: go = sheet(card); break; case 5: go = terminal(card); break; default: go = buttons(); }
             if (!ui::isGo(go)) { puts("it doesn't say where to go"); return 1; }
         }
     } catch (Over) {}

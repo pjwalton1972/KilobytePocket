@@ -110,13 +110,18 @@ set(BEEB pocket5mx/beeb/machine.cpp pocket5mx/beeb/painter.cpp pocket5mx/beeb/cp
 set_source_files_properties(pocket5mx/beeb/roms.S PROPERTIES COMPILE_OPTIONS "-Wa,-I${CMAKE_SOURCE_DIR}/pocket5mx/beeb")
 add_executable(micro tests/micro.cpp ${BEEB})
 add_test(NAME micro COMMAND micro)
-add_executable(apps tests/apps.cpp pocket5mx/micro.cpp ${BEEB} pocket5mx/pascal.cpp pocket5mx/pascal/compiler.cpp pocket5mx/pascal/canvas.cpp pocket5mx/code.cpp pocket5mx/menus.cpp pocket5mx/telnet.cpp pocket5mx/mail.cpp pocket5mx/post.cpp pocket5mx/editor.cpp pocket5mx/download.cpp pocket5mx/sheetpages.cpp pocket5mx/graph.cpp pocket5mx/lock.cpp pocket5mx/passwords.cpp pocket5mx/outlines.cpp pocket5mx/spell.cpp pocket5mx/picture.cpp pocket5mx/pages.cpp pocket5mx/preview.cpp pocket5mx/forms.cpp pocket5mx/sheet.cpp pocket5mx/book.cpp pocket5mx/bookfile.cpp pocket5mx/graphfile.cpp pocket5mx/words.cpp pocket5mx/files.cpp pocket5mx/document.cpp pocket5mx/secrets.cpp pocket5mx/tunnel.cpp pocket5mx/term.cpp pocket5mx/screen.cpp ${SSH} pocket5mx/linked.cpp pocket5mx/connections.cpp pocket5mx/web.cpp pocket5mx/link.cpp pocket5mx/zip.cpp pocket5mx/call.cpp pocket5mx/page.cpp pocket5mx/notes.cpp pocket5mx/diary.cpp pocket5mx/contacts.cpp pocket5mx/vcard.cpp pocket5mx/sums.cpp pocket5mx/work.cpp pocket5mx/buttons.cpp pocket5mx/ui.cpp pocket5mx/fat.cpp pocket5mx/calendar.cpp pocket5mx/alarms.cpp)
+set(STORY pocket5mx/story/story.cpp pocket5mx/story/zmachine.cpp)
+add_executable(story tests/story.cpp ${STORY})
+add_test(NAME story COMMAND story ${CMAKE_SOURCE_DIR}/assets/stories/ZORK1.Z3 ${CMAKE_SOURCE_DIR}/tests/story/v4.z4 ${CMAKE_SOURCE_DIR}/tests/story/v5.z5)
+add_executable(bring tests/bring.cpp pocket5mx/bring.cpp pocket5mx/disks.cpp pocket5mx/fat.cpp)
+add_test(NAME bring COMMAND bring card16.img cards.img)
+add_executable(apps tests/apps.cpp pocket5mx/tales.cpp ${STORY} pocket5mx/micro.cpp ${BEEB} pocket5mx/pascal.cpp pocket5mx/pascal/compiler.cpp pocket5mx/pascal/canvas.cpp pocket5mx/code.cpp pocket5mx/menus.cpp pocket5mx/telnet.cpp pocket5mx/mail.cpp pocket5mx/post.cpp pocket5mx/editor.cpp pocket5mx/download.cpp pocket5mx/sheetpages.cpp pocket5mx/graph.cpp pocket5mx/lock.cpp pocket5mx/passwords.cpp pocket5mx/outlines.cpp pocket5mx/spell.cpp pocket5mx/picture.cpp pocket5mx/pages.cpp pocket5mx/preview.cpp pocket5mx/forms.cpp pocket5mx/sheet.cpp pocket5mx/book.cpp pocket5mx/bookfile.cpp pocket5mx/graphfile.cpp pocket5mx/words.cpp pocket5mx/files.cpp pocket5mx/document.cpp pocket5mx/secrets.cpp pocket5mx/tunnel.cpp pocket5mx/term.cpp pocket5mx/screen.cpp ${SSH} pocket5mx/linked.cpp pocket5mx/connections.cpp pocket5mx/web.cpp pocket5mx/link.cpp pocket5mx/zip.cpp pocket5mx/call.cpp pocket5mx/page.cpp pocket5mx/notes.cpp pocket5mx/diary.cpp pocket5mx/contacts.cpp pocket5mx/vcard.cpp pocket5mx/sums.cpp pocket5mx/work.cpp pocket5mx/buttons.cpp pocket5mx/ui.cpp pocket5mx/fat.cpp pocket5mx/calendar.cpp pocket5mx/alarms.cpp)
 add_test(NAME apps COMMAND apps card16.img 40000)
 add_executable(code tests/code.cpp pocket5mx/code.cpp pocket5mx/screen.cpp pocket5mx/ui.cpp pocket5mx/calendar.cpp pocket5mx/alarms.cpp)
 add_test(NAME code COMMAND code)
 add_executable(canvas tests/canvas.cpp pocket5mx/pascal/canvas.cpp)
 add_test(NAME canvas COMMAND canvas)
-set_tests_properties(apps PROPERTIES ENVIRONMENT PAGES=pages.bin)
+set_tests_properties(apps PROPERTIES ENVIRONMENT "PAGES=pages.bin;STORY=${CMAKE_SOURCE_DIR}/assets/stories/ZORK1.Z3;STORY2=${CMAKE_SOURCE_DIR}/tests/story/v5.z5")
 add_test(NAME makecard COMMAND makecard ${CMAKE_SOURCE_DIR}/assets/freedos.img ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE 16 card16.img)
 add_test(NAME fat COMMAND fat card16.img card16.out)
 add_executable(disks tests/disks.cpp pocket5mx/disks.cpp pocket5mx/fat.cpp)
@@ -134,6 +139,13 @@ add_test(NAME basic COMMAND psion - image card16.img run 100 clock 1798222000 st
 add_test(NAME pascalapp COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 500 230 run 20 tap 360 40 run 60 type "\n" run 60 chord 0x46 0x44 run 5
     type "program Six; var t: Text; i: Integer; begin i := 6; Assign(t, 'R.TXT'); Rewrite(t); WriteLn(t, 'It is number ', i * 7); Close(t) end." run 400 chord 0x46 0x22 run 200 files)
 set_tests_properties(pascalapp PROPERTIES PASS_REGULAR_EXPRESSION "17  PASCAL/R.TXT")
+# An adventure: somewhere in it, and there again after leaving.
+add_test(NAME talesapp COMMAND psion - image stories.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 500 230 run 20 tap 510 110 run 60 key 0x71 key 0x73 run 10 key 0x73 run 5 type "z" run 10 type "\n" run 100 type " " run 30
+    type "open mailbox\nread leaflet\n" run 150 key 0x36 run 10 type "h" run 5 type "\n" run 60 files)
+set_tests_properties(talesapp PROPERTIES PASS_REGULAR_EXPRESSION "STORIES/ZORK..now")
+add_test(NAME makestories COMMAND makecard ${CMAKE_SOURCE_DIR}/assets/freedos.img ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE 16 stories.img STORIES=${CMAKE_SOURCE_DIR}/assets/stories/ZORK1.Z3 STORIES=${CMAKE_SOURCE_DIR}/assets/stories/ZORK2.Z3)
+set_tests_properties(makestories PROPERTIES FIXTURES_SETUP stories)
+set_tests_properties(talesapp PROPERTIES FIXTURES_REQUIRED stories)
 # The BBC Micro: a new disc for it, with something saved on that and found again.
 add_test(NAME microapp COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 tap 500 230 run 20 tap 360 110 run 60 type "\n" run 60 key 0x36 run 20 type n run 10 type "\n" run 60
     type "\n" run 60 type "\n" run 60 type "MODE 4\n10 VDU 19,1,0;0;19,0,7;0;\nSAVE \"X\"\n" run 200 type "NEW\nCH. \"X\"\n" run 200 colour 2 120 99AA88 colour 600 120 99AA88 key 0x26 run 60 key 0x36 run 20 type h run 5 type "\n" run 60 files)
@@ -151,7 +163,7 @@ add_executable(work tests/work.cpp pocket5mx/work.cpp)
 add_test(NAME sums COMMAND work)
 add_test(NAME pocket COMMAND psion - image card16.img run 100 clock 1798222000 start ${CMAKE_SOURCE_DIR}/assets/pocket5mx.img 0x20000 run 60 colour 330 5 101410 colour 470 100 99AA88 key 0x30 run 30 type "Hello" run 300 colour 2 30 101410 eject)
 set_tests_properties(makecard makecards PROPERTIES FIXTURES_SETUP card16)
-set_tests_properties(fat disks dos5mx post pocket basic pascalapp microapp PROPERTIES FIXTURES_REQUIRED card16)
+set_tests_properties(bring fat disks dos5mx post pocket basic pascalapp microapp PROPERTIES FIXTURES_REQUIRED card16)
 set_tests_properties(apps PROPERTIES FIXTURES_REQUIRED "card16;pages")
 
 # The 5mx's pretend WiFi modem.

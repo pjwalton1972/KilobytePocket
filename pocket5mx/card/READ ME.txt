@@ -1,6 +1,6 @@
 Pocket for the 5mx - notes, a diary, contacts, a calculator, a word
-processor, a spreadsheet, email, the web, a terminal, BBC BASIC, Pascal
-and DOS, for a Psion Series 5mx
+processor, a spreadsheet, email, the web, a terminal, BBC BASIC, Pascal,
+a BBC Micro, adventures and DOS, for a Psion Series 5mx
 A test version: it hasn't been tried on a real one yet.
 
 1. Copy anything you want to keep from the Psion's C: to a different card.
@@ -52,8 +52,15 @@ Sheet       A spreadsheet. Its files are Excel's (.xlsx), OpenOffice's (.ods) or
             Menu: numbers, looks, rows and columns, sorting, copying down
             Graphs: put the cursor in some numbers and tap the graph at the top
             Menu, File: see the pages, paper, and PDFs
-(BBC BASIC, Pascal, DOS and Programs are on the home screen's second page:
+(BBC BASIC, Pascal, DOS, Programs and these are on the home screen's second page:
 tap More at the bottom, or press Page Down.)
+BBC Micro   A Model B. Put discs (.ssd, .dsd) in the card's BEEB folder. The
+            menu has Break, which keys the arrows press, and new empty discs.
+            Its ROMs are Acorn's, and aren't covered by Pocket's licence
+Adventures  Zork I, II and III, and any other .z3, .z5 or .z8 file that you put
+            in the card's STORIES folder. Tap a word to use it. The menu takes
+            back a move. If your card's older than these are, copy STORIES
+            from here to it
 BBC BASIC   Acorn's BASIC V, with an ARM assembler. Type at the > as ever
             EDIT changes the program with no line numbers, Ctrl+R runs it
             SAVE, LOAD and *CAT use the card's BASIC folder. Plain text

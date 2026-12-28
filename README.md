@@ -89,7 +89,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen of two pages (tap the arrow, or go off the edge with the arrow keys),
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, **BBC BASIC**, **Pascal**, a **BBC Micro**, the **web**, a **terminal** for SSH, telnet and serial, and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, **BBC BASIC**, **Pascal**, a **BBC Micro**, **adventures**, the **web**, a **terminal** for SSH, telnet and serial, and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
 
@@ -193,6 +193,18 @@ Ctrl and a number is one of the red keys, `f0` to `f9`, Fn and the right arrow i
 
 The screen has 240 lines and the BBC has 256, so some lines share a row. Four colours or fewer are four shades, and more are made of dots. The Psion can only beep, so the loudest of the BBC's three notes is the one you hear.
 There's no cassette, joystick, printer, second processor or sideways RAM, and a protected disc needs an ordinary copy.
+
+### Adventures
+
+*Adventures* plays games that are all words, starting with everything made for Infocom's Z-machine but the four with pictures: versions 1 to 5, 7 and 8 (`.z3`, `.z5`, `.z8`, `.dat` and Blorbs).
+Put them in `STORIES` on the card. **Zork I, II and III** come with it, as Microsoft has put them under the MIT licence, and the [Interactive Fiction Archive](https://ifarchive.org) has hundreds more that are free.
+
+* **Tap a word** anywhere in the text and it's added to what you're typing. Up and Down bring back what was typed before.
+* **Take back the last move**, on the menu, works in any of them, even the ones from before there was such a thing.
+* **Leaving keeps your place**, half a command and all, and so does switching off. `SAVE` makes as many saved games as you like, and Frotz and most others can read them.
+* Page Up looks back, the magnifying glasses change the size of the letters, and `SCRIPT` puts what's said in a text file beside the story.
+
+Other kinds of adventure are meant to follow. `build/story` and `tests/story` have its tests, and it agrees with Frotz over tens of thousands of random commands.
 
 ### The web
 
@@ -338,7 +350,7 @@ when EPOC sets it up. In the emulator that works with every Series 5mx, 5mx PRO 
 | Calculator | Type a sum and press Enter: `12.50*3+20%`, `sqrt(2)`, `2 pi`, `sin 30`. Up brings one back, and `ans` is the last answer |
 | Diary | *Agenda*, printed under the screen, opens it. Type to add something: `10:30 Dentist` and `10:30-11:15 Dentist` both work. Enter opens a day or changes an entry, Ctrl+D deletes, Ctrl+T is today, and Fn with up and down is a week or a month |
 | Link | Beside *Set up*. Joins it to [Kilobyte Pocket Link](#kilobyte-pocket-link) on a computer, by the cable or by WiFi. Tab changes which |
-| Programs | Shortcuts to DOS programs, BBC discs, and programs that you've written in BASIC or Pascal. Menu adds one, and a tap or Enter runs it |
+| Programs | Shortcuts to DOS programs, BBC discs, adventures, and programs that you've written in BASIC or Pascal. Menu adds one, and a tap or Enter runs it |
 | DOS | Menu and a number: F1 to F10. Menu and Enter: disks, floppies and other kinds of DOS. Menu and Esc: home |
 
 `pocket5mx/build.sh OUT` makes it all (with `arm-none-eabi-g++`), in `OUT.files`; add `app` to put it in the app as well. `build/psion - image CARD.img run 100

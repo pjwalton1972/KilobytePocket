@@ -20,6 +20,8 @@ object Native {
     /** False if that isn't its ROM. It carries on from what's in [state], and saves to it. */
     external fun openWhole(kind: Int, rom: String, settings: String, state: String): Boolean
     external fun makePocketCard(freedos: ByteArray, out: String): Boolean
+    /** Puts a folder on a card file, unless it has one called that. */
+    external fun bringFolder(card: String, folder: String, names: Array<String>, files: Array<ByteArray>): Boolean
     /** Its reset button, or its memory cleared as well. */
     external fun restartWhole(clear: Boolean)
     /** One of the computer's own key codes. [key] takes a PC's, whichever computer it is. */
