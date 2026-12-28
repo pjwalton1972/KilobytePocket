@@ -97,7 +97,7 @@ adb shell settings put system user_rotation 0
 adb shell cmd window user-rotation lock 0 || adb shell wm set-user-rotation lock 0 || true
 sleep 3
 # our own system for the 5mx, which needs no ROM: a note, which has to reach the card
-press BACK; press DPAD_DOWN ENTER; press DPAD_DOWN ENTER; sleep 8; shot 23-pocket
+press BACK; press DPAD_DOWN ENTER; press DPAD_DOWN ENTER; sleep 8; shot 23-psiren
 adb shell input keyevent KEYCODE_ENTER; sleep 2
 adb shell input text "Hello"; adb shell input keyevent KEYCODE_ENTER; adb shell input text "from%sAndroid"; sleep 20; shot 24-notes
 adb shell input keyevent KEYCODE_ESCAPE; sleep 1; adb shell input keyevent KEYCODE_ESCAPE; sleep 2
@@ -107,11 +107,17 @@ adb shell input keyevent KEYCODE_ESCAPE; sleep 2; press C ENTER; sleep 2; press 
 adb shell input text "Mum"; adb shell input keyevent KEYCODE_ENTER; sleep 4; shot 27-contacts
 adb shell input keyevent KEYCODE_ESCAPE; sleep 2; shot 28-home
 press HOME; sleep 3
-adb pull "/sdcard/KilobytePocket/Pocket for the 5mx/cards/Pocket card.img" pocket.img
-grep -aq "HELLO   TXT" pocket.img
-grep -aq "SUMMARY:Dentist" pocket.img
-grep -aq "FN:Mum" pocket.img
-adb shell am start -W -n $P/.MainActivity; sleep 3
+adb pull "/sdcard/KilobytePocket/Psiren/cards/Psiren card.img" psiren.img
+grep -aq "HELLO   TXT" psiren.img
+grep -aq "SUMMARY:Dentist" psiren.img
+grep -aq "FN:Mum" psiren.img
+# as it was when that was called Pocket for the 5mx: what's in its folder is still there afterwards, with the card in
+adb shell am force-stop $P
+adb shell "cd /sdcard/KilobytePocket && mv 'Psiren/cards/Psiren card.img' 'Psiren/cards/Pocket card.img' && mv Psiren 'Pocket for the 5mx'"
+adb shell "su 0 sed -i 's/card in PSIREN/card in POCKET5MX/; s#KilobytePocket/Psiren/cards/Psiren card#KilobytePocket/Pocket for the 5mx/cards/Pocket card#; s/>PSIREN</>POCKET5MX</' /data/data/$P/shared_prefs/settings.xml" && adb shell "su 0 cat /data/data/$P/shared_prefs/settings.xml" || echo "its settings can't be changed here"
+adb shell am start -W -n $P/.MainActivity; sleep 8; shot 29-renamed
+adb shell ls "/sdcard/KilobytePocket/Psiren/cards/Psiren\\ card.img"
+if adb shell ls /sdcard/KilobytePocket | grep "Pocket for"; then exit 1; fi
 press BACK; press DPAD_DOWN ENTER; press DPAD_UP DPAD_UP DPAD_UP ENTER; sleep 6; shot 17-back-to-200lx
 adb shell pidof $P
 if adb logcat -d | grep -E "FATAL EXCEPTION|Fatal signal"; then exit 1; fi

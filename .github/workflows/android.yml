@@ -8,7 +8,7 @@ name: Android
 on:
   push:
     branches: [main]
-    paths-ignore: ['link/**', 'tests/link*', '.github/workflows/link.yml', '**.md']
+    paths-ignore: ['**.md']
   workflow_dispatch:
 permissions:
   contents: write
@@ -22,7 +22,6 @@ jobs:
       - uses: actions/checkout@v5
       - name: Core tests
         run: |
-          /usr/bin/python3 -c 'import cryptography' || sudo apt-get install -y -q python3-cryptography
           cmake -B build -DPython3_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4
           ctest --test-dir build --output-on-failure
       - uses: actions/setup-java@v4
@@ -57,13 +56,10 @@ jobs:
       - name: Publish latest release
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          sudo apt-get install -y -q gcc-arm-none-eabi binutils-arm-none-eabi zip
-          sh pocket5mx/package.sh out5mx
           title="Latest build 0.1.${{ github.run_number }} ($(git rev-parse --short HEAD))"
-          notes="Open KilobytePocket.apk on your phone or handheld to install it. It installs over the last build. Pocket-for-5mx.zip is for a real Psion Series 5mx, and says how in its READ ME. (The .txt is for Kilobyte Pocket Link, which updates one from here.)"
-          # What's there stays until each new file takes its place, so that there's always something to download. The note goes last, as it says what the zip is.
+          notes="Open KilobytePocket.apk on your phone or handheld to install it. It installs over the last build. Psiren, for a real Psion Series 5mx, is at https://github.com/pjwalton1972/Psiren"
+          # What's there stays until each new file takes its place, so that there's always something to download.
           gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$notes"
-          gh release upload latest KilobytePocket.apk out5mx/Pocket-for-5mx.zip --clobber
-          gh release upload latest out5mx/Pocket-for-5mx.txt --clobber
+          gh release upload latest KilobytePocket.apk --clobber
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null
           gh release edit latest --prerelease --title "$title" --notes "$notes"

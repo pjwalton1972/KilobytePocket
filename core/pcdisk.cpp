@@ -139,8 +139,8 @@ bool writeTree(Volume& v, Node& dir, bool root, uint8_t* rootArea, std::string& 
     }
     for (auto& k : dir.kids) {
         uint8_t attr = k->dir ? 0x10 : 0x20;
-        if (root && (k->name == "KERNEL.SYS" || k->name == "POCKET.LDD")) attr = 0x27;      // hidden, so they're not in the way
-        if (root && (k->name == "COMMAND.COM" || k->name == "POCKET.EXE")) attr = 0x21;          // DEL leaves these alone
+        if (root && (k->name == "KERNEL.SYS" || k->name == "PSIREN.LDD")) attr = 0x27;      // hidden, so they're not in the way
+        if (root && (k->name == "COMMAND.COM" || k->name == "PSIREN.EXE")) attr = 0x21;          // DEL leaves these alone
         if (!k->longName.empty()) i = size_t(longEntries(&buf[i * 32], k->longName, k->name) - buf.data()) / 32;
         dirEntry(&buf[i * 32], k->name, attr, k->cluster, k->dir ? 0 : uint32_t(k->data->size()));
         i++;
@@ -368,7 +368,7 @@ bool addPart(std::vector<uint8_t>& img, int sizeMB, const std::vector<File>& fil
 bool listFiles(const std::vector<uint8_t>& image, std::vector<File>& out, bool withData, bool longNames) {
     if (image.size() < 1024) return false;
     size_t base = 0;
-    // A hard disk: find the first FAT partition, or the last if the first is only Pocket's own (pocket5mx/disks.h)
+    // A hard disk: find the first FAT partition, or the last if the first is only Psiren's own (psiren/disks.h)
     if (image[510] == 0x55 && image[511] == 0xAA && !(image[0] == 0xEB || image[0] == 0xE9)) {
         for (int p = 0; p < 4; p++) {
             const uint8_t* e = &image[0x1BE + p * 16];

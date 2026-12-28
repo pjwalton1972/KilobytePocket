@@ -81,14 +81,14 @@ class MainActivity : Activity() {
         prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         folders = Folders(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        machine = runCatching { Machine.valueOf(prefs.getString("machine", "")!!) }.getOrDefault(Machine.LX200)
+        machine = runCatching { Machine.valueOf(prefs.getString("machine", "")!!.replace("POCKET5MX", "PSIREN")) }.getOrDefault(Machine.LX200)
         folders.machine = machine
         val tapped = { if (!keyboardShown()) { prefs.edit().putBoolean("keyboard", true).apply(); arrange() } }
         lcd = if (psion) PsionScreen(this) else LcdScreen(this, machine.shape, whole, tapped)
         keyboard = when (machine) {
             Machine.LX200 -> Lx200Keyboard(this, ::special)
             Machine.JORNADA -> JornadaKeyboard(this, ::special)
-            Machine.PSION5MX, Machine.POCKET5MX -> PsionKeyboard(this, ::special)
+            Machine.PSION5MX, Machine.PSIREN -> PsionKeyboard(this, ::special)
         }.apply { haptics = prefs.getBoolean("haptics", true) }
         panel = ListPanel(this) { panelBack() }.apply { visibility = View.GONE }
         root = object : FrameLayout(this) {
@@ -195,6 +195,7 @@ class MainActivity : Activity() {
     }
 
     private fun start() {
+        folders.renamed(prefs)
         folders.make()
         if (whole) { startWhole(); return }
         if (!Native.openInternal(folders.internal.path, assets.open("freedos.img").use { it.readBytes() })) {
@@ -212,7 +213,7 @@ class MainActivity : Activity() {
     }
 
     private fun startWhole() {
-        if (machine == Machine.POCKET5MX) { if (!pocketFiles()) return }
+        if (machine == Machine.PSIREN) { if (!psirenFiles()) return }
         else if (!folders.rom.exists()) { askForRom(); return }
         Native.setModem(prefs.getBoolean("modem", true))
         work({ Native.openWhole(machine.kind, folders.rom.path, folders.settings.path, folders.memory.path) }) { ok ->
@@ -226,15 +227,15 @@ class MainActivity : Activity() {
     }
 
     /** Our own system comes with the app, and starts with a card of its own. */
-    private fun pocketFiles(): Boolean {
+    private fun psirenFiles(): Boolean {
         val ok = runCatching {
-            val image = assets.open("pocket5mx.img").use { it.readBytes() }
+            val image = assets.open("psiren.img").use { it.readBytes() }
             if (!folders.rom.exists() || !folders.rom.readBytes().contentEquals(image)) folders.rom.writeBytes(image)
-            val first = folders.pocketCard
-            // They used to be 16 MB. Pocket offers to use what's new.
+            val first = folders.psirenCard
+            // They used to be 16 MB. Psiren offers to use what's new.
             if (first.length() in 1L..(20L shl 20)) java.io.RandomAccessFile(first, "rw").use { it.setLength(first.length() + (64L shl 20)) }
             if (!first.exists()) {
-                check(Native.makePocketCard(assets.open("freedos.img").use { it.readBytes() }, first.path))
+                check(Native.makePsirenCard(assets.open("freedos.img").use { it.readBytes() }, first.path))
                 if (prefs.getString(cardKey, null) == null) prefs.edit().putString(cardKey, first.path).apply()
             }
             // Games for Adventures, each brought once, so that one that's been deleted stays that way. It doesn't matter if there's no room for them.
@@ -408,7 +409,7 @@ class MainActivity : Activity() {
             rows += Row("Paste", "Types what you've copied in Android") { closePanel(); paste() }
             rows += Row("Reset button", "If it gets stuck. What you've saved on it is kept") { Native.restartWhole(false); closePanel() }
             val at = rows.size
-            if (machine != Machine.POCKET5MX) rows += Row("Clear its memory", "Back to how it left the shop") { askToClear(at) }
+            if (machine != Machine.PSIREN) rows += Row("Clear its memory", "Back to how it left the shop") { askToClear(at) }
             val pace = prefs.getInt("pace", 100)
             rows += Row("Speed: " + if (pace == 100) "${machine.short} (${machine.clock})" else "${pace / 100} times a ${machine.short}", "Or as near as this device can manage") {
                 val n = when (pace) { 100 -> 200; 200 -> if (psion) 400 else 100; else -> 100 }
@@ -416,7 +417,7 @@ class MainActivity : Activity() {
                 Native.setPace(n)
                 again()
             }
-            if (psion) toggle("WiFi modem", "modem", true, if (machine == Machine.POCKET5MX) "In its serial port, for Web and DOS. It uses this device's connection" else "In its serial port. Dial 777 for the internet, using this device's") { Native.setModem(prefs.getBoolean("modem", true)) }
+            if (psion) toggle("WiFi modem", "modem", true, if (machine == Machine.PSIREN) "In its serial port, for Web and DOS. It uses this device's connection" else "In its serial port. Dial 777 for the internet, using this device's") { Native.setModem(prefs.getBoolean("modem", true)) }
             if (psion) screenRow()
         } else {
             rows += Row("Restart the 200LX") { Native.reset(); closePanel() }

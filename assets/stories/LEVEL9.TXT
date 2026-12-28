@@ -11,12 +11,12 @@ https://github.com/MikeTheTechie/Level9-Public
   SCAPEGH1-3  Scapeghost
 
 The files ending in .PIC are the pictures for them. They're Level 9's too, put
-into files that Pocket can read. The drawings for JEWELS and SILICON, and the
+into files that Psiren can read. The drawings for JEWELS and SILICON, and the
 paintings for INGRID, LANCELT and SCAPEGH, are from the same place. Those for
 GNOME and KNIGHT, and most of TIMEMAG, are from the games as they were sold for
 the Amiga. The licence below is for the games' "text and code" and doesn't name
 the pictures. If they're yours and you'd rather they weren't here, please say so
-at https://github.com/pjwalton1972/KilobytePocket/issues and they'll go.
+at https://github.com/pjwalton1972/Psiren/issues and they'll go.
 
 GNOME1-3 have been changed: every copy of those had some damage, and each has
 been put together from what was whole in several. They've since been

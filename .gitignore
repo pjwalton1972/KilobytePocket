@@ -10,8 +10,6 @@ shots/
 *.img
 *.zip
 !assets/freedos.img
-!assets/pocket5mx.img
-# (the BBC Micro's are here as everyone else has them: see WHOSE THESE ARE.txt beside them)
-!pocket5mx/beeb/roms/*.rom
+!assets/psiren.img
 jniLibs/
 build-world

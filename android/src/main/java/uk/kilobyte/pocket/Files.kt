@@ -22,7 +22,7 @@ class Folders(private val context: Context) {
     /** Most take any file on a card, and bigger cards; the 200LX's are for running DOS programs. */
     private val flash get() = machine.whole
     fun card(source: File) = File(slot, source.name + if (kind(source) == Kind.IMAGE) "" else ".img")
-    val pocketCard get() = File(slot, "Pocket card.img")
+    val psirenCard get() = File(slot, "Psiren card.img")
     private val limit get() = if (flash) 200L shl 20 else 64L shl 20
 
     val rom get() = romOf(machine)
@@ -33,6 +33,20 @@ class Folders(private val context: Context) {
     val memory get() = File(home(machine), "memory.sav")
 
     fun make() { slot.mkdirs() }
+
+    /** Psiren was called Pocket for the 5mx until December 2026: its folder and its card go by the new name, and so does what's remembered about them. */
+    fun renamed(prefs: android.content.SharedPreferences) {
+        val was = File(root, "Pocket for the 5mx"); val now = home(Machine.PSIREN)
+        if (was.isDirectory && !now.exists()) was.renameTo(now)
+        val card = File(now, "cards/Pocket card.img"); val to = File(now, "cards/Psiren card.img")
+        if (card.exists() && !to.exists()) card.renameTo(to)
+        val edit = prefs.edit()
+        prefs.getString("card in POCKET5MX", null)?.let {
+            if (now.isDirectory) edit.putString("card in PSIREN", if (it == "${was.path}/cards/Pocket card.img") to.path else it.replace("${was.path}/", "${now.path}/")).remove("card in POCKET5MX")
+        }
+        if (prefs.getString("machine", null) == "POCKET5MX") edit.putString("machine", Machine.PSIREN.name)
+        edit.apply()
+    }
 
     /** Which computer's ROM it is, or a zip with one in, or null. */
     fun romFor(f: File): Machine? = if (!f.isFile) null else when (f.extension.lowercase()) {

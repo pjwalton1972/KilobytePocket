@@ -10,13 +10,13 @@ CuteMouse 2.1 beta 4, on the FreeDOS disk (GNU GPL v2 or later). Source: https:/
 
 The screen fonts from SeaVGABIOS 1.16.3 (GNU LGPL v3; fonts by Joseph Gil). Source: https://snapshot.debian.org/package/seabios/1.16.3-2/
 
-The letters in Pocket for the 5mx are drawn from IBM Plex Sans and IBM Plex Mono, copyright 2017 IBM Corp. (SIL Open Font License 1.1). Source: https://github.com/IBM/plex
+The letters in Psiren are drawn from IBM Plex Sans and IBM Plex Mono, copyright 2017 IBM Corp. (SIL Open Font License 1.1). Source: https://github.com/IBM/plex
 
 The HP Jornada 720 was written with the help of MAME's (BSD 3-clause; by Ryan Holtz) and Linux's (GNU GPL v2) descriptions of its hardware. Sources: https://github.com/mamedev/mame and https://github.com/torvalds/linux
 
 The Psion Series 5mx was written from what Ash Wolf's WindEmu (Mozilla Public License 2.0) found out about its hardware, with notes from MAME (BSD 3-clause; by Ryan Holtz and Nigel Barnes), NetBSD and the OpenPsion project. Sources: https://github.com/Treeki/WindEmu and https://github.com/mamedev/mame
 
-BBC BASIC in Pocket for the 5mx is Acorn's BBC BASIC V 1.87, copyright 1997-2001 Pace Micro Technology plc and other contributors, under the Apache License 2.0 (http://www.apache.org/licenses/LICENSE-2.0). It has been changed: it is put into the GNU assembler's form as it is built, its messages are inside it, LOAD and CHAIN also take plain text, and the part of its assembler for floating point chips is left out. Source: https://gitlab.riscosopen.org/RiscOS/Sources/Programmer/BASIC, and in pocket5mx/basic/acorn. The rest of RISC OS isn't included: what BASIC needs of it was written for this.
+BBC BASIC in Psiren is Acorn's BBC BASIC V 1.87, copyright 1997-2001 Pace Micro Technology plc and other contributors, under the Apache License 2.0 (http://www.apache.org/licenses/LICENSE-2.0). It has been changed: it is put into the GNU assembler's form as it is built, its messages are inside it, LOAD and CHAIN also take plain text, and the part of its assembler for floating point chips is left out. Source: https://gitlab.riscosopen.org/RiscOS/Sources/Programmer/BASIC, and in pocket5mx/basic/acorn. The rest of RISC OS isn't included: what BASIC needs of it was written for this.
 
 If any of these addresses stops working, ask for a copy of the source and it will be supplied, free, for at least three years after the last release that included the program.
 
@@ -24,13 +24,13 @@ No HP, Microsoft, Lotus or Psion software is included: the Jornada and the 5mx n
 
 Terminal's encryption is Monocypher 4.0.2, copyright 2017-2023 Loup Vaillant, used under CC0-1.0 (it's offered under that or the BSD 2-Clause licence). Source: https://monocypher.org
 
-Zork I, II and III (Pocket for the 5mx), copyright 2025 Microsoft, are under the MIT licence, which is with them in assets/stories/ZORK.TXT. Sources: https://github.com/historicalsource/zork1, zork2 and zork3. Kilobyte Pocket isn't connected with Microsoft, Activision or Infocom, and Zork is a trademark of its owner.
+Zork I, II and III (Psiren), copyright 2025 Microsoft, are under the MIT licence, which is with them in assets/stories/ZORK.TXT. Sources: https://github.com/historicalsource/zork1, zork2 and zork3. Kilobyte Pocket isn't connected with Microsoft, Activision or Infocom, and Zork is a trademark of its owner.
 
-Level 9's games (Pocket for the 5mx), copyright 2025 Level 9 Computing, are under the Apache License 2.0, which is with them in assets/stories/LEVEL9.TXT. They're as Level 9 has published them, but that Gnome Ranger was mended from several damaged copies, and checked against a whole one. Their pictures are Level 9's as well; the licence doesn't name them, and LEVEL9.TXT says where each came from. The rights in the games' designs are Level 9's. Source: https://github.com/MikeTheTechie/Level9-Public. What plays them is partly from Level 9's own interpreter there, and partly from the Level 9 interpreter by Glen Summers, David Kinder, Alan Staniforth, Simon Baldwin and Dieter Baron (GPL v2 or later): https://github.com/DavidKinder/Level9
+Level 9's games (Psiren), copyright 2025 Level 9 Computing, are under the Apache License 2.0, which is with them in assets/stories/LEVEL9.TXT. They're as Level 9 has published them, but that Gnome Ranger was mended from several damaged copies, and checked against a whole one. Their pictures are Level 9's as well; the licence doesn't name them, and LEVEL9.TXT says where each came from. The rights in the games' designs are Level 9's. Source: https://github.com/MikeTheTechie/Level9-Public. What plays them is partly from Level 9's own interpreter there, and partly from the Level 9 interpreter by Glen Summers, David Kinder, Alan Staniforth, Simon Baldwin and Dieter Baron (GPL v2 or later): https://github.com/DavidKinder/Level9
 
 How Scott Adams's and Magnetic Scrolls's games work was learnt from ScottFree by Alan Cox and from Magnetic by Niclas Karlsson, David Kinder, Stefan Meier and Paul David Doherty (both GPL v2 or later). None of those games are included, and Kilobyte Pocket isn't connected with anyone who made them.
 
-BBC Micro ROMs (Pocket for the 5mx)
+BBC Micro ROMs (Psiren)
 OS 1.20, BASIC II and DFS 2.26: (C) Acorn Computers. The teletext letters
 (SAA5050): (C) Mullard / Philips. These aren't open source and aren't covered
 by this project's licence. They're included for use with the emulator, as

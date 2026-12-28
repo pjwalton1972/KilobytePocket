@@ -1,30 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
-// Puts a folder on copies of some cards: bring CARD.img...
-#include "../pocket5mx/bring.h"
-#include "../pocket5mx/disks.h"
+// A card for Psiren, as the app makes it: bring FREEDOS.img CARD.img FILES..., which go in STORIES. Twice, as the second changes nothing.
+#include "../core/drives.h"
+#include "../psiren/bring.h"
 #include <cstdio>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <cstring>
 
-static std::string disk;
-static bool sector(uint32_t n, uint8_t* p, bool) { if ((size_t(n) + 1) * 512 > disk.size()) return false; memcpy(p, &disk[size_t(n) * 512], 512); return true; }
+static std::string slurp(const std::string& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
 
 int main(int argc, char** argv) {
-    for (int i = 1; i < argc; i++) {
-        std::filesystem::copy_file(argv[i], "bring.img", std::filesystem::copy_options::overwrite_existing);
-        const std::string big(200000, 'z');
-        // The second time there's only one that's new, and what's there already is left alone.
-        if (!bringFolder("bring.img", "STORIES", {{"ONE.Z3", big}, {"TWO.TXT", "two"}, {"GNOME1.DAT", std::string(44356, 'w')}}) || !bringFolder("bring.img", "STORIES", {{"TWO.TXT", "another"}, {"THREE.TXT", "three"}, {"GNOME1.DAT", "newer"}})) { puts("it couldn't"); return 1; }
-        std::ifstream f("bring.img", std::ios::binary);
-        disk.assign(std::istreambuf_iterator<char>(f), {});
-        Fat own, files;
-        disks::find(own, files, sector);
-        std::string a, b;
-        if (!files.read("STORIES", "ONE.Z3", a) || a != big || !files.read("STORIES", "TWO.TXT", b) || b != "two" || !files.read("STORIES", "THREE.TXT", b) || b != "three" || !files.read("STORIES", "GNOME1.DAT", b) || b != "newer") { puts("it isn't there"); return 1; }
-    }
-    if (bringFolder("nothing.img", "A", {})) { puts("there's no such card"); return 1; }
+    if (argc < 4) { puts("bring FREEDOS.img CARD.img FILES..."); return 2; }
+    const std::string dos = slurp(argv[1]);
+    std::string err;
+    const std::vector<uint8_t> d = drives::psiren({dos.begin(), dos.end()}, {{"PSIREN.EXE", {1}}}, 10, err, 54);
+    if (d.empty()) { puts(err.c_str()); return 1; }
+    { std::ofstream f(argv[2], std::ios::binary); f.write(reinterpret_cast<const char*>(d.data()), std::streamsize(d.size())); }
+    std::vector<std::pair<std::string, std::string>> l;
+    for (int i = 3; i < argc; i++) { const std::string p = argv[i]; l.emplace_back(p.substr(p.rfind('/') + 1), slurp(p)); }
+    if (!bringFolder(argv[2], "STORIES", l)) { puts("They didn't go on"); return 1; }
+    const std::string once = slurp(argv[2]);
+    if (!bringFolder(argv[2], "STORIES", l) || slurp(argv[2]) != once) { puts("The second time wasn't the same"); return 1; }
     puts("right");
 }

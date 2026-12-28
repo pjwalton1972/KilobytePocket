@@ -9,5 +9,3 @@ dependencyResolutionManagement {
 }
 rootProject.name = "KilobytePocket"
 include(":android")
-include(":link")
-project(":link").projectDir = file("link/android")

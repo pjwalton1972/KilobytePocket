@@ -7,7 +7,7 @@
 #include "../../../../core/lx200.h"
 #include "../../../../core/modem.h"
 #include "../../../../core/psion5mx.h"
-#include "../../../../pocket5mx/bring.h"
+#include "../../../../psiren/bring.h"
 #include <aaudio/AAudio.h>
 #include <algorithm>
 #include <android/native_window_jni.h>
@@ -38,7 +38,7 @@ static_assert(Jornada::WIDTH == 640 && Jornada::HEIGHT == 240 && Psion5mx::WIDTH
 
 // The machines that need their own ROM and keep everything in their memory.
 struct Whole {
-    enum Kind { JORNADA = 1, PSION5MX = 2, POCKET = 3 };
+    enum Kind { JORNADA = 1, PSION5MX = 2, PSIREN = 3 };
     virtual ~Whole() = default;
     virtual void frame(std::vector<int16_t>& audio) = 0;
     virtual const uint32_t* picture() const = 0;
@@ -134,7 +134,7 @@ struct PsionWhole : WholeOf<Psion5mx> {
 };
 
 // A 5mx with our own system in its memory instead of EPOC. What's saved is on its card.
-struct PocketWhole : PsionWhole {
+struct PsirenWhole : PsionWhole {
     static constexpr uint32_t AT = 0x20000;
     Bytes image;
     bool start() { return image.size() > 16 && !std::memcmp(&image[4], "KBPOCKET", 8) && m.startImage(image, AT); }
@@ -484,8 +484,8 @@ JNI(jboolean, openWhole)(JNIEnv* env, jobject, jint kind, jstring rom, jstring s
         auto m = std::make_unique<JornadaWhole>();
         if (!m->m.setRom(slurp(r), slurp(text(env, settings)))) return false;
         j = std::move(m);
-    } else if (kind == Whole::POCKET) {
-        auto m = std::make_unique<PocketWhole>();
+    } else if (kind == Whole::PSIREN) {
+        auto m = std::make_unique<PsirenWhole>();
         m->image = slurp(r);
         m->m.setClock(localTime());
         if (!m->start()) return false;
@@ -518,12 +518,12 @@ JNI(jboolean, openWhole)(JNIEnv* env, jobject, jint kind, jstring rom, jstring s
     return true;
 }
 
-// A card for the 5mx with our own system. False if there's no room.
-JNI(jboolean, makePocketCard)(JNIEnv* env, jobject, jbyteArray freedos, jstring out) {
+// A card for Psiren. False if there's no room.
+JNI(jboolean, makePsirenCard)(JNIEnv* env, jobject, jbyteArray freedos, jstring out) {
     Bytes f(size_t(env->GetArrayLength(freedos)));
     env->GetByteArrayRegion(freedos, 0, jsize(f.size()), reinterpret_cast<jbyte*>(f.data()));
     std::string err;
-    const Bytes d = drives::pocket(f, {{"POCKET.EXE", Bytes(1)}}, 10, err, 54);
+    const Bytes d = drives::psiren(f, {{"PSIREN.EXE", Bytes(1)}}, 10, err, 54);
     return !d.empty() && spit(text(env, out), d);
 }
 
