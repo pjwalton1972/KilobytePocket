@@ -17,9 +17,27 @@
 namespace {
 using namespace ui;
 constexpr const char* FOLDER = "STORIES";
-constexpr int BAR = 23, GRID = 80, CELL = 8, TALL = 12, MOST_ROWS = 19, LEFT_EDGE = 10, RIGHT_EDGE = W - 14;
+constexpr int BAR = 23, GRID = 80, CELL = 8, TALL = 12, MOST_ROWS = 19, LEFT_EDGE = 10, ROOM = 14;
 constexpr size_t MOST = 24000;                       // letters that can be looked back at
-const FileUse USE = {"Adventures", FOLDER, "Where to find some", {{".z3", "Story"}, {".z5", "Story"}, {".z8", "Story"}, {".z4", "Story"}, {".z1", "Story"}, {".z2", "Story"}, {".z7", "Story"}, {".dat", "Story"}, {".zblorb", "Story"}, {".zlb", "Story"}}, GO_STORY};
+// What a short name's short for.
+std::string titleOf(const std::string& stem) {
+    static const char* const T[][2] = {
+        {"ZORK1", "Zork I"}, {"ZORK2", "Zork II"}, {"ZORK3", "Zork III"},
+        {"JEWELS1", "Colossal Adventure"}, {"JEWELS2", "Adventure Quest"}, {"JEWELS3", "Dungeon Adventure"}, {"SILICON1", "Snowball"}, {"SILICON2", "Return to Eden"}, {"SILICON3", "The Worm in Paradise"},
+        {"TIMEMAG1", "Lords of Time"}, {"TIMEMAG2", "Red Moon"}, {"TIMEMAG3", "The Price of Magik"},
+        {"KNIGHT1", "Knight Orc"}, {"KNIGHT2", "Knight Orc, part 2"}, {"KNIGHT3", "Knight Orc, part 3"}, {"GNOME1", "Gnome Ranger"}, {"GNOME2", "Gnome Ranger, part 2"}, {"GNOME3", "Gnome Ranger, part 3"},
+        {"INGRID1", "Ingrid's Back"}, {"INGRID2", "Ingrid's Back, part 2"}, {"INGRID3", "Ingrid's Back, part 3"}, {"LANCELT1", "Lancelot"}, {"LANCELT2", "Lancelot, part 2"}, {"LANCELT3", "Lancelot, part 3"},
+        {"SCAPEGH1", "Scapeghost"}, {"SCAPEGH2", "Scapeghost, part 2"}, {"SCAPEGH3", "Scapeghost, part 3"},
+        {"ADV01", "Adventureland"}, {"ADV02", "Pirate Adventure"}, {"ADV03", "Secret Mission"}, {"ADV04", "Voodoo Castle"}, {"ADV05", "The Count"}, {"ADV06", "Strange Odyssey"}, {"ADV07", "Mystery Fun House"}, {"ADV08", "Pyramid of Doom"},
+        {"ADV09", "Ghost Town"}, {"ADV10", "Savage Island, part 1"}, {"ADV11", "Savage Island, part 2"}, {"ADV12", "The Golden Voyage"}, {"ADV13", "Sorcerer of Claymorgue Castle"}, {"ADV14A", "Return to Pirate's Isle"}, {"ADV14B", "Buckaroo Banzai"},
+        {"QUEST1", "Questprobe: The Hulk"}, {"QUEST2", "Questprobe: Spider-Man"}, {"SAMPLER1", "Adventureland sampler"},
+        {"PAWN", "The Pawn"}, {"GUILD", "The Guild of Thieves"}, {"JINXTER", "Jinxter"}, {"CORRUPT", "Corruption"}, {"FISH", "Fish!"}, {"MYTH", "Myth"}, {"WONDER", "Wonderland"}};
+    std::string s;
+    for (char c : stem) s += c >= 'a' && c <= 'z' ? char(c - 32) : c;
+    for (auto& t : T) if (s == t[0]) return t[1];
+    return stem;
+}
+const FileUse USE = {"Adventures", FOLDER, "Where to find some", {{".z3", "Story"}, {".z5", "Story"}, {".z8", "Story"}, {".z4", "Story"}, {".z1", "Story"}, {".z2", "Story"}, {".z7", "Story"}, {".dat", "Story"}, {".mag", "Story"}, {".zblorb", "Story"}, {".zlb", "Story"}}, GO_STORY, titleOf, ".now"};
 
 struct Size { const Font* font; const Font* bold; int line, up, even; };       // up: how far above its line a letter's box starts. even: which of the letters that are all as wide
 const Size SIZES[4] = {{&SMALL, nullptr, 16, -1, 0}, {&TEXT, &BOLD, 20, -2, 1}, {&BIG, nullptr, 26, -1, 2}, {&HUGE_, nullptr, 32, -3, 3}};
@@ -83,11 +101,72 @@ public:
     int rows() const override { return 24; }
     uint32_t chance() override { return hw::ticks() ^ hw::clock(); }
     void beep(int n) override { hw::beep(n == 2 ? 400 : 1000); for (const uint32_t t = hw::ticks(); hw::ticks() - t < hw::TIMER / 8;) hw::rest(); hw::beep(0); }
+    int whichPart() override { const size_t k = digit(); return k == std::string::npos ? 1 : place.name[k] - '0'; }
+    bool part(int n, std::string& f) override {
+        const size_t k = digit();
+        if (k == std::string::npos || n < 0 || n > 9) return false;
+        std::string s = place.name;
+        s[k] = char('0' + (n ? n : (s[k] - '0' + 1) % 10));
+        return card.read(place.folder, s, f);
+    }
+    bool beside(const char* end, uint32_t from, uint32_t n, std::string& to) override {
+        if (besideEnd != end) { besideEnd = end; if (!card.open(place.folder, stemOf(place.name) + end, besideFile)) besideFile = {}; }
+        to.clear();
+        if (from >= besideFile.size) return false;
+        n = std::min(n, besideFile.size - from);
+        uint8_t b[512];
+        while (n) {
+            const uint32_t at = besideFile.at(from / 512), a = from % 512, k = std::min(n, 512 - a);
+            if (!at || !card.raw(at, b, false)) return false;
+            to.append(reinterpret_cast<const char*>(b) + a, k);
+            from += k; n -= k;
+        }
+        return true;
+    }
+    // It goes down the right, in the screen's four greys, with what's lost in each dot made up for in those round it.
+    void picture(int w, int h, std::vector<uint8_t> d) override {
+        const int was = wide();
+        if (!w || !h) { shot = {}; pictureChanged(was); return; }
+        const int most = H - BAR - 14;
+        int tw = w, th = h;
+        if (tw > WIDEST) { th = th * WIDEST / tw; tw = WIDEST; }
+        if (th > most) { tw = tw * most / th; th = most; }
+        shot.w = tw = std::max(4, tw & ~3); shot.h = th = std::max(1, th);
+        shot.dots.assign(size_t(tw / 4 * th), 0);
+        std::vector<int16_t> over(size_t(tw + 2) * 2);
+        int16_t *now = over.data() + 1, *then = now + tw + 2;
+        for (int y = 0; y < th; y++) {
+            const uint8_t* p = &d[size_t(y * h / th * w)];
+            for (int i = -1; i <= tw; i++) then[i] = 0;
+            for (int x = 0; x < tw; x++) {
+                const int dark = 255 - p[tw == w ? x : x * w / tw] + now[x] / 16, v = std::clamp((dark + 42) / 85, 0, 3), e = dark - v * 85;
+                shot.dots[size_t(y * (tw / 4) + x / 4)] |= uint8_t(v << (x & 3) * 2);
+                now[x + 1] = int16_t(now[x + 1] + e * 7); then[x - 1] = int16_t(then[x - 1] + e * 3); then[x] = int16_t(then[x] + e * 5); then[x + 1] = int16_t(then[x + 1] + e);
+            }
+            std::swap(now, then);
+        }
+        pictures = true;
+        pictureChanged(was);
+    }
+    int pressed() override {
+        ui::poll();
+        ui::watch = [] { return true; };
+        int k = 0;
+        for (;;) {
+            const Event e = ui::wait();
+            if (e.kind == Event::DATA) break;
+            if (e.kind != Event::KEY || !e.key) continue;
+            if (isGo(e.key) && e.key != GO_STORY) go = e.key; else if (e.key == ENTER) k = story::K_ENTER; else if (e.key == ESC) k = story::K_ESCAPE; else if (e.key >= 32 && e.key < 127) k = e.key;
+            break;
+        }
+        ui::watch = nullptr;
+        return k;
+    }
     void transcript(uint32_t c) override { written += utf8(c); }
     bool leaving() override {                        // it's been thinking for a while
         ui::poll();
         ui::watch = [] { return true; };
-        for (;;) { const Event e = ui::wait(); if (e.kind == Event::DATA) break; if (e.kind == Event::KEY && isGo(e.key) && e.key != GO_STORY) go = e.key; if (e.kind == Event::KEY && e.key == ESC && ++escapes > 2) go = GO_HOME; }
+        while (!go) { const Event e = ui::wait(); if (e.kind == Event::DATA) break; if (e.kind == Event::KEY && isGo(e.key) && e.key != GO_STORY) go = e.key; if (e.kind == Event::KEY && e.key == ESC && ++escapes > 2) go = GO_HOME; }
         ui::watch = nullptr;
         return go;
     }
@@ -124,7 +203,19 @@ public:
             int k = e.key;
             if (k == DO_MENU) {
                 k = menuHere();
-                if (k == BACK_ONE) { all.resize(from); lay(from); at = NONE; if (turns) { turns--; endLine(); say("[Taken back]\n\n>"); } settleTop(); return story::TOOK_BACK; }
+                if (k == BACK_ONE) { all.resize(from); lay(from); at = NONE; endLine(); say(turns ? "[Taken back]\n\n>" : "[There's nothing to take back]\n\n>"); turns = std::max(0, turns - 1); settleTop(); return story::TOOK_BACK; }
+                if (k == PICTURES) { const int was = wide(); hidden = !hidden; at = NONE; if (was != wide()) wrapAgain(); show(); continue; }
+                if ((k == SAVE_IT || k == RESTORE_IT || k == START_IT) && !teller->typed()) {
+                    std::string s2;
+                    if (k == SAVE_IT) save(teller->keep());
+                    else if (k == RESTORE_IT ? restore(s2) : ask("Start again?", "Where you are now is lost, unless you've saved it.", "Start again", "Don't") == 0) {
+                        if (k == START_IT) { forget(); shot = {}; teller->afresh(); return story::ELSEWHERE; }
+                        if (teller->resume(s2)) { all.resize(from); lay(from); at = NONE; endLine(); say("[Restored]\n\n>"); settleTop(); return story::ELSEWHERE; }
+                        ask("That can't be gone back to", "It's from another game, or it's damaged.", "OK");
+                    }
+                    everything = topChanged = true; show();
+                    continue;
+                }
                 if (k == SAVE_IT || k == RESTORE_IT || k == START_IT) { f.set(k == SAVE_IT ? "save" : k == RESTORE_IT ? "restore" : "restart"); show(); return done(story::K_ENTER); }
             }
             if (look(k)) continue;
@@ -135,7 +226,7 @@ public:
             if (e.ctrl && k >= '0' && k <= '9' && ends.find(char(story::K_F1 + (k - '0' + 9) % 10)) != std::string::npos) return done(story::K_F1 + (k - '0' + 9) % 10);
             if (k == ENTER) {
                 if (f.text.find_first_not_of(' ') != std::string::npos && (said.empty() || said[0] != f.text)) { said.insert(said.begin(), f.text); if (said.size() > 20) said.pop_back(); }
-                turns++;
+                turns = std::min(turns + 1, 20);     // that's as many as they all remember
                 return done(story::K_ENTER);
             }
             if (k == UP) { if (back < int(said.size())) f.set(said[size_t(back++)]); }
@@ -220,6 +311,30 @@ private:
     bool ended = false;
     int escapes = 0, turns = 0;
 
+    struct { int w = 0, h = 0; std::vector<uint8_t> dots; } shot;                 // the picture, if there's one: four dots to a byte
+    bool pictures = false, hidden = false;           // whether it's got any, and whether they're not wanted
+    static constexpr int WIDEST = 304;
+    std::string besideEnd; Fat::Whole besideFile;
+    size_t digit() const { return place.name.find_last_of("0123456789"); }
+    // How much of the screen the words have.
+    int wide() const { return shot.w && !hidden ? W - std::max(shot.w, 256) - 10 : W; }
+    void pictureChanged(int was) { if (was != wide()) wrapAgain(); else picturesOwn = true; }
+    bool picturesOwn = false;                        // it's only that that needs drawing
+    void wrapAgain() {
+        const size_t first = seen < lines.size() ? lines[seen] : all.size();
+        back = 0; lay(0); laid = all.size();
+        seen = size_t(std::upper_bound(lines.begin(), lines.end(), first) - lines.begin()) - 1;
+        everything = topChanged = true;
+    }
+    void drawPicture() {
+        picturesOwn = false;
+        if (wide() == W) return;
+        const int x = (wide() + (W - wide() - shot.w) / 2) & ~3, y = head() + 6;
+        fill(wide(), head(), W - wide(), H - head(), 0);
+        frame(x - 1, y - 1, shot.w + 2, shot.h + 2, 3);
+        for (int j = 0; j < shot.h && y + j < H; j++) memcpy(hw::screen + (y + j) * hw::LINE + x / 4, &shot.dots[size_t(j * (shot.w / 4))], size_t(shot.w / 4));
+    }
+
     struct Cell { uint16_t c = ' '; uint8_t a = 0; };
     Cell cells[MOST_ROWS * GRID];
     int cx = 0, cy = 0, rows_ = 0, tallest = 0, now_ = 0;
@@ -264,7 +379,7 @@ private:
             if (all[i].c == '\n') { lines.push_back(uint32_t(i + 1)); x = LEFT_EDGE; space = NONE; continue; }
             const int w = advance(all[i], z);
             if (all[i].c == ' ') space = i;
-            else if (x + w > RIGHT_EDGE) { const size_t cut = space != NONE ? space + 1 : i; lines.push_back(uint32_t(cut)); i = cut; space = NONE; x = LEFT_EDGE; if (i < all.size()) i--; continue; }
+            else if (x + w > wide() - ROOM) { const size_t cut = space != NONE ? space + 1 : i; lines.push_back(uint32_t(cut)); i = cut; space = NONE; x = LEFT_EDGE; if (i < all.size()) i--; continue; }
             x += w;
         }
     }
@@ -303,8 +418,7 @@ private:
             draw();
             const char* t = "More";
             const int w = width(t, SMALL) + 16;
-            fill(W - w - 8, H - 19, w, 17, 3);
-            { fill(W - w - 8, H - 19, w, 17, 0); ui::text(W - w, H - 20, t, SMALL); invert(W - w - 8, H - 19, w, 17); }
+            fill(W - w - 8, H - 19, w, 17, 0); ui::text(W - w, H - 20, t, SMALL); invert(W - w - 8, H - 19, w, 17);
             const Event e = next_(nullptr);
             everything = true;
             limit = NONE;
@@ -362,7 +476,7 @@ private:
         const size_t a = lines[n];
         size_t b = n + 1 < lines.size() ? lines[n + 1] : all.size();
         while (b > a && all[b - 1].c == '\n') b--;
-        fill(0, y, W, z.line, 0);
+        fill(0, y, wide(), z.line, 0);
         int x = LEFT_EDGE;
         above = y; below = y + z.line;
         for (size_t i = a; i < b;) {
@@ -398,13 +512,13 @@ private:
         if (limit != NONE && begins) first = std::max(first, size_t(std::lower_bound(lines.begin(), lines.end(), begins) - lines.begin()));
         if (back) { back = std::min(back, int(first)); first -= size_t(back); }
         if (int(first) != drawnTop) { drawnTop = int(first); everything = true; }
-        if (everything) fill(0, h, W, H - h, 0);
+        if (everything) { fill(0, h, wide(), H - h, 0); drawPicture(); } else if (picturesOwn) drawPicture();
         for (int i = 0; i < f; i++) {
             const size_t n = first + size_t(i);
-            if (n >= end) { if (!everything && n <= end + 1) fill(0, h + 2 + i * z.line, W, z.line, 0); continue; }
+            if (n >= end) { if (!everything && n <= end + 1) fill(0, h + 2 + i * z.line, wide(), z.line, 0); continue; }
             if (everything || n >= dirty || n + 1 == lines.size()) drawLine(n, h + 2 + i * z.line);
         }
-        if (back) { const int tall = H - h - 4, b = std::max(12, tall * f / int(lines.size())); fill(W - 5, h + 2 + (tall - b) * int(first) / std::max(1, int(lines.size()) - f), 3, b, 2); }
+        if (back) { const int tall = H - h - 4, b = std::max(12, tall * f / int(lines.size())); fill(wide() - 5, h + 2 + (tall - b) * int(first) / std::max(1, int(lines.size()) - f), 3, b, 2); }
         everything = false;
         dirty = lines.size() ? lines.size() - 1 : 0;
     }
@@ -433,7 +547,7 @@ private:
     std::string wordAt(int px, int py) {
         const Size& z = size();
         const int row = (py - head() - 2) / z.line;
-        if (py < head() + 2 || row >= fits()) return "";
+        if (py < head() + 2 || row >= fits() || px >= wide()) return "";
         const size_t n = size_t(drawnTop + row);
         if (n >= lines.size()) return "";
         const size_t b = n + 1 < lines.size() ? lines[n + 1] : all.size();
@@ -469,10 +583,13 @@ private:
 
     // ------------------------------------------------ the menu
 
-    enum { BACK_ONE = 0x160000, SAVE_IT, RESTORE_IT, START_IT, LIST };
+    enum { BACK_ONE = 0x160000, SAVE_IT, RESTORE_IT, START_IT, LIST, PICTURES };
     int menuHere(bool typing = true) {
         static const Item I[] = {{"Take back the last move", BACK_ONE}, {"Save\u2026", SAVE_IT}, {"Restore\u2026", RESTORE_IT}, {"Start again", START_IT}, {"Bigger text", DO_BIGGER}, {"Smaller text", DO_SMALLER}, {"Paste", DO_CLIP}, {"Another story", LIST}, {"Home", GO_HOME}};
-        const int k = typing ? menu(I, 9).key : menu(I + 7, 2).key;
+        Item mine[10];
+        std::copy(I, I + 9, mine); std::copy_backward(mine + 7, mine + 9, mine + 10);
+        mine[7] = {hidden ? "Show the pictures" : "Hide the pictures", PICTURES};
+        const int k = !typing ? menu(I + 7, 2).key : pictures ? menu(mine, 10).key : menu(I, 9).key;
         return k == GO_HOME ? GO_HOME : k;
     }
     bool again() {
@@ -526,6 +643,7 @@ private:
         put2(s, uint32_t(n));
         for (size_t i = all.size() - n; i < all.size(); i++) { put2(s, all[i].c); s += char(all[i].a); }
         put2(s, begins ? uint32_t(std::min(n, all.size() - begins)) : 0xFFFF);
+        s += char(hidden);
         card.write(FOLDER, nowFile(), s, now().dos);
         keepTranscript();
     }
@@ -548,8 +666,10 @@ private:
         n = two();
         for (uint32_t i = 0; i < n && good; i++) { const uint32_t c = two(); all.push_back({uint16_t(c), uint8_t(one())}); }
         const uint32_t b = two();
+        hidden = a < s.size() && s[a];
         if (!good || !teller->resume(k)) { forget(); half.clear(); return false; }
         begins = b == 0xFFFF || b > all.size() ? 0 : all.size() - b;
+        turns = 0;
         flush();
         seen = lines.size() - 1;
         return true;
@@ -581,7 +701,7 @@ int tales(Fat& card, const char* story) {
         switch (chooseFile(card, USE, p, go, note)) {
             case Chosen::LEAVE: return go ? go : GO_HOME;
             case Chosen::FRESH:
-                ask("Stories go in STORIES on the card", "Infocom's games, as .z3, .z5 or .DAT files, and anything else made for the same machine. The Interactive Fiction Archive has hundreds that are free: ifarchive.org, under games and zcode.", "OK");
+                ask("Stories go in STORIES on the card", "Infocom's, as .z3, .z5 or .dat files. Level 9's and Scott Adams's, as .dat. Magnetic Scrolls's, as .mag, with its .gfx if you want the pictures. The Interactive Fiction Archive, ifarchive.org, has hundreds that are free.", "OK");
                 break;
             case Chosen::OPEN: { std::unique_ptr<Tale> t(new Tale(card, p)); t->play(); if (t->go) return t->go; }
         }

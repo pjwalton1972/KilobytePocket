@@ -16,14 +16,14 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         std::filesystem::copy_file(argv[i], "bring.img", std::filesystem::copy_options::overwrite_existing);
         const std::string big(200000, 'z');
-        // The second time it's there already, and what's in it is left alone.
-        if (!bringFolder("bring.img", "STORIES", {{"ONE.Z3", big}, {"TWO.TXT", "two"}}) || !bringFolder("bring.img", "STORIES", {{"TWO.TXT", "another"}})) { puts("it couldn't"); return 1; }
+        // The second time there's only one that's new, and what's there already is left alone.
+        if (!bringFolder("bring.img", "STORIES", {{"ONE.Z3", big}, {"TWO.TXT", "two"}}) || !bringFolder("bring.img", "STORIES", {{"TWO.TXT", "another"}, {"THREE.TXT", "three"}})) { puts("it couldn't"); return 1; }
         std::ifstream f("bring.img", std::ios::binary);
         disk.assign(std::istreambuf_iterator<char>(f), {});
         Fat own, files;
         disks::find(own, files, sector);
         std::string a, b;
-        if (!files.read("STORIES", "ONE.Z3", a) || a != big || !files.read("STORIES", "TWO.TXT", b) || b != "two") { puts("it isn't there"); return 1; }
+        if (!files.read("STORIES", "ONE.Z3", a) || a != big || !files.read("STORIES", "TWO.TXT", b) || b != "two" || !files.read("STORIES", "THREE.TXT", b) || b != "three") { puts("it isn't there"); return 1; }
     }
     if (bringFolder("nothing.img", "A", {})) { puts("there's no such card"); return 1; }
     puts("right");

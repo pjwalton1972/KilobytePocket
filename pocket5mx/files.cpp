@@ -42,18 +42,31 @@ std::string freshName(Fat& card, const std::string& folder, std::string words, c
 }
 
 Chosen chooseFile(Fat& card, const FileUse& use, FilePlace& place, int& go, std::string& note) {
-    struct One { FilePlace at; uint32_t when; int kind; };
+    struct One { FilePlace at; uint32_t when; int kind; std::string name; bool going; };
     std::vector<One> all;
     static int chosen; static const void* of;        // where it was, if it's the same program's
-    if (of != use.folder) { of = use.folder; chosen = 1; }         // the newest
+    bool fresh = of != use.folder;
+    if (fresh) { of = use.folder; chosen = 1; }      // the newest
+    // As it's put in order.
+    auto plain = [](const std::string& n) { std::string x; for (char c : n) x += lower(c); return x.compare(0, 4, "the ") ? x : x.substr(4); };
     int top = 0;
     auto load = [&] {
         all.clear();
         std::vector<Fat::Entry> l;
+        uint32_t newest = 0; std::string last;       // the one that was being used last
         for (const char* folder : {use.folder, ""}) {
-            if (card.list(folder, l)) for (auto& f : l) if (const int k = kindOf(use, f.name); !f.folder && k >= 0 && f.name[0] != '~') all.push_back({{folder, f.name}, f.when, k});
+            if (!card.list(folder, l)) continue;
+            for (auto& f : l) if (const int k = kindOf(use, f.name); !f.folder && k >= 0 && f.name[0] != '~') {
+                std::string n = f.name.substr(0, f.name.size() - strlen(use.kinds[size_t(k)].end));
+                if (use.called) n = use.called(n);
+                bool on = false;
+                if (use.going) { const std::string g = f.name.substr(0, f.name.rfind('.')) + use.going; for (auto& x : l) if (sameName(x.name, g)) { on = true; if (x.when >= newest) { newest = x.when; last = f.name; } } }
+                all.push_back({{folder, f.name}, f.when, k, std::move(n), on});
+            }
         }
-        std::stable_sort(all.begin(), all.end(), [](const One& a, const One& b) { return a.when > b.when; });
+        std::stable_sort(all.begin(), all.end(), [&](const One& a, const One& b) { if (!use.called) return a.when > b.when; const std::string x = plain(a.name), y = plain(b.name); return x < y; });
+        if (fresh && use.called) for (size_t i = 0; i < all.size(); i++) if (all[i].at.name == last) chosen = int(i) + 1;
+        fresh = false;
         if (!place.name.empty()) for (size_t i = 0; i < all.size(); i++) if (all[i].at.name == place.name && all[i].at.folder == place.folder) chosen = int(i) + 1;
         chosen = std::clamp(chosen, 0, int(all.size()));
     };
@@ -85,8 +98,8 @@ Chosen chooseFile(Fat& card, const FileUse& use, FilePlace& place, int& go, std:
             const One& o = all[size_t(n - 1)];
             const uint32_t d = o.when >> 16;
             const std::string when = std::to_string(d & 31) + " " + std::string(MONTHS[std::clamp(int(d >> 5 & 15) - 1, 0, 11)]).substr(0, 3) + " " + std::to_string(1980 + (d >> 9));
-            ui::text(36, y - 1, fitted(o.at.name.substr(0, o.at.name.size() - strlen(use.kinds[size_t(o.kind)].end)), 370));
-            ui::text(420, y + 1, use.kinds[size_t(o.kind)].name, SMALL, 2);
+            ui::text(36, y - 1, fitted(o.name, 370));
+            ui::text(420, y + 1, o.going ? "Going on" : use.kinds[size_t(o.kind)].name, SMALL, o.going ? 3 : 2);
             ui::text(W - 24 - width(when, SMALL), y + 1, when, SMALL, 2);
         }
         if (n == chosen) invert(6, y, W - 16, ROW);
@@ -141,7 +154,7 @@ Chosen chooseFile(Fat& card, const FileUse& use, FilePlace& place, int& go, std:
                 place = all[size_t(chosen - 1)].at;
                 return Chosen::OPEN;
             default:
-                if (e.key > ' ' && e.key < 128 && !e.ctrl) for (int i = 1; i <= n; i++) if (const int k = (chosen + i - 1) % n; lower(all[size_t(k)].at.name[0]) == lower(char(e.key))) { chosen = k + 1; break; }
+                if (e.key > ' ' && e.key < 128 && !e.ctrl) for (int i = 1; i <= n; i++) if (const int k = (chosen + i - 1) % n; (use.called ? plain(all[size_t(k)].name)[0] : lower(all[size_t(k)].name[0])) == lower(char(e.key))) { chosen = k + 1; break; }
         }
         if (was == chosen) continue;
         if (chosen < first || chosen >= first + ROWS) list(); else { row(was); row(chosen); }

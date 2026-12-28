@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
-// Adventures' Z-machine: story ZORK1.Z3 v4.z4 v5.z5. Plays a little of each, leaves and comes back in the middle, and then has a lot of damaged ones,
+// Adventures: story ZORK1.Z3 v4.z4 v5.z5 JEWELS1.DAT. Plays a little of each, leaves and comes back in the middle, and then has a lot of damaged ones,
 // which may do anything but come to harm. Best with -fsanitize=address,undefined.
 #include "../pocket5mx/story/story.h"
 #include <cstdio>
@@ -51,7 +51,7 @@ static std::string play(const std::string& file, Script& s) {
 }
 
 int main(int, char** argv) {
-    const std::string zork = slurp(argv[1]), four = slurp(argv[2]), five = slurp(argv[3]);
+    const std::string zork = slurp(argv[1]), four = slurp(argv[2]), five = slurp(argv[3]), nine = slurp(argv[4]);
     auto has = [](const std::string& s, const char* w) { need(s.find(w) != std::string::npos, w); };
     {
         Script s;
@@ -72,6 +72,44 @@ int main(int, char** argv) {
         const std::string h = play(five, s);
         for (const char* w : {"Table 5 w\nsloping even ~", "Key 120", "Time 0 3", "undo 1\nundo 2\n", "What?", "Goodbye."}) has(h, w);
     }
+    {
+        Script s;
+        s.says = {"east", "/leave", "take lamp", "/undo", "take lamp", "inventory"};
+        const std::string h = play(nine, s);
+        for (const char* w : {"Colossal Adventure", "building", "brass lamp"}) has(h, w);
+    }
+    // A small one like Scott Adams's: two rooms, a lamp and a treasure.
+    const std::string scott = R"(0 2 2 3 2 5 1 1 3 100 1 2
+150 0 0 0 0 0 8850 0
+0 0 0 0 0 0 0 0
+450 0 0 0 0 0 150 0
+"AUT" "ANY" "GO" "NOR" "RUB" "SOU" "DRO" "EAS"
+0 0 0 0 0 0 ""
+2 0 0 0 0 0 "small room"
+0 1 0 0 0 0 "*I'm in a cave"
+"" "It glows."
+"lamp/LAM/" 1 "*GOLD*/GOL/" 2 "rock" 1
+"" "" ""
+100 1 0
+)";
+    {
+        Script s;
+        s.says = {"rub lamp", "take lamp", "/undo", "take lamp", "n", "/leave", "get gold", "s", "drop gold", "score"};
+        const std::string h = play(scott, s);
+        for (const char* w : {"small room", "I'm in a cave", "GOLD"}) has(h, w);
+    }
+    // And one for Magnetic Scrolls's: it says back what's said to it. nop; nop, where each line starts; getkey; char_out(D1); and round again, until Enter.
+    std::string scrolls = "MaSc";
+    auto four4 = [&](uint32_t v) { for (int i = 24; i >= 0; i -= 8) scrolls += char(v >> i); };
+    four4(42 + 1200 + 600); four4(42); scrolls += '\0'; scrolls += '\1';
+    for (uint32_t v : {1200u, 600u, 0u, 0u, 0u, 1200u, 2u}) four4(v);
+    scrolls += std::string("\x4E\x71\x4E\x71\xA0\x00\xA0\xF3\x0C\x01\x00\x0A\x66\xF6\x60\xF2", 16); scrolls.resize(42 + 1800);
+    {
+        Script s;
+        s.says = {"first words", "/leave", "second", "/undo", "save", "third", "restore", "last"};
+        const std::string h = play(scrolls, s);
+        for (const char* w : {"first words\n", "Second\n", "Saved.", "Third\n", "Restored.", "Last\n"}) has(h, w);
+    }
     // One inside something else.
     std::string b = "FORM....IFRSZCOD", why;
     for (int i = 24; i >= 0; i -= 8) b += char(five.size() >> i);
@@ -79,10 +117,10 @@ int main(int, char** argv) {
 
     uint32_t seed = 11;
     auto rnd = [&] { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; };
-    for (int i = 0; i < 1200; i++) {
-        std::string f = i % 3 == 0 ? zork : i % 3 == 1 ? four : five;
+    for (int i = 0; i < 2400; i++) {
+        std::string f = i % 6 == 0 ? zork : i % 6 == 1 ? four : i % 6 == 2 ? five : i % 6 == 3 ? nine : i % 6 == 4 ? scott : scrolls;
         const uint32_t still = uint32_t(uint8_t(f[14])) << 8 | uint8_t(f[15]);
-        for (uint32_t k = 1 + rnd() % 60; k; k--) f[rnd() % 4 == 0 ? rnd() % 64 : rnd() % 2 ? rnd() % still : rnd() % f.size()] = char(rnd());
+        for (uint32_t k = 1 + rnd() % 60; k; k--) f[rnd() % 4 == 0 ? rnd() % 64 : still && rnd() % 2 ? rnd() % still % f.size() : rnd() % f.size()] = char(rnd());
         if (i % 50 == 0) f.resize(rnd() % f.size());
         Script s;
         s.most = 60;

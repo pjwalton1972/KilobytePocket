@@ -32,7 +32,7 @@ bool look(Fat& files, Shortcut::Kind kind, Shortcut& s) {
         if (!files.list(folder, l) && !folder.empty()) { folder = shorter = ""; up.clear(); continue; }
         std::erase_if(l, [&](const Fat::Entry& e) {
             if (e.folder) return folder.empty() && dos && e.name == "DISKS";
-            if (story) return !(ends(e.name, ".DAT") || ends(e.name, ".ZBLORB") || ends(e.name, ".ZLB") || (e.name.size() > 3 && big(e.name.substr(e.name.size() - 3, 2)) == ".Z" && e.name.back() >= '1' && e.name.back() <= '8'));
+            if (story) return !(ends(e.name, ".DAT") || ends(e.name, ".MAG") || ends(e.name, ".ZBLORB") || ends(e.name, ".ZLB") || (e.name.size() > 3 && big(e.name.substr(e.name.size() - 3, 2)) == ".Z" && e.name.back() >= '1' && e.name.back() <= '8'));
             if (micro) return !(ends(e.name, ".SSD") || ends(e.name, ".DSD"));
             if (kind == Shortcut::PASCAL) return !(ends(e.name, ".PAS") || ends(e.name, ".KPP"));
             return basic ? !(ends(e.name, ".BAS") || ends(e.name, ".TXT") || e.name.find('.') == std::string::npos) || e.name[0] == '_' : !(ends(e.name, ".EXE") || ends(e.name, ".COM") || ends(e.name, ".BAT")) || (folder.empty() && (big(e.name) == "COMMAND.COM" || big(e.name) == "AUTOEXEC.BAT"));

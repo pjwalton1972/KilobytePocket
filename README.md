@@ -196,15 +196,23 @@ There's no cassette, joystick, printer, second processor or sideways RAM, and a 
 
 ### Adventures
 
-*Adventures* plays games that are all words, starting with everything made for Infocom's Z-machine but the four with pictures: versions 1 to 5, 7 and 8 (`.z3`, `.z5`, `.z8`, `.dat` and Blorbs).
-Put them in `STORIES` on the card. **Zork I, II and III** come with it, as Microsoft has put them under the MIT licence, and the [Interactive Fiction Archive](https://ifarchive.org) has hundreds more that are free.
+*Adventures* plays the text games of four makers, and anything else made for the same systems. They go in `STORIES` on the card.
+
+| Whose | Files | What comes with it |
+|---|---|---|
+| Infocom | `.z1` to `.z5`, `.z7`, `.z8`, `.dat`, Blorbs | **Zork I, II and III**, as Microsoft has put them under the MIT licence. The [Interactive Fiction Archive](https://ifarchive.org) has hundreds of newer games that are free |
+| Level 9 | `.dat`, or whatever has one inside | **14 games**, as Level 9 has put them under the Apache licence, from *Colossal Adventure* to *Scapeghost*. No pictures. The two *Adrian Mole* games are left out, as Adrian Mole is somebody else's |
+| Scott Adams | `.dat`, as ScottFree has them | None: they're free to download, but not ours to give out |
+| Magnetic Scrolls | `.mag`, and for the pictures the `.gfx` with the same name beside it | None. Wonderland's `.hnt` gives it its hints |
+
+* **Pictures** go beside the words, in four greys. The menu hides them. Wonderland's don't move.
 
 * **Tap a word** anywhere in the text and it's added to what you're typing. Up and Down bring back what was typed before.
 * **Take back the last move**, on the menu, works in any of them, even the ones from before there was such a thing.
-* **Leaving keeps your place**, half a command and all, and so does switching off. `SAVE` makes as many saved games as you like, and Frotz and most others can read them.
+* **Leaving keeps your place**, half a command and all, and so does switching off. *Save* on the menu makes as many saved games as you like. Infocom's and Scott Adams's can be read by Frotz and ScottFree.
 * Page Up looks back, the magnifying glasses change the size of the letters, and `SCRIPT` puts what's said in a text file beside the story.
 
-Other kinds of adventure are meant to follow. `build/story` and `tests/story` have its tests, and it agrees with Frotz over tens of thousands of random commands.
+`build/story` and `tests/story` have its tests. Each kind has been played beside the interpreter that everyone uses for it, or its maker's own, with the same thousands of random commands. The oldest kind of Level 9 file is meant to work but haven't been tried.
 
 ### The web
 

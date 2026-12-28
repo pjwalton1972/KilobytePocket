@@ -8,7 +8,7 @@ class Fat;
 
 struct FileKind { const char *end, *name; };         // ".docx", "Word"
 struct FilePlace { std::string folder, name; };
-struct FileUse { const char *title, *folder, *fresh; std::vector<FileKind> kinds; int go; };       // fresh: "New document". go: its own GO_
+struct FileUse { const char *title, *folder, *fresh; std::vector<FileKind> kinds; int go; std::string (*called)(const std::string& stem) = nullptr; const char* going = nullptr; };       // fresh: "New document". go: its own GO_. called: what to show, if it's not just the name, and then they're in order of that. going: what a file that says where one had got to ends in
 
 enum class Chosen { OPEN, FRESH, LEAVE };
 Chosen chooseFile(Fat& card, const FileUse& use, FilePlace& place, int& go, std::string& note);     // note: something to say about the last one

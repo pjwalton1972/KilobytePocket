@@ -237,9 +237,12 @@ class MainActivity : Activity() {
                 check(Native.makePocketCard(assets.open("freedos.img").use { it.readBytes() }, first.path))
                 if (prefs.getString(cardKey, null) == null) prefs.edit().putString(cardKey, first.path).apply()
             }
-            // The Zorks, for Adventures. It doesn't matter if there's no room for them.
-            val stories = assets.list("stories") ?: emptyArray()
-            Native.bringFolder(first.path, "STORIES", stories, Array(stories.size) { i -> assets.open("stories/${stories[i]}").use { it.readBytes() } })
+            // Games for Adventures, each brought once, so that one that's been deleted stays that way. It doesn't matter if there's no room for them.
+            val all = assets.list("stories") ?: emptyArray()
+            val had = prefs.getStringSet("stories", null) ?: emptySet()
+            val fresh = all.filter { it !in had }.toTypedArray()
+            if (fresh.isNotEmpty() && Native.bringFolder(first.path, "STORIES", fresh, Array(fresh.size) { i -> assets.open("stories/${fresh[i]}").use { it.readBytes() } }))
+                prefs.edit().putStringSet("stories", all.toSet()).apply()
         }.isSuccess
         if (!ok) {
             panelBack = { setMachine(Machine.LX200) }

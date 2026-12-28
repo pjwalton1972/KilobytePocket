@@ -17,10 +17,12 @@ bool bringFolder(const std::string& card, const std::string& folder, const std::
     disks::find(own, part, sector);
     std::vector<Fat::Entry> l;
     bool good = part.ready() && part.list("", l);
-    if (good && std::none_of(l.begin(), l.end(), [&](const Fat::Entry& e) { return e.folder && e.name == folder; })) {
+    if (good) {
         constexpr uint32_t WHEN = uint32_t(2026 - 1980) << 25 | 12 << 21 | 28 << 16;
-        good = part.makeFolder(folder, WHEN);
-        for (auto& x : files) good = good && part.write(folder, x.first, x.second, WHEN);
+        if (std::none_of(l.begin(), l.end(), [&](const Fat::Entry& e) { return e.folder && e.name == folder; })) good = part.makeFolder(folder, WHEN);
+        l.clear();
+        good = good && part.list(folder, l);
+        for (auto& x : files) good = good && (std::any_of(l.begin(), l.end(), [&](const Fat::Entry& e) { return e.name == x.first; }) || part.write(folder, x.first, x.second, WHEN));
     }
     return fclose(f) == 0 && good;
 }
