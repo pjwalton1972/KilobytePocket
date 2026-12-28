@@ -16,7 +16,7 @@ bool ends(const std::string& s, const char* e) { const std::string b = big(s), x
 
 bool keep(Fat& own, const std::vector<Shortcut>& l) {
     std::string s;
-    for (const Shortcut& x : l) s += (x.kind == Shortcut::BASIC ? "BASIC\t" : x.kind == Shortcut::PASCAL ? "PASCAL\t" : "DOS\t") + x.name + "\t" + x.path + "\n";
+    for (const Shortcut& x : l) s += (x.kind == Shortcut::BASIC ? "BASIC\t" : x.kind == Shortcut::PASCAL ? "PASCAL\t" : x.kind == Shortcut::MICRO ? "MICRO\t" : "DOS\t") + x.name + "\t" + x.path + "\n";
     if (own.write("", LISTED, s, now().dos)) return true;
     ask("That didn't work", "The card may be full, or have come out.", "OK");
     return false;
@@ -24,14 +24,15 @@ bool keep(Fat& own, const std::vector<Shortcut>& l) {
 
 // Looks through the card for one. DOS is told the short names, as it doesn't know any others.
 bool look(Fat& files, Shortcut::Kind kind, Shortcut& s) {
-    const bool dos = kind == Shortcut::DOS, basic = kind == Shortcut::BASIC;
-    std::string folder = dos ? "" : basic ? "BASIC" : "PASCAL", shorter = folder;
+    const bool dos = kind == Shortcut::DOS, basic = kind == Shortcut::BASIC, micro = kind == Shortcut::MICRO;
+    std::string folder = dos ? "" : basic ? "BASIC" : micro ? "BEEB" : "PASCAL", shorter = folder;
     std::vector<std::pair<std::string, std::string>> up;
     for (;;) {
         std::vector<Fat::Entry> l;
         if (!files.list(folder, l) && !folder.empty()) { folder = shorter = ""; up.clear(); continue; }
         std::erase_if(l, [&](const Fat::Entry& e) {
             if (e.folder) return folder.empty() && dos && e.name == "DISKS";
+            if (micro) return !(ends(e.name, ".SSD") || ends(e.name, ".DSD"));
             if (kind == Shortcut::PASCAL) return !(ends(e.name, ".PAS") || ends(e.name, ".KPP"));
             return basic ? !(ends(e.name, ".BAS") || ends(e.name, ".TXT") || e.name.find('.') == std::string::npos) || e.name[0] == '_' : !(ends(e.name, ".EXE") || ends(e.name, ".COM") || ends(e.name, ".BAT")) || (folder.empty() && (big(e.name) == "COMMAND.COM" || big(e.name) == "AUTOEXEC.BAT"));
         });
@@ -39,8 +40,8 @@ bool look(Fat& files, Shortcut::Kind kind, Shortcut& s) {
         std::vector<std::string> names;
         if (!folder.empty()) names.push_back("Up, out of " + folder);
         for (const Fat::Entry& e : l) names.push_back(e.folder ? e.name + "\u2026" : e.name);
-        if (names.empty()) { ask("There's nothing here", basic ? "Save a program in BASIC first." : !dos ? "Save a program in Pascal first." : "Put some DOS programs on the card first.", "OK"); return false; }
-        const int n = pick(basic ? "Which BASIC program?" : !dos ? "Which Pascal program?" : "Which DOS program?", names, !folder.empty() && names.size() > 1);
+        if (names.empty()) { ask("There's nothing here", basic ? "Save a program in BASIC first." : micro ? "Put some BBC discs (.ssd or .dsd files) in BEEB on the card first." : !dos ? "Save a program in Pascal first." : "Put some DOS programs on the card first.", "OK"); return false; }
+        const int n = pick(basic ? "Which BASIC program?" : micro ? "Which BBC disc?" : !dos ? "Which Pascal program?" : "Which DOS program?", names, !folder.empty() && names.size() > 1);
         if (n < 0) return false;
         if (!folder.empty() && !n) {
             const size_t a = folder.rfind('/'), b = shorter.rfind('/');
@@ -64,14 +65,14 @@ std::vector<Shortcut> shortcuts(Fat& own) {
     own.read("", LISTED, s);
     for (size_t at = 0; at < s.size() && l.size() < MOST;) {
         const size_t e = std::min(s.find('\n', at), s.size()), a = s.find('\t', at), b = a == std::string::npos ? a : s.find('\t', a + 1);
-        if (b < e) l.push_back({s.substr(a + 1, b - a - 1), s.substr(b + 1, e - b - 1), s[at] == 'B' ? Shortcut::BASIC : s[at] == 'P' ? Shortcut::PASCAL : Shortcut::DOS});
+        if (b < e) l.push_back({s.substr(a + 1, b - a - 1), s.substr(b + 1, e - b - 1), s[at] == 'B' ? Shortcut::BASIC : s[at] == 'P' ? Shortcut::PASCAL : s[at] == 'M' ? Shortcut::MICRO : Shortcut::DOS});
         at = e + 1;
     }
     return l;
 }
 
 bool chooseProgram(Fat& own, Fat& files, Shortcut& s, int& go) {
-    enum { RUN = 1, DOS, BASIC, PASCAL, NAME, EARLIER, LATER, GONE };
+    enum { RUN = 1, DOS, BASIC, PASCAL, MICRO, NAME, EARLIER, LATER, GONE };
     std::vector<Shortcut> l = shortcuts(own);
     int top = 0;
     auto cell = [&](int k) {
@@ -79,7 +80,7 @@ bool chooseProgram(Fat& own, Fat& files, Shortcut& s, int& go) {
         fill(x, y, ACROSS, ROW, 0);
         if (k >= int(l.size())) return;
         const Shortcut& c = l[size_t(k)];
-        const char* kind = c.kind == Shortcut::BASIC ? "BASIC" : c.kind == Shortcut::PASCAL ? "Pascal" : "DOS";
+        const char* kind = c.kind == Shortcut::BASIC ? "BASIC" : c.kind == Shortcut::PASCAL ? "Pascal" : c.kind == Shortcut::MICRO ? "BBC" : "DOS";
         ui::text(x + 8, y + 2, fitted(c.name, ACROSS - 76, k == chosen ? BOLD : TEXT), k == chosen ? BOLD : TEXT);
         ui::text(x + ACROSS - 16 - width(kind, SMALL), y + 4, kind, SMALL, k == chosen ? 3 : 2);
         if (k == chosen) invert(x, y, ACROSS - 6, ROW - 2);
@@ -122,12 +123,12 @@ bool chooseProgram(Fat& own, Fat& files, Shortcut& s, int& go) {
         if (e.kind != Event::KEY || !e.key) continue;
         int k = e.key;
         if (k == DO_MENU || (k == ENTER && l.empty())) {
-            static const Item I[] = {{"Add a DOS program\u2026", DOS}, {"Add a BASIC program\u2026", BASIC}, {"Add a Pascal program\u2026", PASCAL}, {"Run it", RUN}, {"Change its name\u2026", NAME}, {"Move it up", EARLIER}, {"Move it down", LATER}, {"Take it off the list", GONE}};
-            k = menu(I, l.empty() ? 3 : 8).key;
+            static const Item I[] = {{"Add a DOS program\u2026", DOS}, {"Add a BASIC program\u2026", BASIC}, {"Add a Pascal program\u2026", PASCAL}, {"Add a BBC disc\u2026", MICRO}, {"Run it", RUN}, {"Change its name\u2026", NAME}, {"Move it up", EARLIER}, {"Move it down", LATER}, {"Take it off the list", GONE}};
+            k = menu(I, l.empty() ? 4 : 9).key;
             bool changed = false;
             switch (k) {
                 case RUN: if (run()) return true; continue;
-                case DOS: case BASIC: case PASCAL: { Shortcut x; if (l.size() < MOST && look(files, Shortcut::Kind(k - DOS), x)) { l.push_back(x); chosen = int(l.size()) - 1; changed = true; } break; }
+                case DOS: case BASIC: case PASCAL: case MICRO: { Shortcut x; if (l.size() < MOST && look(files, Shortcut::Kind(k - DOS), x)) { l.push_back(x); chosen = int(l.size()) - 1; changed = true; } break; }
                 case NAME: changed = askWords("My programs", "What to call it", l[size_t(chosen)].name); break;
                 case EARLIER: case LATER: { const int to = chosen + (k == LATER ? 1 : -1); if (to >= 0 && to < n) { std::swap(l[size_t(chosen)], l[size_t(to)]); chosen = to; changed = true; } break; }
                 case GONE: l.erase(l.begin() + chosen); changed = true; break;

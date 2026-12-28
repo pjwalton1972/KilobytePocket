@@ -1,0 +1,6 @@
+These are here so that the BBC Micro works, and they aren't covered by Kilobyte Pocket's licence.
+
+os12.rom, basic2.rom and dfs226.rom: the BBC Micro's OS 1.20, BASIC II and DFS 2.26, (C) Acorn Computers.
+teletext.rom: the letters in the SAA5050 teletext character generator, (C) Mullard / Philips, at two bits a dot.
+
+If you hold the rights to any of these and want it taken out, open an issue on the project's GitHub page and it will be.

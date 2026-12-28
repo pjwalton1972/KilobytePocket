@@ -261,6 +261,7 @@ void look() {
 }
 
 void poll() { if (hw::tick()) look(); }
+int typed(int code, bool shift, bool fn, bool ctrl) { return meaning(code, shift, fn, ctrl); }
 void active() { if (quiet < OFF_AFTER) quiet = 0; }
 
 void looked() { look(); }

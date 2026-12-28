@@ -23,3 +23,10 @@ If any of these addresses stops working, ask for a copy of the source and it wil
 No HP, Microsoft, Lotus or Psion software is included: the Jornada and the 5mx need ROMs that you supply. Kilobyte Pocket isn't connected with or endorsed by HP, Microsoft, Psion, Acorn, RISC OS Open or the BBC. HP, 200LX, Jornada, Windows, Psion and EPOC are their owners' trademarks, used here to say what is emulated.
 
 Terminal's encryption is Monocypher 4.0.2, copyright 2017-2023 Loup Vaillant, used under CC0-1.0 (it's offered under that or the BSD 2-Clause licence). Source: https://monocypher.org
+
+BBC Micro ROMs (Pocket for the 5mx)
+OS 1.20, BASIC II and DFS 2.26: (C) Acorn Computers. The teletext letters
+(SAA5050): (C) Mullard / Philips. These aren't open source and aren't covered
+by this project's licence. They're included for use with the emulator, as
+other BBC Micro emulators include them. If you hold the rights to any of them
+and want it taken out, open an issue on the project's GitHub page and it will be.

@@ -89,7 +89,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 ## Pocket for the 5mx: our own system for a real one
 
 `pocket5mx` is the other way round: a small system that runs on a bare Series 5mx, with no EPOC under it. It has a home screen of two pages (tap the arrow, or go off the edge with the arrow keys),
-**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, **BBC BASIC**, **Pascal**, the **web**, a **terminal** for SSH, telnet and serial, and **DOS**, which is the 200LX's hardware and BIOS
+**notes** (kept as ordinary text files in the card's `NOTES` folder, and saved by themselves), a **diary**, **contacts**, a **calculator**, a word processor called **Words**, a spreadsheet called **Sheet**, **email**, **BBC BASIC**, **Pascal**, a **BBC Micro**, the **web**, a **terminal** for SSH, telnet and serial, and **DOS**, which is the 200LX's hardware and BIOS
 from here with a PC processor written in ARM code, and FreeDOS. **It hasn't been tried on a real 5mx yet.** You can use it without one: choose
 *Pocket for the 5mx* in the app's computers. It needs no ROM.
 
@@ -176,6 +176,23 @@ into ARM code on the Psion itself, in under half a second for a few hundred line
   [prelude.inc](pocket5mx/pascal/prelude.inc) has what each is given.
 * **What's different**: a `Real` is 8 bytes and so is a `Double`, so files of records from a PC may not match. Sums are done in 32 bits, though an `Integer` is still 16. Pointers are 4 bytes and there's no 64 KB limit on
   anything. Arrays are checked unless there's a `{$R-}`. What's only for a PC (`asm`, `inline`, `Mem`, `Port`, `Intr`) isn't there. `POCKET` is defined, for `{$IFDEF POCKET}`.
+
+### The BBC Micro
+
+*BBC Micro* is a Model B with 32 KB, BASIC II and Acorn's 1770 disc system, and its ROMs come with Pocket. Its 6502 is written in ARM code. In the emulator, which counts the
+5mx's own clocks, Elite runs at full speed with some to spare, split screen and all. **How it does on a real one isn't known yet.**
+
+Put discs (`.ssd` and `.dsd`) in `BEEB` on the card. Choosing one starts it as Shift and Break would, and leaving keeps everything as it was for next time. The Menu key has the rest:
+
+* **What the arrows press** makes the Psion's arrows and Enter into the keys that a game wants, such as Z, X, `:` and `/`. It's remembered for each disc.
+* **Keep this moment** and **Go back to the one kept** are for the hard parts. There's one for each disc.
+* **New empty disc** makes one to save your own programs on. What's written to a disc goes on the card once the drive stops.
+* **Break**, **Black on white**, **Sound off**, and **A disc for drive 1**.
+
+Ctrl and a number is one of the red keys, `f0` to `f9`, Fn and the right arrow is Copy, and the scissors type what was last copied. The letters and symbols are where they are on the Psion.
+
+The screen has 240 lines and the BBC has 256, so some lines share a row. Four colours or fewer are four shades, and more are made of dots. The Psion can only beep, so the loudest of the BBC's three notes is the one you hear.
+There's no cassette, joystick, printer, second processor or sideways RAM, and a protected disc needs an ordinary copy.
 
 ### The web
 
@@ -321,7 +338,7 @@ when EPOC sets it up. In the emulator that works with every Series 5mx, 5mx PRO 
 | Calculator | Type a sum and press Enter: `12.50*3+20%`, `sqrt(2)`, `2 pi`, `sin 30`. Up brings one back, and `ans` is the last answer |
 | Diary | *Agenda*, printed under the screen, opens it. Type to add something: `10:30 Dentist` and `10:30-11:15 Dentist` both work. Enter opens a day or changes an entry, Ctrl+D deletes, Ctrl+T is today, and Fn with up and down is a week or a month |
 | Link | Beside *Set up*. Joins it to [Kilobyte Pocket Link](#kilobyte-pocket-link) on a computer, by the cable or by WiFi. Tab changes which |
-| Programs | Shortcuts to DOS programs, and to ones that you've written in BASIC or Pascal. Menu adds one, and a tap or Enter runs it |
+| Programs | Shortcuts to DOS programs, BBC discs, and programs that you've written in BASIC or Pascal. Menu adds one, and a tap or Enter runs it |
 | DOS | Menu and a number: F1 to F10. Menu and Enter: disks, floppies and other kinds of DOS. Menu and Esc: home |
 
 `pocket5mx/build.sh OUT` makes it all (with `arm-none-eabi-g++`), in `OUT.files`; add `app` to put it in the app as well. `build/psion - image CARD.img run 100
@@ -385,3 +402,5 @@ HP's own calls were written from their descriptions in Ralf Brown's Interrupt Li
 
 Copyright (C) 2026 Pete Walton. GNU General Public License, version 3 or later: see `LICENSE`. What's included from
 elsewhere is listed in `assets/NOTICES.txt`. There is no HP, Microsoft, Lotus or Psion software in this repository.
+
+The BBC Micro's ROMs, in `pocket5mx/beeb/roms`, aren't covered by that. OS 1.20, BASIC II and DFS 2.26 are (C) Acorn Computers, and the teletext letters are (C) Mullard / Philips. They're here so that it works, as they are with other BBC emulators.
