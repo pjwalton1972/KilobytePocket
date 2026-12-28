@@ -19,7 +19,7 @@ using beeb::Machine;
 constexpr const char *FOLDER = "BEEB", *LAST = "_LAST", *SETUP = "_SETUP";
 constexpr uint32_t FIELD = hw::TIMER / 50;
 constexpr size_t BIGGEST = 409600;
-const FileUse USE = {"BBC Micro", FOLDER, "No disc, just the BBC", {{".ssd", "Disc"}, {".dsd", "Two sides"}}, GO_MICRO};
+const FileUse USE = {"RetroBeeb Mini", FOLDER, "No disc, just the BBC", {{".ssd", "Disc"}, {".dsd", "Two sides"}}, GO_MICRO};
 
 std::string big(std::string s) { for (char& c : s) if (c >= 'a' && c <= 'z') c = char(c - 32); return s; }
 std::string stem(const std::string& s) { return s.substr(0, s.rfind('.')); }

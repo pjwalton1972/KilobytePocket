@@ -56,7 +56,7 @@ Fat card, pocketPart;                            // the part for files, and Pock
 Fat& own() { return pocketPart.ready() ? pocketPart : card; }
 DiaryFile dates(card);
 enum { NOTES, DIARY, PEOPLE, MAIL, WORDS, SHEET, WEB, TERM, SUMS, BASIC, PASCAL, PC, MINE, MICRO, STORY, ITEMS, SET_UP = ITEMS, LINK, ALL, CLOCK_PAGE = ALL, PEN_PAGE, SERVER_PAGE, BUTTONS, SPACE_PAGE, PLACES };
-const char* const NAMES[ALL] = {"Notes", "Diary", "Contacts", "Email", "Words", "Sheet", "Web", "Terminal", "Calculator", "BBC BASIC", "Pascal", "DOS", "Programs", "BBC Micro", "Adventures", "Set up", "Link"};
+const char* const NAMES[ALL] = {"Notes", "Diary", "Contacts", "Email", "Words", "Sheet", "Web", "Terminal", "Calculator", "BBC BASIC", "Pascal", "DOS", "Programs", "RetroBeeb Mini", "Adventures", "Set up", "Link"};
 constexpr int GOES[PLACES] = {GO_NOTES, GO_DIARY, GO_CONTACTS, GO_MAIL, GO_WORDS, GO_SHEET, GO_WEB, GO_TERM, GO_SUMS, GO_BASIC, GO_PASCAL, GO_DOS, GO_PROGRAMS, GO_MICRO, GO_STORY, -1, GO_LINK, GO_CLOCK, -1, -1, GO_BUTTONS, -1};
 constexpr int SIDE = 184, COLUMNS = 3, ROWS = 3, PAGE = COLUMNS * ROWS, ROW = 70, FIRST = 2, STRIP = FIRST + ROWS * ROW + 1, ACROSS = (W - SIDE - 6) / COLUMNS;
 constexpr int FIRST_YEAR = 2026, LAST_YEAR = 2079;
@@ -247,7 +247,8 @@ void item(int n) {
     size_t cut = about.size();
     while (cut && width(about.substr(0, cut), SMALL) > room) cut = about.rfind(' ', cut - 1) == std::string::npos ? 0 : about.rfind(' ', cut - 1);
     const bool two = cut && cut < about.size();
-    ui::text(x + 45, y + (two ? 1 : 9), NAMES[n], BOLD);
+    const bool wide = width(NAMES[n], BOLD) > 102;       // that's all there's room for
+    ui::text(x + 45, y + (two ? 1 : 9) + (wide ? 3 : 0), NAMES[n], wide ? SMALL : BOLD);
     ui::text(x + 45, y + (two ? 20 : 29), two ? about.substr(0, cut) : fitted(about, room, SMALL), SMALL, n == chosen ? 3 : 2);
     if (two) ui::text(x + 45, y + 36, fitted(about.substr(cut + 1), room, SMALL), SMALL, n == chosen ? 3 : 2);
     if (n == chosen) invert(left, top, w, h);

@@ -40,7 +40,7 @@ public:
     virtual bool part(int, std::string&) { return false; }       // another file of the same game: which, or 0 for the next
     virtual int whichPart() { return 1; }            // and which this one is
     // What's in the file that goes with it, with another ending, from there on: as much of n as there is. And a picture in greys, 0 being black, or none.
-    virtual bool beside(const char*, uint32_t, uint32_t, std::string&) { return false; }
+    virtual bool beside(const char*, uint32_t, uint32_t, std::string&, int = 0) { return false; }
     virtual void picture(int, int, std::vector<uint8_t>) {}
     virtual void beep(int) {}
     virtual void transcript(uint32_t) {}
@@ -57,6 +57,7 @@ public:
     virtual std::string keep() const = 0;
     virtual bool resume(const std::string& s) = 0;
     virtual void afresh() = 0;
+    virtual void paint() {}                          // a picture that's still to be done: the stage asks, once the words are up
     virtual bool typed() const { return true; }      // whether SAVE and RESTORE are the best way to, or keep and resume are
     virtual const char* wrong() const { return nullptr; }        // why it had to stop, if something's the matter with it
 };

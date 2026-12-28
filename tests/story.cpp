@@ -2,7 +2,9 @@
 // Copyright (C) 2026 Pete Walton
 // Adventures: story ZORK1.Z3 v4.z4 v5.z5 JEWELS1.DAT. Plays a little of each, leaves and comes back in the middle, and then has a lot of damaged ones,
 // which may do anything but come to harm. Best with -fsanitize=address,undefined.
+#include "../pocket5mx/story/level9art.h"
 #include "../pocket5mx/story/story.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -110,13 +112,40 @@ int main(int, char** argv) {
         const std::string h = play(scrolls, s);
         for (const char* w : {"first words\n", "Second\n", "Saved.", "Third\n", "Restored.", "Last\n"}) has(h, w);
     }
+    uint32_t seed = 11;
+    auto rnd = [&] { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; };
+    // Level 9's pictures. A drawing: from the middle, a box that's filled, by way of a piece that's used twice, once turned over.
+    {
+        std::string d;
+        auto part = [&](int n, std::string what) { what += '\xFF'; const size_t l = what.size() + 3; d += char(n >> 4); d += char(n << 4 | int(l >> 8)); d += char(l); d += what; };
+        part(0, std::string("\xF9\x00\xF9\x0F\xD0", 5));                                        // colours 0 and 1
+        part(5, std::string("\xD3\xF9\x1C\xC1\xE0\xC0\x08\xC6\x00\xC0\x18", 11));
+        part(9, std::string("\xFB\x40\x40\x85\xF2\x85", 6));
+        for (int i = 20; i < 40; i++) part(i, "aa");
+        uint32_t at = 9, size = 0;
+        const story::Greys g = story::drawing(reinterpret_cast<const uint8_t*>(d.data()), uint32_t(d.size()), 9, false);
+        need(!(!story::findDrawings("nothing" + d + "....", at, size) || at != 7), "a drawing");
+        need(!(g.w != 256 || g.h != 96 || std::count(g.dots.begin(), g.dots.end(), 0) == 256 * 96 || story::drawing(reinterpret_cast<const uint8_t*>(d.data()), uint32_t(d.size()), 10, false).w), "a drawing");
+        // A painting: four dots, which are colours 1, 2, 1, 15, all spelt out.
+        std::string p(570, '\0');
+        p[37] = 4; p[39] = 1;
+        for (int i = 0; i < 256; i++) p[size_t(42 + i)] = char(i & 15);
+        p[4 + 2] = 7; p[5 + 2] = 0x77; p[4 + 30] = 3; p[5 + 30] = 0x33;                              // colour 1's white, and 15's in between
+        p += std::string("\xFF\xF1\x2F\xFF\xF1\xFF", 6) + std::string(30, '\0');
+        const story::Greys q = story::painting(p);
+        need(!(q.w != 4 || q.h != 1 || q.dots[0] != 255 || q.dots[1] != 0 || q.dots[2] != 255 || q.dots[3] < 90 || q.dots[3] > 120), "a painting");
+        for (int i = 0; i < 6000; i++) {
+            std::string e = i & 1 ? d : p;
+            for (int k = 1 + int(rnd() % 12); k--;) e[rnd() % e.size()] = char(rnd());
+            if (rnd() % 4 == 0) e.resize(rnd() % e.size() + 1);
+            if (i & 1) { story::drawing(reinterpret_cast<const uint8_t*>(e.data()), uint32_t(e.size()), 9, i & 2, 64, 24); story::findDrawings(e, at, size); } else story::painting(e);
+        }
+    }
     // One inside something else.
     std::string b = "FORM....IFRSZCOD", why;
     for (int i = 24; i >= 0; i -= 8) b += char(five.size() >> i);
     { Script s; need(story::open(b + five, s, why) != nullptr && !story::open(b, s, why) && !story::open("", s, why) && !story::open(std::string(100, 'x'), s, why), "a Blorb, and what isn't anything"); }
 
-    uint32_t seed = 11;
-    auto rnd = [&] { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; };
     for (int i = 0; i < 2400; i++) {
         std::string f = i % 6 == 0 ? zork : i % 6 == 1 ? four : i % 6 == 2 ? five : i % 6 == 3 ? nine : i % 6 == 4 ? scott : scrolls;
         const uint32_t still = uint32_t(uint8_t(f[14])) << 8 | uint8_t(f[15]);

@@ -6,5 +6,5 @@
 #include <utility>
 #include <vector>
 
-// Those it has already are left alone.
+// Those it has already are left alone, but for games that there's since been a better file of.
 bool bringFolder(const std::string& card, const std::string& folder, const std::vector<std::pair<std::string, std::string>>& files);

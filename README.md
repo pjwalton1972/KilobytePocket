@@ -177,9 +177,9 @@ into ARM code on the Psion itself, in under half a second for a few hundred line
 * **What's different**: a `Real` is 8 bytes and so is a `Double`, so files of records from a PC may not match. Sums are done in 32 bits, though an `Integer` is still 16. Pointers are 4 bytes and there's no 64 KB limit on
   anything. Arrays are checked unless there's a `{$R-}`. What's only for a PC (`asm`, `inline`, `Mem`, `Port`, `Intr`) isn't there. `POCKET` is defined, for `{$IFDEF POCKET}`.
 
-### The BBC Micro
+### RetroBeeb Mini
 
-*BBC Micro* is a Model B with 32 KB, BASIC II and Acorn's 1770 disc system, and its ROMs come with Pocket. Its 6502 is written in ARM code. In the emulator, which counts the
+*RetroBeeb Mini* is a BBC Micro: a Model B with 32 KB, BASIC II and Acorn's 1770 disc system, and its ROMs come with Pocket. Its 6502 is written in ARM code. In the emulator, which counts the
 5mx's own clocks, Elite runs at full speed with some to spare, split screen and all. **How it does on a real one isn't known yet.**
 
 Put discs (`.ssd` and `.dsd`) in `BEEB` on the card. Choosing one starts it as Shift and Break would, and leaving keeps everything as it was for next time. The Menu key has the rest:
@@ -201,18 +201,18 @@ There's no cassette, joystick, printer, second processor or sideways RAM, and a 
 | Whose | Files | What comes with it |
 |---|---|---|
 | Infocom | `.z1` to `.z5`, `.z7`, `.z8`, `.dat`, Blorbs | **Zork I, II and III**, as Microsoft has put them under the MIT licence. The [Interactive Fiction Archive](https://ifarchive.org) has hundreds of newer games that are free |
-| Level 9 | `.dat`, or whatever has one inside | **14 games**, as Level 9 has put them under the Apache licence, from *Colossal Adventure* to *Scapeghost*. No pictures. The two *Adrian Mole* games are left out, as Adrian Mole is somebody else's |
+| Level 9 | `.dat`, or whatever has one inside, and for the pictures a `.pic` with the same name, or the same but for its number | **14 games**, as Level 9 has put them under the Apache licence, from *Colossal Adventure* to *Scapeghost*. Its licence doesn't mention their pictures, so those aren't here. The two *Adrian Mole* games are left out, as Adrian Mole is somebody else's |
 | Scott Adams | `.dat`, as ScottFree has them | None: they're free to download, but not ours to give out |
 | Magnetic Scrolls | `.mag`, and for the pictures the `.gfx` with the same name beside it | None. Wonderland's `.hnt` gives it its hints |
 
-* **Pictures** go beside the words, in four greys. The menu hides them. Wonderland's don't move.
+* **Pictures** go beside the words, in four greys. The menu hides them. Wonderland's don't move. Level 9's `.pic` is either the `PICTURE.DAT` that came with one of their games with drawings, or their paintings in one file: `KP9P`, how many there are, for each its number and where it is and how long (1, 4 and 4 bytes), and then each `.SQU` as it was on their disks for the Atari ST.
 
 * **Tap a word** anywhere in the text and it's added to what you're typing. Up and Down bring back what was typed before.
 * **Take back the last move**, on the menu, works in any of them, even the ones from before there was such a thing.
 * **Leaving keeps your place**, half a command and all, and so does switching off. *Save* on the menu makes as many saved games as you like. Infocom's and Scott Adams's can be read by Frotz and ScottFree.
 * Page Up looks back, the magnifying glasses change the size of the letters, and `SCRIPT` puts what's said in a text file beside the story.
 
-`build/story` and `tests/story` have its tests. Each kind has been played beside the interpreter that everyone uses for it, or its maker's own, with the same thousands of random commands. The oldest kind of Level 9 file is meant to work but haven't been tried.
+`build/story` and `tests/story` have its tests. Each kind has been played beside the interpreter that everyone uses for it, or its maker's own, with the same thousands of random commands. The oldest kind of Level 9 file is meant to work but hasn't been tried.
 
 ### The web
 

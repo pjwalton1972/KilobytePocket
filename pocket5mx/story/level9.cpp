@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
-// Level 9's adventures, versions 2, 3 and 4 of their A-code, without the pictures. 3 and 4, which are the same but for those, are from Level 9's own interpreter, copyright 1986-1988 Level 9 Computing (Apache License
+// Level 9's adventures, versions 2, 3 and 4 of their A-code. 3 and 4, which are the same but for those, are from Level 9's own interpreter, copyright 1986-1988 Level 9 Computing (Apache License
 // 2.0), and 2, with how to find a game inside something else, from the Level 9 interpreter by Glen Summers and others (GPL v2 or later).
+#include "level9art.h"
 #include "story.h"
 #include <algorithm>
 #include <cstdlib>
@@ -70,7 +71,7 @@ public:
         memset(vars, 0, sizeof vars); memset(lists, 0, sizeof lists); depth = 0; pc = code; seed = uint16_t(out.chance());
         ended = stopped = false; trouble = nullptr; typed_.clear(); typedAt = 0; asking = false; last = lastShown = '.'; spaced = 0; looks = 0;
         found = object = searchDepth = firstHigh = 0; stackAt = 0; memset(scratch, 0, sizeof scratch); backs.clear();
-        slots.assign(SLOTS, "");
+        slots.assign(SLOTS, ""); show(0);
     }
     void begin(int n) { first = part = n; afresh(); }
 
@@ -83,11 +84,11 @@ public:
     }
 
     std::string keep() const override {
-        std::string s = "KPL9";
+        std::string s = "KPLA";
         auto two = [&](uint32_t v) { s += char(v); s += char(v >> 8); };
         s += char(version); s += char(part);
         two(uint32_t(asked - code)); two(depth); two(seed); s += char(last); s += char(lastShown); s += char(spaced);
-        two(found); two(object); two(searchDepth); two(firstHigh); two(stackAt); s.append(reinterpret_cast<const char*>(scratch), 32);
+        two(found); two(object); two(searchDepth); two(firstHigh); two(stackAt); two(shown); two(uint32_t(all.size())); s.append(reinterpret_cast<const char*>(scratch), 32);
         for (uint16_t v : vars) two(v);
         s.append(reinterpret_cast<const char*>(lists), LISTS);
         for (uint32_t i = 0; i < depth; i++) two(calls[i]);
@@ -95,7 +96,7 @@ public:
         return s;
     }
     bool resume(const std::string& s) override {
-        if (s.size() < 6 + 19 + 32 + 512 + LISTS || s.compare(0, 4, "KPL9")) return false;
+        if (s.size() < 6 + 23 + 32 + 512 + LISTS || s.compare(0, 4, "KPLA")) return false;
         const int was = uint8_t(s[5]);
         if (was != part) {
             std::string f, mine = all; const int minePart = part;
@@ -138,8 +139,8 @@ private:
         auto two = [&] { const uint32_t v = uint32_t(uint8_t(s[a]) | uint8_t(s[a + 1]) << 8); a += 2; return v; };
         const uint32_t at = two(), deep = two(), sd = two();
         const uint8_t l = uint8_t(s[a++]), ls = uint8_t(s[a++]), sp = uint8_t(s[a++]);
-        const uint32_t f = two(), o = two(), d = two(), h = two(), st = two();
-        if (s.size() != 6 + 19 + 32 + 512 + LISTS + (size_t(deep) + st) * 2 || deep >= DEEPEST || st > 126 || code + at >= end) return false;
+        const uint32_t f = two(), o = two(), d = two(), h = two(), st = two(), pic = two();
+        if (two() != (all.size() & 0xFFFF) || s.size() != 6 + 23 + 32 + 512 + LISTS + (size_t(deep) + st) * 2 || deep >= DEEPEST || st > 126 || code + at >= end) return false;
         const size_t tail = a;
         a += 32;
         for (uint16_t& v : vars) v = uint16_t(two());
@@ -150,6 +151,7 @@ private:
         memcpy(scratch, s.data() + tail, 32);
         pc = code + at; depth = deep; seed = uint16_t(sd); last = l; lastShown = ls; spaced = sp; found = uint16_t(f); object = uint16_t(o); searchDepth = uint16_t(d); firstHigh = uint16_t(h); stackAt = st;
         typed_.clear(); typedAt = 0; asking = false; ended = stopped = false; trouble = nullptr;
+        show(pic);
         return true;
     }
 
@@ -443,6 +445,43 @@ private:
         var() = object; var() = found; var() = searchDepth;
     }
 
+    // ------------------------------------------------ pictures
+
+    // They're in a file that goes with it, or for some older ones in the same one. All of a game's parts can share theirs.
+    static constexpr uint32_t PAINTED = 0x8000;
+    uint32_t shown = 0, hung = 0; std::string art; int artOf = 0; uint32_t drawings = 0, drawingsSize = 0;            // the picture; and the file of them, or the list at the start of it if they're painted
+    void show(uint32_t n) {
+        shown = n;
+        if (!n && hung) { hung = 0; out.picture(0, 0, {}); }
+        else if (!hung) paint();                     // so that the words go beside it from the start
+    }
+public:
+    // After the words, as it can take longer than they do.
+    void paint() override {
+        const uint32_t n = shown;
+        if (n == hung) return;
+        if (artOf != part) {
+            artOf = part;
+            if (!out.beside(".pic", 0, 5, art, part)) art.clear();
+            else if (!art.compare(0, 4, "KP9P")) { const uint32_t k = uint8_t(art[4]); if (!out.beside(".pic", 0, 5 + 9 * k, art, part)) art.clear(); }
+            else if (!out.beside(".pic", 0, 60000, art, part)) art.clear();
+            if (art.compare(0, 4, "KP9P") && !findDrawings(art.empty() ? all : art, drawings, drawingsSize)) drawingsSize = 0;
+        }
+        const bool painted = !art.compare(0, 4, "KP9P");
+        Greys g;
+        if (n & PAINTED) {
+            for (size_t a = 5; painted && a + 9 <= art.size(); a += 9) if (uint8_t(art[a]) == (n & 0xFF)) {
+                auto four = [&](size_t i) { return uint32_t(uint8_t(art[i])) | uint32_t(uint8_t(art[i + 1])) << 8 | uint32_t(uint8_t(art[i + 2])) << 16 | uint32_t(uint8_t(art[i + 3])) << 24; };
+                std::string f;
+                if (four(a + 5) < 100000 && out.beside(".pic", four(a + 1), four(a + 5), f, part)) g = painting(f);
+                break;
+            }
+        } else if (!painted && drawingsSize) g = drawing(reinterpret_cast<const uint8_t*>((art.empty() ? all : art).data()) + drawings, drawingsSize, n, version == 2);
+        // They ask for some that were never made for one computer or another. Then the last one stays.
+        if (g.w) { hung = n; out.picture(g.w, g.h, std::move(g.dots)); } else shown = hung;
+    }
+private:
+
     // ------------------------------------------------ what it asks of the computer
 
     void call() {
@@ -460,7 +499,7 @@ private:
                 if (!out.part(to, f)) { print("\rThe next part of this isn't on the card.\r"); break; }
                 std::string mine = all;
                 if (!load(std::move(f)) || !wholesome()) { load(std::move(mine)); print("\rThe next part of this is damaged.\r"); break; }
-                part = to; pc = code; asking = false; seed = uint16_t(out.chance());
+                part = to; pc = code; asking = false; art.clear(); artOf = 0; if (hung) hung = 0xFFFFFFFF; seed = uint16_t(out.chance());
                 break;
             }
             case 0x0C: { const uint32_t r = out.chance(); put(t, 1, uint8_t(r)); put(t, 2, uint8_t(r >> 8)); break; }
@@ -476,8 +515,9 @@ private:
                 break;
             }
             case 0x19: print("\rThe Lenslok code is "); print(get(t, 1)); print(get(t, 2)); print("\r"); break;
+            case 0x20: show(get(t, 2) | PAINTED); break;
             case 0x22: put(t, 1, 0); put(t, 2, 0); break;
-            default: break;                          // pictures, and what there's no need of
+            default: break;                          // what there's no need of
         }
     }
 
@@ -525,9 +565,9 @@ private:
             case 15: { const uint8_t from = uint8_t(var()), d = uint8_t(var()); uint8_t s = 0, to = 0; way(from, d, s, to); var() = (s & 0x70) >> 4; var() = to; return; }
             case 16: case 17: case 18: case 19: { const uint16_t x = var(), y = var(); jumpIf(op, x, y); return; }
             case 24: case 25: case 26: case 27: { const uint16_t x = var(), y = constant(op); jumpIf(op, x, y); return; }
-            case 20: if (next()) next(); return;     // words or pictures
+            case 20: if (next()) next(); else show(0); return;         // words and pictures, or just words
             case 21: next(); return;
-            case 22: var(); return;
+            case 22: show(var() & 0x7FFF); return;
             case 23: nextObject(); return;
             case 28: print_typed(); return;
             default: fail("There's no such instruction."); return;

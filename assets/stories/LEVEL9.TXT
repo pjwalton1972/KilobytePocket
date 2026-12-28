@@ -1,4 +1,4 @@
-Level 9's games, just as Level 9 has published them, at
+Level 9's games, as Level 9 has published them, at
 https://github.com/MikeTheTechie/Level9-Public
 
   JEWELS1-3   Colossal Adventure, Adventure Quest, Dungeon Adventure
@@ -9,6 +9,12 @@ https://github.com/MikeTheTechie/Level9-Public
   INGRID1-3   Ingrid's Back
   LANCELT1-3  Lancelot
   SCAPEGH1-3  Scapeghost
+
+All are the editions that can have pictures. Their pictures aren't here, as
+the licence below doesn't mention them.
+
+GNOME1-3 have been changed: every copy of those had some damage, and each has
+been put together from what was whole in several.
 
 ------------------------------------------------------------------------
 

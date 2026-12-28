@@ -240,9 +240,11 @@ class MainActivity : Activity() {
             // Games for Adventures, each brought once, so that one that's been deleted stays that way. It doesn't matter if there's no room for them.
             val all = assets.list("stories") ?: emptyArray()
             val had = prefs.getStringSet("stories", null) ?: emptySet()
-            val fresh = all.filter { it !in had }.toTypedArray()
+            // These were changed for ones that have pictures.
+            val redone = Regex("(INGRID|LANCELT|SCAPEGH|TIMEMAG|GNOME)[1-3]\\.DAT")
+            val fresh = all.filter { it !in had || (redone.matches(it) && "pictures" !in had) }.toTypedArray()
             if (fresh.isNotEmpty() && Native.bringFolder(first.path, "STORIES", fresh, Array(fresh.size) { i -> assets.open("stories/${fresh[i]}").use { it.readBytes() } }))
-                prefs.edit().putStringSet("stories", all.toSet()).apply()
+                prefs.edit().putStringSet("stories", all.toSet() + "pictures").apply()
         }.isSuccess
         if (!ok) {
             panelBack = { setMachine(Machine.LX200) }

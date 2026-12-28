@@ -110,7 +110,7 @@ set(BEEB pocket5mx/beeb/machine.cpp pocket5mx/beeb/painter.cpp pocket5mx/beeb/cp
 set_source_files_properties(pocket5mx/beeb/roms.S PROPERTIES COMPILE_OPTIONS "-Wa,-I${CMAKE_SOURCE_DIR}/pocket5mx/beeb")
 add_executable(micro tests/micro.cpp ${BEEB})
 add_test(NAME micro COMMAND micro)
-set(STORY pocket5mx/story/story.cpp pocket5mx/story/zmachine.cpp pocket5mx/story/scott.cpp pocket5mx/story/level9.cpp pocket5mx/story/magnetic.cpp)
+set(STORY pocket5mx/story/story.cpp pocket5mx/story/zmachine.cpp pocket5mx/story/scott.cpp pocket5mx/story/level9.cpp pocket5mx/story/level9art.cpp pocket5mx/story/magnetic.cpp)
 add_executable(story tests/story.cpp ${STORY})
 add_test(NAME story COMMAND story ${CMAKE_SOURCE_DIR}/assets/stories/ZORK1.Z3 ${CMAKE_SOURCE_DIR}/tests/story/v4.z4 ${CMAKE_SOURCE_DIR}/tests/story/v5.z5 ${CMAKE_SOURCE_DIR}/assets/stories/JEWELS1.DAT)
 add_executable(bring tests/bring.cpp pocket5mx/bring.cpp pocket5mx/disks.cpp pocket5mx/fat.cpp)

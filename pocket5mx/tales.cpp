@@ -109,8 +109,15 @@ public:
         s[k] = char('0' + (n ? n : (s[k] - '0' + 1) % 10));
         return card.read(place.folder, s, f);
     }
-    bool beside(const char* end, uint32_t from, uint32_t n, std::string& to) override {
-        if (besideEnd != end) { besideEnd = end; if (!card.open(place.folder, stemOf(place.name) + end, besideFile)) besideFile = {}; }
+    // The one with the same name but for its ending, or the same but for its number too.
+    bool beside(const char* end, uint32_t from, uint32_t n, std::string& to, int part) override {
+        if (besideEnd != end || besidePart != part) {
+            besideEnd = end; besidePart = part;
+            const size_t k = digit();
+            std::string s = place.name;
+            if (part && k != std::string::npos) s[k] = char('0' + part);
+            if (!card.open(place.folder, stemOf(s) + end, besideFile) && (k == std::string::npos || !card.open(place.folder, stemOf(s.erase(k, 1)) + end, besideFile))) besideFile = {};
+        }
         to.clear();
         if (from >= besideFile.size) return false;
         n = std::min(n, besideFile.size - from);
@@ -187,6 +194,8 @@ public:
         auto show = [&] { all.resize(from); for (size_t i = 0; i < f.text.size();) all.push_back({uint16_t(next(f.text, i)), story::STRONG}); lay(from); size_t n = 0; for (size_t i = 0; i < f.at; next(f.text, i)) n++; at = from + n; draw(); };
         auto done = [&](int k) { at = NONE; s = f.text; all.resize(from); for (size_t i = 0; i < s.size();) all.push_back({uint16_t(next(s, i)), story::STRONG}); if (k == story::K_ENTER) all.push_back({'\n', 0}); lay(from); settleTop(); return k; };
         show();
+        teller->paint();
+        if (everything || picturesOwn) show();
         uint32_t due = hw::ticks() + uint32_t(tenths) * (hw::TIMER / 10);
         for (;;) {
             const Event e = next_(tenths ? &due : nullptr);
@@ -244,6 +253,8 @@ public:
         if (!page()) return story::LEFT;
         at = NONE;
         draw();
+        teller->paint();
+        if (everything || picturesOwn) draw();
         uint32_t due = hw::ticks() + uint32_t(tenths) * (hw::TIMER / 10);
         for (;;) {
             const Event e = next_(tenths ? &due : nullptr);
@@ -314,7 +325,7 @@ private:
     struct { int w = 0, h = 0; std::vector<uint8_t> dots; } shot;                 // the picture, if there's one: four dots to a byte
     bool pictures = false, hidden = false;           // whether it's got any, and whether they're not wanted
     static constexpr int WIDEST = 304;
-    std::string besideEnd; Fat::Whole besideFile;
+    std::string besideEnd; int besidePart = 0; Fat::Whole besideFile;
     size_t digit() const { return place.name.find_last_of("0123456789"); }
     // How much of the screen the words have.
     int wide() const { return shot.w && !hidden ? W - std::max(shot.w, 256) - 10 : W; }
