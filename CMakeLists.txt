@@ -14,6 +14,15 @@ add_library(core STATIC core/i8088.cpp core/lx200.cpp core/uart.cpp core/netcard
 find_package(Threads REQUIRED)
 target_link_libraries(core PUBLIC Threads::Threads)
 target_compile_options(core PRIVATE -Wall -Wextra)
+# These are what Psiren (https://github.com/pjwalton1972/Psiren) is tried on, and all it needs from here.
+add_executable(psion tests/psion.cpp)
+target_link_libraries(psion core)
+add_executable(modem tests/modem.cpp)
+target_link_libraries(modem core)
+target_include_directories(core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/core)
+if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    return()
+endif()
 add_executable(headless tests/headless.cpp)
 target_link_libraries(headless core)
 target_compile_definitions(headless PRIVATE FREEDOS="${CMAKE_SOURCE_DIR}/assets/freedos.img")
@@ -25,8 +34,6 @@ add_test(NAME graphics COMMAND headless files ${CMAKE_SOURCE_DIR}/tests/dos run 
 add_test(NAME comport COMMAND headless modem run 60 type "term\\n" run 30 type "ati\\n" run 30 want "Kilobyte Pocket WiFi modem")
 add_test(NAME netcard COMMAND headless files ${CMAKE_SOURCE_DIR}/tests/dos modem run 60 type "a:ping\\n" run 500 want "PING: OK")
 
-add_executable(psion tests/psion.cpp)
-target_link_libraries(psion core)
 # A CompactFlash card: long names there and back.
 add_executable(cards tests/cards.cpp)
 target_link_libraries(cards core)
@@ -167,6 +174,4 @@ set_tests_properties(bring fat disks dos5mx post pocket basic pascalapp microapp
 set_tests_properties(apps PROPERTIES FIXTURES_REQUIRED "card16;pages")
 
 # The 5mx's pretend WiFi modem.
-add_executable(modem tests/modem.cpp)
-target_link_libraries(modem core)
 add_test(NAME modem COMMAND modem)

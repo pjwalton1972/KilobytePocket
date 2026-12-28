@@ -372,7 +372,7 @@ bool listFiles(const std::vector<uint8_t>& image, std::vector<File>& out, bool w
     if (image[510] == 0x55 && image[511] == 0xAA && !(image[0] == 0xEB || image[0] == 0xE9)) {
         for (int p = 0; p < 4; p++) {
             const uint8_t* e = &image[0x1BE + p * 16];
-            if (e[4] == 0x01 || e[4] == 0x04 || e[4] == 0x06 || e[4] == 0x0E) { base = size_t(get32(e + 8)) * 512; if (base + 512 > image.size() || memcmp(&image[base + 43], "POCKET     ", 11)) break; }
+            if (e[4] == 0x01 || e[4] == 0x04 || e[4] == 0x06 || e[4] == 0x0E) { base = size_t(get32(e + 8)) * 512; if (base + 512 > image.size() || (memcmp(&image[base + 43], "POCKET     ", 11) && memcmp(&image[base + 43], "PSIREN     ", 11))) break; }
         }
     }
     if (base + 512 > image.size()) return false;
