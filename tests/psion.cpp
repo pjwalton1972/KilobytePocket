@@ -80,6 +80,11 @@ int main(int argc, char** argv) {
         else if (c == "log") j->log = [&](const std::string& s) { printf("[%d] %s\n", frames, s.c_str()); };
         else if (c == "run") run(atoi(next()));
         else if (c == "tap") { const int x = atoi(next()), y = atoi(next()); j->pen(x, y, true); run(8); j->pen(x, y, false); run(8); }
+        else if (c == "drag") { // X Y X Y
+            const int x = atoi(next()), y = atoi(next()), x2 = atoi(next()), y2 = atoi(next());
+            for (int k = 0; k <= 8; k++) { j->pen(x + (x2 - x) * k / 8, y + (y2 - y) * k / 8, true); run(k ? 2 : 6); }
+            j->pen(x2, y2, false); run(8);
+        }
         else if (c == "type") for (const char* t = next(); *t; t++) { j->type(*t); run(7); }
         else if (c == "slotlog") j->slotLog = [&](uint32_t a, uint32_t v, bool w) { printf("[%d] %s %08X %X (%08X, lr %08X)\n", frames, w ? "W" : "r", a, v, j->cpu.current(), j->cpu.reg(14)); };
         else if (c == "start") { const char* f = next(); if (!j->startImage(slurp(f), uint32_t(strtoul(next(), nullptr, 0)))) { puts("can't start that"); return 1; } }
