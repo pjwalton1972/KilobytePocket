@@ -88,7 +88,7 @@ mail service and website needs now. The *Comms* program can call a server direct
 
 ## Psiren
 
-[Psiren](https://github.com/pjwalton1972/Psiren) is our own system for the Series 5mx: notes, a diary, contacts, a word processor, a spreadsheet, email, the web, SSH, BBC BASIC, Pascal, OPL, a ZX Spectrum,
+[Psiren](https://github.com/pjwalton1972/Psiren) is our own system for the Series 5mx: notes, a diary, contacts, a word processor, a spreadsheet, a PDF reader, email, the web, SSH, BBC BASIC, Pascal, OPL, a ZX Spectrum,
 a BBC Micro, text adventures and DOS, with no EPOC under it. It's a project of its own, for real ones, and the latest is in this app for anyone without. Choose *Psiren* in the computers. It needs no ROM.
 
 What you save is on its card, `KilobytePocket/Psiren/cards/Psiren card.img`. The internet comes by way of the same pretend WiFi modem. (It was *Pocket for the 5mx* here until December 2026, and so was
