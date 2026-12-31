@@ -431,7 +431,7 @@ u32 Arm::cp15Read(u32 op) {
             if (model_ == Model::ARM710T) return 0x41807100u;
             return op2 == 1 ? (mpu ? 0x0F0D2112u : 0x0D172172u) : (mpu ? 0x41029400u : 0x41129200u);
         case 1: return control_;
-        case 2: return mpu ? cacheable_[side] : ttb_;
+        case 2: return mpu ? cacheable_[side] : ttb_ | (model_ == Model::ARM710T ? 0x3FFF : 0);      // (the rest can be anything on a real one, so they're not nothing here)
         case 3: return mpu ? bufferable_ : dacr_;
         case 5: return mpu ? mpuPerm_[side] : (side ? ifsr_ : dfsr_);
         case 6: return mpu ? mpuRegion_[side][crm & 7] : far_;
