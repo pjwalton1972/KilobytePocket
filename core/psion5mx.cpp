@@ -180,7 +180,7 @@ uint32_t Psion5mx::readChip(uint32_t r) {
             memmove(adcIn, adcIn + 1, sizeof adcIn[0] * size_t(--adcIns));
             return v;
         }
-        case 0xB14: return 0;
+        case 0xB14: return adcIns && adcIn[0].at <= time() ? 4 : 0;      // whether there's an answer waiting
         case 0xC04: case 0xC24: { const int n = r >> 5 & 1; count(n, time()); return timer[n].value & 0xFFFF; }
         case 0xD00: return rtc & 0xFFFF;
         case 0xD04: return rtc >> 16;
