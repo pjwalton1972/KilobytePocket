@@ -65,6 +65,7 @@ void Psion5mx::restart() {
     pending = enabled = 0;
     memset(timer, 0, sizeof timer);
     memset(uart, 0, sizeof uart);
+    lcdLost = false;
     power = 1u << 7 | 1u << 11;                      // the reset button
     rtc = clock; rtcMatch = 0; lcdBase = 0;
     memset(ports, 0, sizeof ports); memset(directions, 0, sizeof directions); scan = 0;
@@ -271,11 +272,13 @@ void Psion5mx::writeChip(uint32_t r, uint32_t v) {
     regs[r / 4] = v;
     switch (r) {
         case 0x210: lcdBase = v; return;
+        case 0x220: lcdLost = false; return;
         case 0x408: power &= ~0x200u; if (!(pending & enabled)) cpu.halt(); return;
         case 0x40C:
             power &= ~0x200u;
             if (log) { char s[60]; snprintf(s, sizeof s, "standby at %08X, enabled %04X", cpu.current(), enabled); log(s); }
             sleeping = true;
+            lcdLost = true;                          // Psiren found that out on a real one
             cpu.halt();
             return;
         case 0x410: pending &= ~(1u << BATTERY); interrupts(); return;
@@ -497,7 +500,7 @@ void Psion5mx::wake() {
 
 void Psion5mx::draw() {
     const uint32_t base = lcdBase & (RAM_SIZE - 1);
-    if (sleeping || !(regs[0x200 / 4] & 1) || lcdBase >> 28 != 12 || base + 0x20 + WIDTH * HEIGHT / 2 > RAM_SIZE) { std::fill(fb, fb + WIDTH * HEIGHT, shades[0]); return; }
+    if (sleeping || lcdLost || !(regs[0x200 / 4] & 1) || lcdBase >> 28 != 12 || base + 0x20 + WIDTH * HEIGHT / 2 > RAM_SIZE) { std::fill(fb, fb + WIDTH * HEIGHT, shades[0]); return; }
     // The palette comes first, and says how many bits a dot takes.
     const uint8_t* p = &ram[base];
     const int bits = std::min(1 << (p[1] >> 4 & 3), 4), each = 8 / bits;
@@ -625,6 +628,7 @@ bool Psion5mx::load(const std::vector<uint8_t>& from, uint32_t seconds) {
     if (head[1] > 1) r(uart);                        // the first ones had no serial ports
     if (power & 1u << 6) doorWait = 1;
     if (!r.finished()) { reset(); return false; }
+    lcdLost = false;
     adcStep = std::clamp(adcStep, 0, 5); adcIns = 0; adcAt = 0; charge = 0; chargeAt = 0;
     for (Uart& u : uart) { u.ins = std::clamp(u.ins, 0, 16); u.outs = std::clamp(u.outs, 0, 16); }
     wires();

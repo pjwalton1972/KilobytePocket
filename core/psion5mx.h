@@ -74,7 +74,7 @@ private:
     uint32_t fb[WIDTH * HEIGHT];
     uint32_t shades[16];
     int pace = 100, idleShare = 0;
-    bool sleeping = false;
+    bool sleeping = false, lcdLost = false;         // lcdLost: the screen has to be set up again, after that
     void note(const char* what, uint32_t pa, uint32_t v, bool wrote);
     std::vector<uint32_t> noted;
 
