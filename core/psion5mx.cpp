@@ -69,7 +69,7 @@ void Psion5mx::restart() {
     rtc = clock; rtcMatch = 0; lcdBase = 0;
     memset(ports, 0, sizeof ports); memset(directions, 0, sizeof directions); scan = 0;
     memset(columns, 0, sizeof columns);
-    adcRequest = 0; adcStep = 0;
+    adcRequest = 0; adcStep = 0; adcIns = 0; adcAt = 0; charge = 0; chargeAt = 0;
     penDown = penWas = penWant = false;
     keyQueue.clear(); typing.clear(); keyWait = 0;
     codecOut.clear(); codecControl = buzzer = 0; buzz = false; edges.clear(); voice = level = heard = 0;
@@ -160,6 +160,8 @@ void Psion5mx::interrupts() {
     cpu.setIrq(pending & enabled & ~FIQS);
 }
 
+uint8_t Psion5mx::keyWires() const { uint8_t in = 0; for (int c = 0; c < 8; c++) if (scan & 8 ? c == (scan & 7) : !(scan & 15)) in |= columns[c]; return in; }
+
 uint32_t Psion5mx::readChip(uint32_t r) {
     if (r >= 0x600 && r < 0x800) return readUart(r >> 8 & 1, r & 0xFF);
     switch (r) {
@@ -172,23 +174,19 @@ uint32_t Psion5mx::readChip(uint32_t r) {
         case 0xA00: return 0xD5;                     // silence
         case 0xA08: return (codecOut.size() >= 16 ? 2 : 0) | 1;
         case 0xB0C: {                                // the converter for the touch panel and the batteries, a byte at a time
-            int v = 0;
-            switch (adcRequest) {
-                case 0xD0D3: v = int(50 + (penX - PEN_LEFT) * 5.7); break;
-                case 0x9093: v = int(3834 - (penY - PEN_TOP) * 13.225); break;
-                case 0xA4A4: case 0xE4E4: v = 3100; break;
-            }
-            const uint32_t out = adcStep == 4 ? v >> 5 & 0x7F : adcStep == 5 ? v << 3 & 0xF8 : 0;
-            adcStep = (adcStep + 1) % 6;
-            return out;
+            // There's nothing there until it's had time to come.
+            if (!adcIns || adcIn[0].at > time()) return 0;
+            const uint8_t v = adcIn[0].v;
+            memmove(adcIn, adcIn + 1, sizeof adcIn[0] * size_t(--adcIns));
+            return v;
         }
         case 0xB14: return 0;
         case 0xC04: case 0xC24: { const int n = r >> 5 & 1; count(n, time()); return timer[n].value & 0xFFFF; }
         case 0xD00: return rtc & 0xFFFF;
         case 0xD04: return rtc >> 16;
         case 0xE00: {
-            uint8_t in = 0;
-            for (int c = 0; c < 8; c++) if (scan & 8 ? c == (scan & 7) : !(scan & 15)) in |= columns[c];
+            // They keep what they had for a while, unless they're held low: Psiren found that out on a real one.
+            const uint8_t in = uint8_t(keyWires() | (time() - chargeAt < CLOCK / 100000 ? charge : 0));
             return (ports[0] & directions[0]) | (in & ~directions[0]);
         }
         case 0xE04: return ports[1];
@@ -290,7 +288,20 @@ void Psion5mx::writeChip(uint32_t r, uint32_t v) {
         case 0xA00: if (codecOut.size() < 16) codecOut.push_back(uint8_t(v)); return;
         case 0xA04: codecControl = uint8_t(v); codecCount = 0; if (!(v & 1)) { codecOut.clear(); voice = 0; sound(); } return;
         case 0xA0C: pending &= ~(1u << CODEC); interrupts(); return;
-        case 0xB0C: if (v) adcRequest = uint16_t(adcRequest >> 8 | (v & 0xFF00)); return;
+        case 0xB0C: {
+            if (v) adcRequest = uint16_t(adcRequest >> 8 | (v & 0xFF00));
+            int n = 0;
+            switch (adcRequest) {
+                case 0xD0D3: n = int(50 + (penX - PEN_LEFT) * 5.7); break;
+                case 0x9093: n = int(3834 - (penY - PEN_TOP) * 13.225); break;
+                case 0xA4A4: case 0xE4E4: n = 3100; break;
+            }
+            const uint8_t out = uint8_t(adcStep == 4 ? n >> 5 & 0x7F : adcStep == 5 ? n << 3 & 0xF8 : 0);
+            adcStep = (adcStep + 1) % 6;
+            adcAt = std::max(adcAt, time()) + 8 * 2 * ((regs[0xB00 / 4] >> 8 & 0xFF) + 1) * (CLOCK / 3686400);
+            if (adcIns < 8) adcIn[adcIns++] = {adcAt, out};
+            return;
+        }
         case 0xC00: case 0xC20: { auto& t = timer[r >> 5 & 1]; count(r >> 5 & 1, time()); t.load = t.value = v & 0xFFFF; t.next = time() + period(t); cpu.stop(); return; }
         case 0xC08: case 0xC28: { auto& t = timer[r >> 5 & 1]; count(r >> 5 & 1, time()); t.control = v; t.next = time() + period(t); cpu.stop(); return; }
         case 0xC0C: pending &= ~(1u << TIMER1); interrupts(); return;
@@ -320,9 +331,10 @@ void Psion5mx::writeChip(uint32_t r, uint32_t v) {
         case 0xE08: ports[2] = uint8_t(v); wires(); return;
         case 0xE0C: ports[3] = uint8_t(v); return;
         case 0xE20: ports[4] = uint8_t(v); return;
-        case 0xE10: case 0xE14: case 0xE18: case 0xE1C: directions[(r - 0xE10) / 4] = uint8_t(v); return;
+        case 0xE10: charge &= uint8_t(~(v & ~ports[0])); directions[0] = uint8_t(v); return;
+        case 0xE14: case 0xE18: case 0xE1C: directions[(r - 0xE10) / 4] = uint8_t(v); return;
         case 0xE24: directions[4] = uint8_t(v); return;
-        case 0xE28: scan = uint8_t(v); return;
+        case 0xE28: charge = uint8_t(keyWires() | (time() - chargeAt < CLOCK / 100000 ? charge : 0)); chargeAt = time(); scan = uint8_t(v); return;
     }
 }
 
@@ -613,7 +625,7 @@ bool Psion5mx::load(const std::vector<uint8_t>& from, uint32_t seconds) {
     if (head[1] > 1) r(uart);                        // the first ones had no serial ports
     if (power & 1u << 6) doorWait = 1;
     if (!r.finished()) { reset(); return false; }
-    adcStep = std::clamp(adcStep, 0, 5);
+    adcStep = std::clamp(adcStep, 0, 5); adcIns = 0; adcAt = 0; charge = 0; chargeAt = 0;
     for (Uart& u : uart) { u.ins = std::clamp(u.ins, 0, 16); u.outs = std::clamp(u.outs, 0, 16); }
     wires();
     memset(columns, 0, sizeof columns);

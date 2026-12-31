@@ -99,6 +99,9 @@ private:
     uint32_t today = 0; uint64_t todayAt = 0;        // the time to use when EPOC first makes one up, or 0
     uint8_t ports[5], directions[5], scan = 0, columns[8];
     uint16_t adcRequest = 0; int adcStep = 0;
+    struct { uint64_t at; uint8_t v; } adcIn[8] = {}; int adcIns = 0; uint64_t adcAt = 0;                // what's come back from it, and when it does
+    uint8_t charge = 0; uint64_t chargeAt = 0;       // what the keyboard's wires still have from the last column
+    uint8_t keyWires() const;
     int penX = 0, penY = 0, penFrames = 0; bool penDown = false, penWas = false, penWant = false;
     std::vector<std::pair<int, bool>> keyQueue; int keyWait = 0;
     std::string typing;
